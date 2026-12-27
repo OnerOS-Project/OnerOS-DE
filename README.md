@@ -21,6 +21,8 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 |---|---|
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
 | `crates/oneros-wm` | X11 window manager |
+| `crates/oneros-draw` | Drawing for shell components |
+| `crates/oneros-panel` | Top panel, X11 only so far |
 | `crates/oneros-session` | Session manager: starts, restarts and stops components |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |

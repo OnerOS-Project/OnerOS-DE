@@ -67,11 +67,11 @@ def self_test(proc, children):
     wait_for(panel_space)
     print("PASS  a killed window manager is restarted; the terminal stays in place")
 
-    old_panel = component("p1-panel")
+    old_panel = component("oneros-panel")
     os.kill(old_panel, signal.SIGKILL)
 
     def new_panel():
-        return component("p1-panel") not in (None, old_panel)
+        return component("oneros-panel") not in (None, old_panel)
     wait_for(new_panel)
     wait_for(panel_space)
     print("PASS  a killed panel is restarted")

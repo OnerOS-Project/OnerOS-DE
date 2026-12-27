@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
+oneros-draw = { path = "crates/oneros-draw" }
 x11rb = "0.14"
 
 [workspace.lints.rust]

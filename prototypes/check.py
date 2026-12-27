@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check the pass criteria of the prototypes in a nested headless session.
 
-Usage: check.py x1|w1|p1 BINARY_DIR [SCREENSHOT_DIR]
+Usage: check.py x1|w1|p1|panel BINARY_DIR [SCREENSHOT_DIR]
 Needs Xvfb, xterm, xprop, foot and Roboto, all in the project's Nix shell.
-p1 also needs a debug build of oneros-wm, and waits for the next full minute.
+p1 and panel also need a debug build of oneros-wm, and wait for the next full minute.
 """
 import base64
 import pathlib
@@ -204,7 +204,11 @@ def w1():
     check("focus returns to the remaining client", typed("again") == "again\n")
 
 
-def p1():
+def panel():
+    p1("oneros-panel", "oneros-panel")
+
+
+def p1(program="p1-panel", prefix="p1"):
     def root(prop):
         return subprocess.run(["xprop", "-root", prop], env=nested.session.env,
                               capture_output=True, text=True).stdout.strip()
@@ -216,10 +220,10 @@ def p1():
     # Started right after a full minute, so that the clock leaves time to test.
     if time.time() % 60 > 40:
         time.sleep(60 - time.time() % 60)
-    panel = str(bindir / "p1-panel")
+    panel = str(bindir / program)
     started = time.monotonic()
     pid = nested.t_run([panel], name="p1", wait_ms=0)["pid"]
-    ready = wait_for(lambda: re.search(r"p1: ready.*", nested.t_logs("p1")))
+    ready = wait_for(lambda: re.search(prefix + r": ready.*", nested.t_logs("p1")))
     check("starts", bool(ready), ready[0] if ready else nested.t_logs("p1"))
     print(f"INFO  start until ready: at most {(time.monotonic() - started) * 1000:.0f} ms")
     check("uses Roboto", "font Roboto" in ready[0])
@@ -256,7 +260,7 @@ def p1():
 
 nested.t_start("headless", 1024, 768)
 try:
-    {"x1": x1, "w1": w1, "p1": p1}[which]()
+    {"x1": x1, "w1": w1, "p1": p1, "panel": panel}[which]()
 finally:
     for app in list(nested.session.apps):
         if app in ("w1", "wm1", "wm2", "p1"):
