@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
+x11rb = "0.14"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

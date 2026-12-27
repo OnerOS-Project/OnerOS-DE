@@ -1,0 +1,662 @@
+//! Runs the real window manager on a private Xvfb and acts as its applications
+//! and its user. Needs `Xvfb`, which the Nix shell provides.
+#![allow(clippy::expect_used, clippy::unwrap_used)] // helpers miss the test exemption
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::*;
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+const LEFT: u8 = 1;
+const RIGHT: u8 = 3;
+const TITLE: i16 = 24;
+const BORDER: i16 = 4;
+
+const TAB: u32 = 0xff09;
+const ESCAPE: u32 = 0xff1b;
+const UP: u32 = 0xff52;
+const DOWN: u32 = 0xff54;
+const F4: u32 = 0xffc1;
+const SHIFT: u32 = 0xffe1;
+const ALT: u32 = 0xffe9;
+const SUPER: u32 = 0xffeb;
+
+type Geometry = (i16, i16, u16, u16);
+
+/// Kills its process at the end of a test, also of a failed one.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Session {
+    conn: RustConnection,
+    root: Window,
+    display: String,
+    wm: Process,
+    _server: Process,
+}
+
+fn start_wm(display: &str) -> Process {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oneros-wm"))
+        .env("DISPLAY", display)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start window manager");
+    let mut line = String::new();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    stderr.read_line(&mut line).unwrap();
+    assert!(line.contains("ready"), "{line}");
+    // Keep reading, so that messages never block it; show them on failure.
+    std::thread::spawn(move || {
+        stderr
+            .lines()
+            .map_while(Result::ok)
+            .for_each(|l| eprintln!("{l}"))
+    });
+    Process(child)
+}
+
+impl Session {
+    fn new() -> Self {
+        let mut server = Command::new("Xvfb")
+            .args([
+                "-displayfd",
+                "1",
+                "-screen",
+                "0",
+                "1024x768x24",
+                "-nolisten",
+                "tcp",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start Xvfb; run the tests in the Nix shell");
+        let mut number = String::new();
+        BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut number)
+            .unwrap();
+        let server = Process(server);
+        let display = format!(":{}", number.trim());
+        let (conn, screen) = x11rb::connect(Some(&display)).expect("connect");
+        let root = conn.setup().roots[screen].root;
+        let wm = start_wm(&display);
+        Self {
+            conn,
+            root,
+            display,
+            wm,
+            _server: server,
+        }
+    }
+
+    fn restart_wm(&mut self) {
+        self.wm.0.kill().unwrap();
+        self.wm.0.wait().unwrap();
+        self.wm = start_wm(&self.display);
+    }
+
+    fn atom(&self, name: &str) -> Atom {
+        let cookie = self.conn.intern_atom(false, name.as_bytes()).unwrap();
+        cookie.reply().unwrap().atom
+    }
+
+    fn set(&self, window: Window, property: &str, kind: AtomEnum, values: &[u32]) {
+        let property = self.atom(property);
+        self.conn
+            .change_property32(PropMode::REPLACE, window, property, kind, values)
+            .unwrap();
+    }
+
+    fn get(&self, window: Window, property: &str) -> Vec<u32> {
+        let property = self.atom(property);
+        self.conn
+            .get_property(false, window, property, AtomEnum::ANY, 0, 64)
+            .unwrap()
+            .reply()
+            .ok()
+            .and_then(|r| r.value32().map(Iterator::collect))
+            .unwrap_or_default()
+    }
+
+    fn create(&self, width: u16, height: u16) -> Window {
+        let id = self.conn.generate_id().unwrap();
+        let aux = CreateWindowAux::new();
+        let class = WindowClass::INPUT_OUTPUT;
+        self.conn
+            .create_window(0, id, self.root, 0, 0, width, height, 0, class, 0, &aux)
+            .unwrap();
+        id
+    }
+
+    fn map(&self, window: Window) {
+        self.conn.map_window(window).unwrap();
+        self.conn.flush().unwrap();
+    }
+
+    /// A shown, active window.
+    fn open(&self, width: u16, height: u16) -> Window {
+        let window = self.create(width, height);
+        self.map(window);
+        self.wait_active(window);
+        window
+    }
+
+    /// Wait until `read` gives `expected`.
+    #[track_caller]
+    fn wait<T: PartialEq + std::fmt::Debug>(&self, expected: T, read: impl Fn() -> T) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let value = read();
+            if value == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, still {value:?}"
+            );
+            sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[track_caller]
+    fn wait_active(&self, window: Window) {
+        self.wait((vec![window], true), || {
+            let focus = self.conn.get_input_focus().unwrap().reply().unwrap().focus;
+            let active = self.get(self.root, "_NET_ACTIVE_WINDOW");
+            (active, focus == window || window == x11rb::NONE)
+        });
+    }
+
+    /// Position on the screen and size of the content.
+    fn geometry(&self, window: Window) -> Geometry {
+        let size = self.conn.get_geometry(window).unwrap().reply().unwrap();
+        let at = self
+            .conn
+            .translate_coordinates(window, self.root, 0, 0)
+            .unwrap()
+            .reply()
+            .unwrap();
+        (at.dst_x, at.dst_y, size.width, size.height)
+    }
+
+    fn visible(&self, window: Window) -> bool {
+        let cookie = self.conn.get_window_attributes(window).unwrap();
+        cookie.reply().unwrap().map_state == MapState::VIEWABLE
+    }
+
+    fn states(&self, window: Window) -> Vec<String> {
+        self.get(window, "_NET_WM_STATE")
+            .into_iter()
+            .map(|a| {
+                let name = self.conn.get_atom_name(a).unwrap().reply().unwrap().name;
+                let name = String::from_utf8(name).unwrap();
+                name.trim_start_matches("_NET_WM_STATE_").to_owned()
+            })
+            .collect()
+    }
+
+    /// The managed windows as the X server stacks them, bottom to top.
+    fn stacking(&self) -> Vec<Window> {
+        let tree = |w| self.conn.query_tree(w).unwrap().reply().unwrap().children;
+        let known = self.get(self.root, "_NET_CLIENT_LIST");
+        tree(self.root)
+            .into_iter()
+            .flat_map(|w| std::iter::once(w).chain(tree(w)))
+            .filter(|w| known.contains(w))
+            .collect()
+    }
+
+    fn message(&self, window: Window, kind: &str, data: [u32; 5]) {
+        let event = ClientMessageEvent::new(32, window, self.atom(kind), data);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        self.conn.send_event(false, self.root, mask, event).unwrap();
+        self.conn.flush().unwrap();
+    }
+
+    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) {
+        self.conn
+            .xtest_fake_input(kind, detail, 0, self.root, x, y, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+
+    fn point(&self, x: i16, y: i16) {
+        self.fake(MOTION_NOTIFY_EVENT, 0, x, y);
+    }
+
+    fn press(&self, button: u8) {
+        self.fake(BUTTON_PRESS_EVENT, button, 0, 0);
+    }
+
+    fn release(&self, button: u8) {
+        self.fake(BUTTON_RELEASE_EVENT, button, 0, 0);
+    }
+
+    fn click(&self, x: i16, y: i16) {
+        self.point(x, y);
+        self.press(LEFT);
+        self.release(LEFT);
+    }
+
+    fn drag(&self, button: u8, from: (i16, i16), by: (i16, i16)) {
+        self.point(from.0, from.1);
+        self.press(button);
+        for step in 1..=4 {
+            self.point(from.0 + by.0 * step / 4, from.1 + by.1 * step / 4);
+        }
+        self.release(button);
+    }
+
+    fn key(&self, keysym: u32, down: bool) {
+        let setup = self.conn.setup();
+        let (min, max) = (setup.min_keycode, setup.max_keycode);
+        let map = self.conn.get_keyboard_mapping(min, max - min + 1).unwrap();
+        let map = map.reply().unwrap();
+        let index = map
+            .keysyms
+            .chunks(map.keysyms_per_keycode.into())
+            .position(|k| k.contains(&keysym))
+            .expect("key exists");
+        let kind = if down {
+            KEY_PRESS_EVENT
+        } else {
+            KEY_RELEASE_EVENT
+        };
+        self.fake(kind, min + index as u8, 0, 0);
+    }
+
+    fn tap(&self, keys: &[u32]) {
+        for &key in keys {
+            self.key(key, true);
+        }
+        for &key in keys.iter().rev() {
+            self.key(key, false);
+        }
+    }
+
+    fn center(&self, window: Window) -> (i16, i16) {
+        let (x, y, width, height) = self.geometry(window);
+        (x + width as i16 / 2, y + height as i16 / 2)
+    }
+
+    fn add_panel(&self) -> Window {
+        let panel = self.create(1024, 32);
+        let dock = self.atom("_NET_WM_WINDOW_TYPE_DOCK");
+        self.set(panel, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &[dock]);
+        let strut = [0, 0, 32, 0, 0, 0, 0, 0, 0, 1023, 0, 0];
+        self.set(panel, "_NET_WM_STRUT_PARTIAL", AtomEnum::CARDINAL, &strut);
+        self.map(panel);
+        self.wait([0, 32, 1024, 736].repeat(4), || {
+            self.get(self.root, "_NET_WORKAREA")
+        });
+        panel
+    }
+}
+
+#[test]
+fn windows_are_centred_focused_and_listed() {
+    let s = Session::new();
+    let one = s.open(400, 300);
+    assert_eq!(s.geometry(one), (312, 244, 400, 300));
+    let two = s.open(400, 300);
+    assert_ne!(s.geometry(one), s.geometry(two));
+    assert_eq!(s.get(s.root, "_NET_CLIENT_LIST"), [one, two]);
+    assert_eq!(s.get(one, "_NET_FRAME_EXTENTS"), [4, 4, 24, 4]);
+
+    let (x, y, ..) = s.geometry(one);
+    s.click(x + 5, y + 5);
+    s.wait_active(one);
+    s.wait(vec![two, one], || s.stacking());
+
+    s.conn.destroy_window(one).unwrap();
+    s.wait_active(two);
+    s.conn.unmap_window(two).unwrap();
+    s.wait_active(x11rb::NONE);
+    assert_eq!(s.get(two, "WM_STATE"), []);
+}
+
+#[test]
+fn a_second_window_manager_refuses_to_start() {
+    let s = Session::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_oneros-wm"))
+        .env("DISPLAY", &s.display)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("already running"));
+}
+
+#[test]
+fn the_pointer_moves_and_resizes() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let (x, y, ..) = s.geometry(w);
+    s.drag(LEFT, (x + 40, y - 12), (100, -80));
+    s.wait((x + 100, y - 80, 400, 300), || s.geometry(w));
+    // The title bar cannot leave the screen.
+    s.drag(LEFT, (x + 140, y - 92), (0, -190));
+    s.wait((x + 100, TITLE, 400, 300), || s.geometry(w));
+
+    let (x, y, ..) = s.geometry(w);
+    s.drag(LEFT, (x + 401, y + 301), (60, 40));
+    s.wait((x, y, 460, 340), || s.geometry(w));
+    s.drag(LEFT, (x - 2, y + 100), (50, 70));
+    s.wait((x + 50, y, 410, 340), || s.geometry(w));
+
+    let (cx, cy) = s.center(w);
+    s.key(ALT, true);
+    s.drag(LEFT, (cx, cy), (-30, 45));
+    s.wait((x + 20, y + 45, 410, 340), || s.geometry(w));
+    let (cx, cy) = s.center(w);
+    s.drag(RIGHT, (cx + 50, cy + 50), (20, 10));
+    s.key(ALT, false);
+    s.wait((x + 20, y + 45, 430, 350), || s.geometry(w));
+}
+
+#[test]
+fn title_bar_buttons_work_on_release() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let floating = s.geometry(w);
+    let button = |n: i16| {
+        let (x, y, width, _) = s.geometry(w);
+        (x + width as i16 - TITLE * n + TITLE / 2, y - TITLE / 2)
+    };
+    let (x, y) = button(2);
+    s.click(x, y);
+    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    assert_eq!(s.states(w), ["MAXIMIZED_HORZ", "MAXIMIZED_VERT"]);
+    let (x, y) = button(2);
+    s.click(x, y);
+    s.wait(floating, || s.geometry(w));
+
+    // Letting go elsewhere takes a press back.
+    let (x, y) = button(1);
+    s.drag(LEFT, (x, y), (-100, 0));
+    let (x, y) = button(3);
+    s.click(x, y);
+    s.wait(vec!["HIDDEN".to_owned()], || s.states(w));
+    s.wait(false, || s.visible(w));
+    assert_eq!(s.get(w, "WM_STATE")[0], 3);
+    // Applications restore themselves by mapping their window.
+    s.map(w);
+    s.wait_active(w);
+    assert_eq!(s.geometry(w), floating);
+}
+
+#[test]
+fn double_click_maximizes_and_dragging_restores() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let (x, y, ..) = s.geometry(w);
+    s.click(x + 50, y - 12);
+    s.click(x + 50, y - 12);
+    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.drag(LEFT, (512, 10), (0, 100));
+    s.wait((400, 300), || {
+        let (_, _, width, height) = s.geometry(w);
+        (width, height)
+    });
+    s.wait(true, || {
+        let (x, y, ..) = s.geometry(w);
+        (308..=316).contains(&x) && y == 100 + TITLE
+    });
+}
+
+#[test]
+fn shortcuts_control_the_active_window() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let floating = s.geometry(w);
+    s.tap(&[SUPER, UP]);
+    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.tap(&[SUPER, u32::from(b'f')]);
+    s.wait((0, 0, 1024, 768), || s.geometry(w));
+    s.tap(&[SUPER, u32::from(b'f')]);
+    s.tap(&[SUPER, UP]);
+    s.wait(floating, || s.geometry(w));
+    s.tap(&[SUPER, DOWN]);
+    s.wait(false, || s.visible(w));
+    s.tap(&[ALT, TAB]);
+    s.wait_active(w);
+
+    // Closing asks the application; it does not kill it.
+    let delete = s.atom("WM_DELETE_WINDOW");
+    s.set(w, "WM_PROTOCOLS", AtomEnum::ATOM, &[delete]);
+    s.tap(&[ALT, F4]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(x11rb::protocol::Event::ClientMessage(e)) = s.conn.poll_for_event().unwrap() {
+            assert_eq!(e.data.as_data32()[0], delete);
+            break;
+        }
+        assert!(Instant::now() < deadline, "no request to close");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn alt_tab_follows_recent_use() {
+    let s = Session::new();
+    let (one, two, three) = (s.open(200, 100), s.open(200, 100), s.open(200, 100));
+    s.tap(&[ALT, TAB]);
+    s.wait_active(two);
+    s.tap(&[ALT, TAB]);
+    s.wait_active(three);
+
+    s.key(ALT, true);
+    s.tap(&[TAB]);
+    s.tap(&[TAB]);
+    s.wait(Some(one), || s.stacking().last().copied());
+    assert_eq!(s.get(s.root, "_NET_ACTIVE_WINDOW"), [three]);
+    s.tap(&[ESCAPE]);
+    s.wait(Some(three), || s.stacking().last().copied());
+    s.key(ALT, false);
+    s.wait_active(three);
+
+    s.tap(&[ALT, SHIFT, TAB]);
+    s.wait_active(one);
+}
+
+#[test]
+fn workspaces_separate_windows() {
+    let s = Session::new();
+    let (one, two) = (s.open(400, 300), s.open(400, 300));
+    s.tap(&[SUPER, SHIFT, u32::from(b'2')]);
+    s.wait(false, || s.visible(two));
+    s.wait_active(one);
+    s.tap(&[SUPER, u32::from(b'2')]);
+    s.wait_active(two);
+    assert!(!s.visible(one));
+    assert_eq!(s.get(two, "_NET_WM_DESKTOP"), [1]);
+    assert_eq!(s.get(s.root, "_NET_CURRENT_DESKTOP"), [1]);
+    // Being on another workspace is not the same as being minimized.
+    assert!(s.states(one).is_empty());
+
+    s.message(s.root, "_NET_CURRENT_DESKTOP", [2, 0, 0, 0, 0]);
+    s.wait_active(x11rb::NONE);
+    s.message(one, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    s.wait_active(one);
+    s.message(s.root, "_NET_CURRENT_DESKTOP", [99, 0, 0, 0, 0]);
+    s.message(two, "_NET_WM_DESKTOP", [0, 2, 0, 0, 0]);
+    s.wait(true, || s.visible(two));
+}
+
+#[test]
+fn panels_reserve_space_and_fullscreen_covers_them() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    s.tap(&[SUPER, UP]);
+    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    let panel = s.add_panel();
+    s.wait((0, 32 + TITLE, 1024, 712), || s.geometry(w));
+    assert_eq!(s.geometry(panel), (0, 0, 1024, 32));
+    s.wait_active(w);
+    assert_eq!(s.get(s.root, "_NET_CLIENT_LIST"), [w]);
+
+    // Which of the two is on top where the panel is?
+    let top_is_panel = || {
+        s.point(500, 5);
+        let pointer = s.conn.query_pointer(s.root).unwrap().reply().unwrap();
+        pointer.child == panel
+    };
+    assert!(top_is_panel());
+    let fullscreen = s.atom("_NET_WM_STATE_FULLSCREEN");
+    s.message(w, "_NET_WM_STATE", [2, fullscreen, 0, 1, 0]);
+    s.wait((0, 0, 1024, 768), || s.geometry(w));
+    s.wait(false, top_is_panel);
+    let other = s.open(200, 100);
+    s.wait(true, top_is_panel);
+    s.message(other, "_NET_CLOSE_WINDOW", [0; 5]);
+
+    // `other` belongs to this connection, so it was not closed but killed along
+    // with it. A new connection must find the panel's space released.
+    let (conn, _) = x11rb::connect(Some(&s.display)).unwrap();
+    let area = conn.intern_atom(false, b"_NET_WORKAREA").unwrap();
+    let area = area.reply().unwrap().atom;
+    s.wait(Some(0), || {
+        let cookie = conn.get_property(false, s.root, area, AtomEnum::ANY, 0, 4);
+        let reply = cookie.unwrap().reply().unwrap();
+        reply.value32().and_then(|mut v| v.nth(1))
+    });
+}
+
+#[test]
+fn applications_can_ask_for_geometry_and_no_frame() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let aux = ConfigureWindowAux::new().x(50).y(60).width(500).height(200);
+    s.conn.configure_window(w, &aux).unwrap();
+    s.wait((50 + BORDER, 60 + TITLE, 500, 200), || s.geometry(w));
+    // Requests that would put the title bar out of reach are corrected.
+    let aux = ConfigureWindowAux::new().x(-9000).y(-9000);
+    s.conn.configure_window(w, &aux).unwrap();
+    s.wait(TITLE, || s.geometry(w).1);
+    assert!(s.geometry(w).0 + 500 > 0);
+
+    let plain = s.create(300, 200);
+    let hints = [2, 0, 0, 0, 0];
+    s.set(plain, "_MOTIF_WM_HINTS", AtomEnum::CARDINAL, &hints);
+    s.map(plain);
+    s.wait_active(plain);
+    assert_eq!(s.get(plain, "_NET_FRAME_EXTENTS"), [0; 4]);
+    assert_eq!(s.geometry(plain), (362, 284, 300, 200));
+}
+
+#[test]
+fn dialogs_are_centred_on_their_parent_and_stay_above() {
+    let s = Session::new();
+    let parent = s.open(400, 300);
+    let (x, y, ..) = s.geometry(parent);
+    s.drag(LEFT, (x + 40, y - 12), (100, 90));
+    s.wait(x + 100, || s.geometry(parent).0);
+    let dialog = s.create(200, 100);
+    s.set(dialog, "WM_TRANSIENT_FOR", AtomEnum::WINDOW, &[parent]);
+    s.map(dialog);
+    s.wait_active(dialog);
+    let ((px, py), (dx, dy)) = (s.center(parent), s.center(dialog));
+    assert!((px - dx).abs() <= 1 && (py - dy).abs() <= 1);
+    s.message(parent, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    s.wait_active(parent);
+    s.wait(vec![parent, dialog], || s.stacking());
+}
+
+#[test]
+fn everything_survives_a_crash() {
+    let mut s = Session::new();
+    let windows = [(); 4].map(|()| s.open(400, 300));
+    let [floating, maximized, minimized, elsewhere] = windows;
+    let (x, y, ..) = s.geometry(floating);
+    s.message(elsewhere, "_NET_WM_DESKTOP", [1, 2, 0, 0, 0]);
+    s.message(minimized, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]);
+    s.wait_active(maximized);
+    s.tap(&[SUPER, UP]);
+    s.wait((0, TITLE, 1024, 744), || s.geometry(maximized));
+    s.message(floating, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    s.wait_active(floating);
+    s.drag(LEFT, (x + 40, y - 12), (-100, 50));
+    s.wait((x - 100, y + 50, 400, 300), || s.geometry(floating));
+    let read =
+        |s: &Session| windows.map(|w| (s.visible(w), s.states(w), s.get(w, "_ONEROS_FLOATING")));
+    // The drag's result is written a moment after the window has moved.
+    s.wait(u32::from((x - 100 - BORDER).cast_unsigned()), || {
+        s.get(floating, "_ONEROS_FLOATING")[0]
+    });
+    let (before, order) = (read(&s), s.stacking());
+
+    s.restart_wm();
+    s.wait_active(floating);
+    s.wait(before, || read(&s));
+    assert_eq!(s.stacking(), order);
+    assert_eq!(s.geometry(floating), (x - 100, y + 50, 400, 300));
+    s.message(maximized, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    s.wait_active(maximized);
+    s.tap(&[SUPER, UP]);
+    s.wait((400, 300), || {
+        let (_, _, width, height) = s.geometry(maximized);
+        (width, height)
+    });
+}
+
+#[test]
+fn hostile_properties_do_no_harm() {
+    let mut s = Session::new();
+    let w = s.create(1, 1);
+    let max = u32::MAX;
+    s.set(w, "WM_NORMAL_HINTS", AtomEnum::WM_SIZE_HINTS, &[max; 18]);
+    s.set(w, "_ONEROS_FLOATING", AtomEnum::CARDINAL, &[max >> 1; 4]);
+    s.set(w, "_NET_WM_DESKTOP", AtomEnum::CARDINAL, &[max]);
+    s.set(w, "WM_TRANSIENT_FOR", AtomEnum::WINDOW, &[w]);
+    s.map(w);
+    s.wait_active(w);
+    for kind in ["_NET_WM_STATE", "_NET_WM_DESKTOP", "_NET_WM_MOVERESIZE"] {
+        s.message(w, kind, [max; 5]);
+        s.message(max, kind, [max; 5]);
+    }
+    let aux = ConfigureWindowAux::new().x(32767).y(32767).width(65535);
+    s.conn.configure_window(w, &aux).unwrap();
+    s.key(ALT, true);
+    s.drag(RIGHT, (10, 10), (700, 700));
+    s.key(ALT, false);
+    let next = s.open(200, 100);
+    assert!(s.visible(next));
+    assert!(s.wm.0.try_wait().unwrap().is_none());
+}
+
+#[test]
+fn an_idle_window_manager_never_wakes_up() {
+    let s = Session::new();
+    let w = s.open(400, 300);
+    let status = format!("/proc/{}/status", s.wm.0.id());
+    let switches = || {
+        let text = std::fs::read_to_string(&status).unwrap();
+        let line = text.lines().find(|l| l.starts_with("voluntary_ctxt"));
+        line.map(str::to_owned)
+    };
+    sleep(Duration::from_millis(300));
+    let before = switches();
+    // Moving the pointer over the content concerns only the application.
+    let (x, y) = s.center(w);
+    s.point(x, y);
+    sleep(Duration::from_millis(100));
+    let entered = switches();
+    for step in 0..50 {
+        s.point(x + step, y);
+    }
+    sleep(Duration::from_secs(1));
+    assert_eq!(switches(), entered);
+    assert_eq!(entered, before);
+}
