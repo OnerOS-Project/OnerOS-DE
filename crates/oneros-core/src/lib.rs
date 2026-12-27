@@ -3,6 +3,8 @@
 //! Nothing here may depend on Wayland or X11.
 
 pub mod color;
+pub mod desktop;
+pub mod geometry;
 
 /// Version of the OnerOS DE workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
