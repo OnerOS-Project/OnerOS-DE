@@ -2,9 +2,9 @@
 
 Read from `src/styles/tokens/` in https://github.com/OnerOS-Project/Web-Preview at commit `11d7848` (2026-09-03). These are the preview's values, not agreed native values.
 
-## Conflict: accent
+## Accent
 
-The preview's default accent is **green, `#47b895`**, also in its active borders and taskbar border. The native docs specify a **blue** accent. The docs win. No exact blue has been agreed; the preview's only default blue is its info colour `#3b82f6`. Propose a value and mark it as a proposal. Do not carry the green over.
+The default accent is green, `#47b895`, in both the preview and the native desktop (D-015). Unlike the preview, native puts dark text on it: `#181818` gives 7.24:1, white only 2.45:1.
 
 ## Colour
 

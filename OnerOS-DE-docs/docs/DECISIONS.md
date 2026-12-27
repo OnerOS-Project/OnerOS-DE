@@ -20,6 +20,14 @@ This file records currently agreed project direction. Update it when a decision 
 | D-012 | Linker | Target toolchain linker, typically ld |
 | D-013 | Process model | Separate processes for major components where isolation justifies overhead |
 | D-014 | Development workflow | Nested/windowed development session is P0; no host logout required |
+| D-015 | Default accent color | Green `#47b895`, matching the Web Preview |
+
+### D-015: Default accent color (2026-12-27)
+
+**Context:** The documentation named a blue accent, while the Web Preview used green. The blue was only an example.
+**Decision:** The default accent is green, `#47b895`. Users may still choose another accent.
+**Alternatives:** A blue accent; rejected because it would diverge from the existing visual identity.
+**Consequences:** White text on this accent has a contrast of only 2.45:1, so text and icons placed on it must be dark (`#181818` gives 7.24:1). The accent itself is readable on the dark surfaces, from 5.15:1 on `#333333` to 7.24:1 on `#181818`.
 
 ## Proposals requiring validation
 

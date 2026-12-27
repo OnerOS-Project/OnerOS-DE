@@ -9,7 +9,7 @@ The specs are `OnerOS-DE-docs/docs/DESKTOP-EXPERIENCE.md` and `DESIGN-PRINCIPLES
 
 ## Fixed
 
-- Dark-first, blue accent, top panel plus dock, floating windows.
+- Dark-first, green accent `#47b895` (D-015) with dark text on it, top panel plus dock, floating windows.
 - **Opaque comes first.** Design the version without blur, transparency or shadows, and make it look finished. Effects are added on top and never carry meaning.
 - Every surface works at 800x600, by keyboard alone, with animations off, and at 2x scale.
 

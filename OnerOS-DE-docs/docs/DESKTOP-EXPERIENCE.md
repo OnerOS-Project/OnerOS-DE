@@ -42,7 +42,7 @@ Planned features:
 ## 6. Visual language
 
 - Dark-first surfaces.
-- Blue accent color.
+- Green accent color, `#47b895` by default (D-015).
 - Clear typography and recognizable controls.
 - Consistent spacing, borders and corner treatment.
 - Restrained transitions.

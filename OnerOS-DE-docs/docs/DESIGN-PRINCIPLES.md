@@ -51,7 +51,7 @@ The idle desktop should perform as little work as reasonably possible.
 
 ## 6. Consistent visual identity
 
-The visual direction is dark-first, with blue accents, clear typography, recognizable controls and restrained use of transparency. The default desktop layout is a top panel and a dock.
+The visual direction is dark-first, with green accents (`#47b895`), clear typography, recognizable controls and restrained use of transparency. The default desktop layout is a top panel and a dock.
 
 Visual identity must not depend on GPU-intensive effects. Opaque surfaces must remain first-class, not degraded fallbacks.
 
