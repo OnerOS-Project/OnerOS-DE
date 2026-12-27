@@ -62,7 +62,7 @@ No state relies on colour alone.
 
 ## Drawing: prototype P1
 
-P1 draws the `oneros-2026` panel on X11 with `tiny-skia` 0.12 (shapes) and `cosmic-text` 0.19 (text), on the CPU. `make test-prototypes` repeats its checks. The choice of these libraries is a **candidate**, not a decision.
+P1 draws the `oneros-2026` panel on X11 with `tiny-skia` 0.12 (shapes) and `cosmic-text` 0.19 (text), on the CPU. `make test-prototypes` repeats its checks. The choice of these libraries is agreed (D-018).
 
 Measured on x86_64 under Xvfb at 1280x400, release builds, files already in the disk cache:
 
@@ -89,4 +89,4 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 - `oneros-2026` also has its own window frames, with centred titles and a dark title bar. `oneros-wm` has one style so far.
 - Where the setting is stored; there is no configuration system yet.
 - Which processes to use: panel and dock together or apart.
-- Whether to adopt the drawing libraries of prototype P1, and how to support screen readers with them.
+- How to support screen readers.

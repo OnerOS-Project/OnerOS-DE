@@ -23,6 +23,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-015 | Default accent color | Green `#47b895`, matching the Web Preview |
 | D-016 | X11 window manager | Our own, built on `x11rb`, running as a separate process |
 | D-017 | Panel and dock layouts | "OnerOS 2026" by default; attached centred dock and full-width taskbar as options |
+| D-018 | Drawing of shell components | On the CPU with `tiny-skia` (shapes) and `cosmic-text` (text) |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -52,6 +53,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** A single layout; rejected in favour of user choice.
 **Consequences:** Components must take their arrangement from a setting, and each layout has to work at 800x600 and without effects. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
 
+### D-018: Drawing with tiny-skia and cosmic-text (2026-12-27)
+
+**Context:** Panel, dock, menus and window titles need scalable text and icons without OpenGL, on both backends.
+**Decision:** Draw on the CPU with `tiny-skia` and `cosmic-text`.
+**Alternatives:** GTK (ready-made controls and accessibility, but a large C dependency; its cost was not measured), Qt (C++, conflicts with D-002).
+**Consequences:** We build controls and screen reader support ourselves. Prototype P1 used 4 MB on x86_64; see [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
@@ -67,8 +75,7 @@ This file records currently agreed project direction. Update it when a decision 
 3. Which IPC contracts are needed between the session manager, compositor, shell and services?
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?
-6. How do shell components draw text and icons, without OpenGL and on both backends? Candidate: `tiny-skia` and `cosmic-text`, tried in prototype P1; see [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
-7. Which components are critical to session survival, and which can be independently restarted?
+6. Which components are critical to session survival, and which can be independently restarted?
 
 ## Decision policy
 
