@@ -205,10 +205,10 @@ def w1():
 
 
 def panel():
-    p1("oneros-panel", "oneros-panel")
+    p1("oneros-panel", "oneros-panel", height=670)  # The dock needs 58.
 
 
-def p1(program="p1-panel", prefix="p1"):
+def p1(program="p1-panel", prefix="p1", height=728):
     def root(prop):
         return subprocess.run(["xprop", "-root", prop], env=nested.session.env,
                               capture_output=True, text=True).stdout.strip()
@@ -229,7 +229,7 @@ def p1(program="p1-panel", prefix="p1"):
     check("uses Roboto", "font Roboto" in ready[0])
     maps = pathlib.Path(f"/proc/{pid}/maps").read_text()
     check("no OpenGL library loaded", not re.search(r"lib(EGL|GL|GLES|gallium)", maps))
-    check("reserves its height", wait_for(lambda: "0, 40, 1024, 728" in root("_NET_WORKAREA")))
+    check("reserves its height", wait_for(lambda: f"0, 40, 1024, {height}" in root("_NET_WORKAREA")))
 
     empty = pixels()
     nested.t_run(["xterm"], name="term", wait_ms=800)

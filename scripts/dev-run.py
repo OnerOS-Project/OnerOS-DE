@@ -8,6 +8,7 @@ Build first; `make run` and `make test-run` do that.
 """
 import os
 import pathlib
+import pwd
 import signal
 import subprocess
 import sys
@@ -35,7 +36,9 @@ def wait_for(condition, seconds=10):
 
 def self_test(proc, children):
     def terminal():
-        return next((w for w in nested.t_status()["windows"]
+        # Not the title, which the shell in it changes.
+        return next(([w[k] for k in ("id", "x", "y", "width", "height") if k in w]
+                     for w in nested.t_status()["windows"]
                      if "terminal" in w["class"] and w["x"] > 0), None)
 
     def component(name):
@@ -48,11 +51,11 @@ def self_test(proc, children):
     def panel_space():
         shown = subprocess.run(["xprop", "-root", "_NET_WORKAREA"], env=nested.session.env,
                                capture_output=True, text=True).stdout
-        return "= 0, 40, 1024, 728" in shown
+        return "= 0, 40, 1024, 670" in shown
 
     wait_for(panel_space)
     before = wait_for(terminal)
-    print("PASS  the session starts a window manager, a panel and a terminal")
+    print("PASS  the session starts a window manager, a shell and a terminal")
     old = window_manager()
     os.kill(old, signal.SIGKILL)
 
@@ -76,10 +79,50 @@ def self_test(proc, children):
     wait_for(panel_space)
     print("PASS  a killed panel is restarted")
 
-    proc.send_signal(signal.SIGTERM)
+    old_wallpaper = component("oneros-wallpape")  # The kernel keeps 15 characters.
+    os.kill(old_wallpaper, signal.SIGKILL)
+
+    def new_wallpaper():
+        return component("oneros-wallpape") not in (None, old_wallpaper)
+    wait_for(new_wallpaper)
+    time.sleep(0.5)  # Its new picture closes an open menu.
+    print("PASS  a killed wallpaper is restarted")
+
+    def windows(name):
+        return [w for w in nested.t_status()["windows"] if name in w["class"]]
+
+    def dock():
+        return next((w for w in windows("oneros-panel") if w["y"] > 600), None)
+
+    def menu():
+        return next((w for w in windows("oneros-panel") if w["height"] > 200), None)
+
+    def menu_closed():
+        return menu() is None
+
+    def two_terminals():
+        return len(windows("XTerm")) == 2
+    shown = wait_for(dock)
+    launcher = (shown["x"] + 30, shown["y"] + 25)
+    nested.t_pointer("click", *launcher)
+    wait_for(menu)
+    nested.t_pointer("click", 5, 400)
+    wait_for(menu_closed)
+    nested.t_pointer("click", *launcher)
+    wait_for(menu)
+    nested.t_keyboard(text="TERMIN\n")
+    wait_for(menu_closed)
+    wait_for(two_terminals)
+    print("PASS  the start menu opens, closes, and starts a program found by typing")
+
+    nested.t_pointer("click", *launcher)
+    place = wait_for(menu)
+    corner = (place["x"] + place["width"] - 30, place["y"] + place["height"] - 28)
+    nested.t_pointer("click", *corner)
+    nested.t_pointer("click", *corner)
     if proc.wait(10) != 0 or children():
         sys.exit("FAIL  the session did not stop cleanly")
-    print("PASS  the session stops cleanly")
+    print("PASS  logging out from the menu stops the session cleanly")
 
 
 def main():
@@ -92,7 +135,14 @@ def main():
     else:
         nested.t_start("window", 1280, 800)
     try:
-        proc = subprocess.Popen(SESSION, env=nested.session.env, stdin=subprocess.DEVNULL)
+        env = dict(nested.session.env)
+        # `nix develop` names a shell without line editing.
+        env["SHELL"] = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
+        if not check and "XDG_DATA_DIRS" in os.environ:
+            # Offer the applications of the host. They run inside the nested
+            # session, with its own empty home directory.
+            env["XDG_DATA_DIRS"] = os.environ["XDG_DATA_DIRS"]
+        proc = subprocess.Popen(SESSION, env=env, stdin=subprocess.DEVNULL)
 
         def children():
             path = pathlib.Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
