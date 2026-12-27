@@ -1,0 +1,24 @@
+# OnerOS DE Documentation
+
+This directory contains project-level specifications for the native OnerOS desktop environment.
+
+## Reading order
+
+1. [Design principles](DESIGN-PRINCIPLES.md) — what the system optimizes for.
+2. [Architecture](ARCHITECTURE.md) — how the native desktop is structured.
+3. [Desktop experience](DESKTOP-EXPERIENCE.md) — user-facing behavior and layout.
+4. [Development workflow](DEVELOPMENT.md) — how to develop and test without logging out of the host session.
+5. [Build and platforms](BUILD-AND-PLATFORMS.md) — toolchain and hardware targets.
+6. [Roadmap and status](ROADMAP.md) — priorities and implementation status.
+7. [Architecture decisions](DECISIONS.md) — decisions and open questions.
+8. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
+
+## Status vocabulary
+
+- **Agreed:** explicitly selected project direction.
+- **Planned:** intended functionality that has not necessarily been implemented.
+- **Candidate:** a technology or approach under consideration.
+- **Future goal:** desirable compatibility or functionality not required for the first release.
+- **Open:** requires a prototype, research or an explicit decision.
+
+Specifications should be updated when implementation reveals a constraint or a decision changes. Keep implementation status honest and link requirements to tests or code once they exist.

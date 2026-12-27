@@ -1,0 +1,7 @@
+/target/
+/result
+/result-*
+__pycache__/
+.direnv/
+.claude/settings.local.json
+/OnerOS-DE-documentation.zip
