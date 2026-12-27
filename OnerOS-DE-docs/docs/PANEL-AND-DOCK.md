@@ -1,6 +1,6 @@
 # Panel and Dock
 
-Design specification. **Only a prototype of the panel exists.** The three layouts are agreed (D-017); sizes, colours and details are proposals until tried in the native version.
+Design specification. **Of all this, only the panel of `oneros-2026` exists, on X11.** The three layouts are agreed (D-017); sizes, colours and details are proposals until tried in the native version.
 
 ## Layouts
 
@@ -51,14 +51,54 @@ No state relies on colour alone.
 - Buttons at a screen edge react up to the last pixel, except in the floating dock.
 - Workspaces: a click switches, the wheel moves to the next one.
 - The status area and the clock open the [action center](ACTION-CENTER.md). Lock, log out and power off are in the launcher.
-- Search covers applications and settings. Arrow keys select, Enter opens, Esc closes.
 - Every element can be reached with Tab and arrow keys, and Esc returns the focus to the window.
+
+## Start menu
+
+Opens above the dock from the four dots: a field that filters while typing, the list of applications and a bottom bar.
+
+- **Quick launch:** the left end of the bottom bar holds up to five applications, as icons in one colour. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
+- The right end has lock, log out and power off.
+- The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
+
+## Search
+
+Opens below the search field, arranged like a file manager's search:
+
+- A large field, then the scopes All, Applications, Files and Settings with the number of results.
+- Results on the left; on the right a preview of the selected one with its kind, date and an Open button.
+- At the bottom, the path to the selected item.
+- Arrow keys select, Enter opens, Esc closes. Up and down wrap around.
+
+It is 680 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
+
+How files are found is open. A permanent index costs memory and disk activity, so the first version should look only at names in the home directory, and only while searching.
 
 ## Cost
 
 - Opaque surfaces with 1 px borders. No blur, shadows or gradients in any layout.
 - No animation while idle. The clock wakes once a minute, without seconds.
 - Only the changed button is redrawn.
+
+## Implemented: `oneros-panel`
+
+`oneros-panel [--scale N] [--appearance FILE]` draws the panel of `oneros-2026` on X11.
+
+| Works | Only drawn | Missing |
+|---|---|---|
+| Workspaces with click and wheel, clock, accent, scale, change of screen width | Search field, network, volume and battery icons | Dock, menus, tooltips, keyboard use, Glass, other layouts, more than one monitor, Wayland |
+
+`oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs`.
+
+The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, or `~/.config/oneros/appearance.conf`:
+
+    accent = #47b895
+    style = opaque
+    glass = 50
+
+A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` is accepted but drawn opaque, since nothing provides a wallpaper yet.
+
+`make test-panel` checks it in a nested session. Measured on x86_64, release build: 3.9 MB (PSS), ready within 52 ms, no wakeup within a minute and one when the minute changes. The timer follows the system clock, so the time is right at once after sleep or a clock change; that has not been tested on real hardware.
 
 ## Drawing: prototype P1
 
@@ -87,6 +127,6 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 
 - Rounded corners without a compositing manager on X11 have jagged edges. The floating dock may need square corners there.
 - `oneros-2026` also has its own window frames, with centred titles and a dark title bar. `oneros-wm` has one style so far.
-- Where the setting is stored; there is no configuration system yet.
+- Where the layout setting is stored, and how running components learn of a change in the appearance.
 - Which processes to use: panel and dock together or apart.
 - How to support screen readers.

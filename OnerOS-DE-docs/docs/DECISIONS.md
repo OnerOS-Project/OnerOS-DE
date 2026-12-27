@@ -26,6 +26,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-018 | Drawing of shell components | On the CPU with `tiny-skia` (shapes) and `cosmic-text` (text) |
 | D-019 | Glass style | Optional; opaque surfaces stay the default |
 | D-020 | Personal appearance | Users choose the accent colour and the amount of Glass; green stays the default |
+| D-021 | Default wallpaper | `lake-sunset`; `graphite`, one colour, in the Legacy profile |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -75,6 +76,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** Personalization has a "Main accent" section and an amount of Glass in percent. Green `#47b895` stays the default accent.
 **Alternatives:** A fixed accent and one fixed Glass strength; rejected because users should have the choice.
 **Consequences:** Components never hard-code the accent or the opacity. Both are limited so that text stays readable; see [ACTION-CENTER.md](ACTION-CENTER.md) and [WALLPAPERS.md](WALLPAPERS.md).
+
+### D-021: Default wallpaper (2026-12-27)
+
+**Context:** Six wallpapers are supplied, and one has to be shown first.
+**Decision:** `lake-sunset` is the default. The Legacy profile uses `graphite`.
+**Alternatives:** One default for all profiles; rejected because a picture takes 1.8 MiB at 800 by 600, and one colour takes none.
+**Consequences:** Text on shell surfaces must stay readable over both. See [WALLPAPERS.md](WALLPAPERS.md).
 
 ## Proposals requiring validation
 

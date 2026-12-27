@@ -2,6 +2,8 @@
 
 Six wallpapers are in `assets/wallpapers/`. **Nothing in the desktop shows them yet**; the behaviour below is a proposal.
 
+The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
+
 ## Supplied pictures
 
 | File | Name in the interface | Brightness |
@@ -49,7 +51,6 @@ The colours other than green are proposals. Red as an accent may be mistaken for
 
 ## Open points
 
-- The default. Proposal: `lake-sunset`, and `graphite` in the Legacy profile.
 - Whether to draw SVG on the user's computer, which needs a library such as `resvg`, or to supply ready pictures in a few sizes. Own pictures need decoders for PNG and JPEG in either case.
 - Which process draws the wallpaper.
 - A different picture on each monitor.
