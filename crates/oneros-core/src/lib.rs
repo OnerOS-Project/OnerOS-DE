@@ -2,6 +2,7 @@
 //!
 //! Nothing here may depend on Wayland or X11.
 
+pub mod appearance;
 pub mod color;
 pub mod desktop;
 pub mod geometry;

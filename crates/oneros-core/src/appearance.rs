@@ -1,0 +1,188 @@
+//! What users choose about the look of the shell (decisions D-019 and D-020).
+//!
+//! ```text
+//! # Comments take a whole line.
+//! accent = #47b895
+//! style = glass
+//! glass = 50
+//! ```
+
+use std::fmt;
+
+use crate::color::{DEFAULT_ACCENT, ON_LIGHT, Rgb};
+
+/// Least contrast of normal text with its background (WCAG AA).
+const READABLE: f64 = 4.5;
+/// A glass surface stays distinct from the wallpaper.
+const LEAST_OPACITY: f64 = 0.4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    #[default]
+    Opaque,
+    Glass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Appearance {
+    /// As chosen; draw with [`Appearance::accent`].
+    chosen_accent: Rgb,
+    pub style: Style,
+    /// Amount of glass in percent, 0 to 100.
+    glass: u8,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            chosen_accent: DEFAULT_ACCENT,
+            style: Style::Opaque,
+            glass: 50,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppearanceError {
+    line: usize,
+    message: String,
+}
+
+impl fmt::Display for AppearanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for AppearanceError {}
+
+impl Appearance {
+    /// Settings that are not mentioned keep their default.
+    pub fn parse(text: &str) -> Result<Self, AppearanceError> {
+        let mut appearance = Self::default();
+        for (line, raw) in (1..).zip(text.lines()) {
+            let content = raw.trim();
+            if content.is_empty() || content.starts_with('#') {
+                continue;
+            }
+            let error = |message: String| AppearanceError { line, message };
+            let (key, value) = content
+                .split_once('=')
+                .map(|(key, value)| (key.trim(), value.trim()))
+                .ok_or_else(|| error("expected key = value".to_owned()))?;
+            match key {
+                "accent" => {
+                    appearance.chosen_accent =
+                        value.parse().map_err(|e| error(format!("{key}: {e}")))?;
+                }
+                "style" => {
+                    appearance.style = match value {
+                        "opaque" => Style::Opaque,
+                        "glass" => Style::Glass,
+                        _ => return Err(error("style is opaque or glass".to_owned())),
+                    };
+                }
+                "glass" => {
+                    appearance.glass = value
+                        .parse()
+                        .ok()
+                        .filter(|percent| *percent <= 100)
+                        .ok_or_else(|| error("glass is a number from 0 to 100".to_owned()))?;
+                }
+                _ => return Err(error(format!("unknown setting '{key}'"))),
+            }
+        }
+        Ok(appearance)
+    }
+
+    /// The accent to draw with: the chosen colour, lightened as far as needed
+    /// for dark text on it to be readable.
+    pub fn accent(&self) -> Rgb {
+        let mut color = self.chosen_accent;
+        while color.contrast(ON_LIGHT) < READABLE || color.foreground() != ON_LIGHT {
+            // Rounded up, so every step gets closer to white.
+            let lighter = |c: u8| c + (255 - c).div_ceil(16);
+            color = Rgb::new(lighter(color.r), lighter(color.g), lighter(color.b));
+        }
+        color
+    }
+
+    /// Opacity of shell surfaces, from 0.0 to 1.0. `minimum` is the least that
+    /// keeps text readable on the current wallpaper.
+    pub fn opacity(&self, minimum: f64) -> f64 {
+        match self.style {
+            Style::Opaque => 1.0,
+            Style::Glass => {
+                let minimum = minimum.clamp(LEAST_OPACITY, 1.0);
+                1.0 - f64::from(self.glass) / 100.0 * (1.0 - minimum)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_settings_and_keeps_defaults_for_the_rest() {
+        assert_eq!(Appearance::parse(""), Ok(Appearance::default()));
+        let parsed = Appearance::parse("# look\n\naccent = #60a5fa\nstyle=glass\nglass = 100\n");
+        assert_eq!(
+            parsed,
+            Ok(Appearance {
+                chosen_accent: Rgb::new(0x60, 0xa5, 0xfa),
+                style: Style::Glass,
+                glass: 100,
+            })
+        );
+    }
+
+    #[test]
+    fn reports_the_line_of_each_mistake() {
+        for (text, line) in [
+            ("accent = green", 1),
+            ("\naccent", 2),
+            ("style = clear", 1),
+            ("glass = 101", 1),
+            ("glass = -1", 1),
+            ("style = glass\ncolour = red", 2),
+        ] {
+            assert_eq!(
+                Appearance::parse(text).map_err(|e| e.line),
+                Err(line),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dark_text_is_readable_on_every_accent() {
+        let accent = |text: &str| {
+            Appearance::parse(&format!("accent = {text}"))
+                .unwrap()
+                .accent()
+        };
+        for offered in [
+            "#47b895", "#60a5fa", "#a78bfa", "#f472b6", "#f87171", "#f59e0b",
+        ] {
+            assert_eq!(accent(offered).to_string(), offered, "needs no change");
+        }
+        for dark in ["#000000", "#1e3a8a", "#0000ff", "#7f0000", "#777777"] {
+            let accent = accent(dark);
+            assert_eq!(accent.foreground(), ON_LIGHT, "{dark}");
+            assert!(accent.contrast(ON_LIGHT) >= READABLE, "{dark}");
+        }
+    }
+
+    #[test]
+    fn glass_never_goes_below_the_readable_opacity() {
+        let opacity = |text: &str, minimum| Appearance::parse(text).unwrap().opacity(minimum);
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(opacity("glass = 100", 0.6), 1.0), "opaque style");
+        assert!(close(opacity("style = glass\nglass = 0", 0.6), 1.0));
+        assert!(close(opacity("style = glass\nglass = 50", 0.6), 0.8));
+        assert!(close(opacity("style = glass\nglass = 100", 0.6), 0.6));
+        assert!(close(opacity("style = glass\nglass = 100", 0.0), 0.4));
+    }
+}
