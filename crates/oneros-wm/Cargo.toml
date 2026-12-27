@@ -10,10 +10,13 @@ workspace = true
 
 [dependencies]
 oneros-core.workspace = true
+oneros-draw.workspace = true
+oneros-x11.workspace = true
+nix = { workspace = true, features = ["poll"] }
 
 [dependencies.x11rb]
 workspace = true
-features = ["randr"]
+features = ["damage", "randr", "shape"]
 
 [dev-dependencies.x11rb]
 workspace = true

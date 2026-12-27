@@ -8,6 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
+use x11rb::protocol::shape::{ConnectionExt as _, SK};
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
@@ -15,8 +16,9 @@ use x11rb::wrapper::ConnectionExt as _;
 
 const LEFT: u8 = 1;
 const RIGHT: u8 = 3;
-const TITLE: i16 = 24;
-const BORDER: i16 = 4;
+const TITLE: i16 = 32;
+const BUTTON: i16 = 28;
+const BORDER: i16 = 1;
 
 const TAB: u32 = 0xff09;
 const ESCAPE: u32 = 0xff1b;
@@ -310,11 +312,11 @@ impl Session {
 fn windows_are_centred_focused_and_listed() {
     let s = Session::new();
     let one = s.open(400, 300);
-    assert_eq!(s.geometry(one), (312, 244, 400, 300));
+    assert_eq!(s.geometry(one), (312, 249, 400, 300));
     let two = s.open(400, 300);
     assert_ne!(s.geometry(one), s.geometry(two));
     assert_eq!(s.get(s.root, "_NET_CLIENT_LIST"), [one, two]);
-    assert_eq!(s.get(one, "_NET_FRAME_EXTENTS"), [4, 4, 24, 4]);
+    assert_eq!(s.get(one, "_NET_FRAME_EXTENTS"), [1, 1, 32, 1]);
 
     let (x, y, ..) = s.geometry(one);
     s.click(x + 5, y + 5);
@@ -372,12 +374,14 @@ fn title_bar_buttons_work_on_release() {
     let w = s.open(400, 300);
     let floating = s.geometry(w);
     let button = |n: i16| {
+        let frame = s.get(w, "_NET_FRAME_EXTENTS")[1] as i16;
         let (x, y, width, _) = s.geometry(w);
-        (x + width as i16 - TITLE * n + TITLE / 2, y - TITLE / 2)
+        let right = x + width as i16 + frame - 6;
+        (right - BUTTON * n + BUTTON / 2, y - TITLE / 2)
     };
     let (x, y) = button(2);
     s.click(x, y);
-    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.wait((0, TITLE, 1024, 736), || s.geometry(w));
     assert_eq!(s.states(w), ["MAXIMIZED_HORZ", "MAXIMIZED_VERT"]);
     let (x, y) = button(2);
     s.click(x, y);
@@ -404,7 +408,7 @@ fn double_click_maximizes_and_dragging_restores() {
     let (x, y, ..) = s.geometry(w);
     s.click(x + 50, y - 12);
     s.click(x + 50, y - 12);
-    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.wait((0, TITLE, 1024, 736), || s.geometry(w));
     s.drag(LEFT, (512, 10), (0, 100));
     s.wait((400, 300), || {
         let (_, _, width, height) = s.geometry(w);
@@ -422,7 +426,7 @@ fn shortcuts_control_the_active_window() {
     let w = s.open(400, 300);
     let floating = s.geometry(w);
     s.tap(&[SUPER, UP]);
-    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.wait((0, TITLE, 1024, 736), || s.geometry(w));
     s.tap(&[SUPER, u32::from(b'f')]);
     s.wait((0, 0, 1024, 768), || s.geometry(w));
     s.tap(&[SUPER, u32::from(b'f')]);
@@ -500,9 +504,9 @@ fn panels_reserve_space_and_fullscreen_covers_them() {
     let s = Session::new();
     let w = s.open(400, 300);
     s.tap(&[SUPER, UP]);
-    s.wait((0, TITLE, 1024, 744), || s.geometry(w));
+    s.wait((0, TITLE, 1024, 736), || s.geometry(w));
     let panel = s.add_panel();
-    s.wait((0, 32 + TITLE, 1024, 712), || s.geometry(w));
+    s.wait((0, 32 + TITLE, 1024, 704), || s.geometry(w));
     assert_eq!(s.geometry(panel), (0, 0, 1024, 32));
     s.wait_active(w);
     assert_eq!(s.get(s.root, "_NET_CLIENT_LIST"), [w]);
@@ -584,7 +588,7 @@ fn everything_survives_a_crash() {
     s.message(minimized, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]);
     s.wait_active(maximized);
     s.tap(&[SUPER, UP]);
-    s.wait((0, TITLE, 1024, 744), || s.geometry(maximized));
+    s.wait((0, TITLE, 1024, 736), || s.geometry(maximized));
     s.message(floating, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
     s.wait_active(floating);
     s.drag(LEFT, (x + 40, y - 12), (-100, 50));
@@ -659,4 +663,80 @@ fn an_idle_window_manager_never_wakes_up() {
     sleep(Duration::from_secs(1));
     assert_eq!(switches(), entered);
     assert_eq!(entered, before);
+}
+
+#[test]
+fn transparent_parts_are_cut_off() {
+    let s = Session::new();
+    let screen = &s.conn.setup().roots[0];
+    let depth = screen.allowed_depths.iter().find(|d| d.depth == 32);
+    let visual = depth.unwrap().visuals[0].visual_id;
+    let colormap = s.conn.generate_id().unwrap();
+    s.conn
+        .create_colormap(ColormapAlloc::NONE, colormap, s.root, visual)
+        .unwrap();
+    let create = |popup: bool| {
+        let window = s.conn.generate_id().unwrap();
+        let aux = CreateWindowAux::new()
+            .colormap(colormap)
+            .border_pixel(0)
+            .background_pixel(0)
+            .override_redirect(u32::from(popup));
+        let class = WindowClass::INPUT_OUTPUT;
+        s.conn
+            .create_window(
+                32, window, s.root, 600, 400, 100, 80, 0, class, visual, &aux,
+            )
+            .unwrap();
+        window
+    };
+    let draw = |window: Window, color: u32, area: (i16, i16, u16, u16)| {
+        let gc = s.conn.generate_id().unwrap();
+        let aux = CreateGCAux::new().foreground(color);
+        s.conn.create_gc(gc, window, &aux).unwrap();
+        let (x, y, width, height) = area;
+        let area = Rectangle {
+            x,
+            y,
+            width,
+            height,
+        };
+        s.conn.poly_fill_rectangle(window, gc, &[area]).unwrap();
+        s.conn.flush().unwrap();
+    };
+    let shape = |window: Window| {
+        let cookie = s.conn.shape_get_rectangles(window, SK::BOUNDING).unwrap();
+        let rows = cookie.reply().unwrap().rectangles;
+        let rows = rows.iter().map(|r| (r.x, r.y, r.width, r.height));
+        rows.collect::<Vec<_>>()
+    };
+
+    // A menu with a shadow around it.
+    let menu = create(true);
+    s.map(menu);
+    draw(menu, 0x4000_0000, (0, 0, 100, 80));
+    draw(menu, 0xffff_ffff, (10, 5, 80, 60));
+    s.wait(vec![(10, 5, 80, 60)], || shape(menu));
+    // It starts afresh with another size.
+    let aux = ConfigureWindowAux::new().width(200);
+    s.conn.configure_window(menu, &aux).unwrap();
+    s.wait(vec![(0, 0, 200, 80)], || shape(menu));
+    draw(menu, 0xffff_ffff, (10, 5, 180, 60));
+    s.wait(vec![(10, 5, 180, 60)], || shape(menu));
+    s.conn.unmap_window(menu).unwrap();
+    s.wait(vec![(0, 0, 200, 80)], || shape(menu));
+
+    // A window without a frame of ours.
+    let window = create(false);
+    s.set(
+        window,
+        "_MOTIF_WM_HINTS",
+        AtomEnum::CARDINAL,
+        &[2, 0, 0, 0, 0],
+    );
+    s.map(window);
+    s.wait_active(window);
+    draw(window, 0xffff_ffff, (0, 8, 100, 72));
+    let frame = s.conn.query_tree(window).unwrap().reply().unwrap().parent;
+    s.wait(vec![(0, 8, 100, 72)], || shape(frame));
 }

@@ -35,6 +35,13 @@ impl TextStyle {
         }
     }
 
+    pub const fn medium(size: f32) -> Self {
+        Self {
+            size,
+            weight: Weight::MEDIUM,
+        }
+    }
+
     pub const fn strong(size: f32) -> Self {
         Self {
             size,
@@ -83,6 +90,11 @@ impl Fonts {
     /// Font family in use.
     pub fn family(&self) -> &str {
         &self.family
+    }
+
+    /// Width of one line in logical pixels.
+    pub fn width(&mut self, text: &str, style: TextStyle, scale: f32) -> f32 {
+        width(&self.shape(text, style, scale)) / scale
     }
 
     fn shape(&mut self, text: &str, style: TextStyle, scale: f32) -> Buffer {

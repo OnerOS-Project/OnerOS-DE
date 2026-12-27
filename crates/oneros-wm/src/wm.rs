@@ -2,8 +2,12 @@
 //! pending events are handled, [`Wm::sync`] makes the screen match it.
 
 use std::collections::{HashMap, VecDeque};
+use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use nix::errno::Errno;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use oneros_core::color::Rgb;
 use oneros_core::desktop::{self, Desktop, Monitor};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
@@ -16,6 +20,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::Result;
+use crate::cutout::Cutouts;
 use crate::frame::{self, Look, Painter, Part};
 use crate::keys::{Action, Keys};
 use crate::props::{Atoms, Props};
@@ -36,6 +41,11 @@ type Written = HashMap<Atom, Vec<u32>>;
 struct Client {
     window: Window,
     frame: Window,
+    /// Lies in the frame above the content, see [`Painter::shape`].
+    corners: Window,
+    /// Invisible and larger than the frame, so that its thin edges can be
+    /// grabbed.
+    grip: Window,
     title: String,
     limits: SizeLimits,
     static_gravity: bool,
@@ -97,6 +107,7 @@ pub struct Wm {
     /// In the order in which they appeared.
     clients: Vec<Client>,
     fixtures: Vec<Fixture>,
+    cutouts: Cutouts,
 
     queue: VecDeque<Event>,
     drag: Option<Drag>,
@@ -188,6 +199,7 @@ impl Wm {
         )?;
         let keys = Keys::read(&conn, WORKSPACES)?;
         keys.grab(&conn, root)?;
+        let cutouts = Cutouts::new(&conn)?;
         let mut wm = Self {
             conn,
             root,
@@ -200,6 +212,7 @@ impl Wm {
             desktop: Desktop::new(WORKSPACES, Vec::new()),
             clients: Vec::new(),
             fixtures: Vec::new(),
+            cutouts,
             queue: VecDeque::new(),
             drag: None,
             pressed: None,
@@ -220,13 +233,11 @@ impl Wm {
         self.conn.flush()?;
         eprintln!("oneros-wm: ready, {} window(s)", self.clients.len());
         loop {
-            // Blocks until the server has something to say; there are no timers.
-            if self.queue.is_empty() {
-                let event = self.conn.wait_for_event()?;
-                self.queue.push_back(event);
-            }
             while let Some(event) = self.conn.poll_for_event()? {
                 self.queue.push_back(event);
+            }
+            if self.queue.is_empty() {
+                self.wait()?;
             }
             while let Some(event) = self.queue.pop_front() {
                 // Only the newest pointer position in a burst matters.
@@ -238,7 +249,23 @@ impl Wm {
                 self.handle(event)?;
             }
             self.sync()?;
+            self.cutouts.update(&self.conn)?;
             self.conn.flush()?;
+        }
+    }
+
+    /// Sleep until the server has something to say. There is only a time limit
+    /// while a transparent window is changing.
+    fn wait(&self) -> Result<()> {
+        let timeout = self.cutouts.due().map_or(PollTimeout::NONE, |due| {
+            // Rounded up, or we would wake just before the time.
+            let wait = due.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
+            PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX)
+        });
+        let mut sources = [PollFd::new(self.conn.stream().as_fd(), PollFlags::POLLIN)];
+        match poll(&mut sources, timeout) {
+            Ok(_) | Err(Errno::EINTR) => Ok(()),
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -325,10 +352,13 @@ impl Wm {
     }
 
     fn manage(&mut self, window: Window, attributes: &GetWindowAttributesReply) -> Result<()> {
-        if attributes.override_redirect
-            || self.client(window).is_some()
-            || self.fixtures.iter().any(|f| f.window == window)
-        {
+        if attributes.override_redirect {
+            if attributes.map_state != MapState::UNMAPPED {
+                self.cutouts.add(&self.conn, window, window)?;
+            }
+            return Ok(());
+        }
+        if self.client(window).is_some() || self.fixtures.iter().any(|f| f.window == window) {
             return Ok(());
         }
         let props = self.props();
@@ -426,6 +456,38 @@ impl Wm {
         self.conn
             .configure_window(window, &ConfigureWindowAux::new().border_width(0))?;
         self.conn.reparent_window(window, frame, 0, 0)?;
+        let corners = self.conn.generate_id()?;
+        self.conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            corners,
+            frame,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new(),
+        )?;
+        let grip = self.conn.generate_id()?;
+        let pointer =
+            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
+        self.conn.create_window(
+            0,
+            grip,
+            self.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new()
+                .override_redirect(1)
+                .event_mask(pointer),
+        )?;
         // Selected only now, so that the unmap caused by reparenting is not
         // mistaken for the application withdrawing its window.
         self.conn.change_window_attributes(
@@ -433,9 +495,7 @@ impl Wm {
             &ChangeWindowAttributesAux::new().event_mask(
                 EventMask::SUBSTRUCTURE_REDIRECT
                     | EventMask::SUBSTRUCTURE_NOTIFY
-                    | EventMask::BUTTON_PRESS
-                    | EventMask::BUTTON_RELEASE
-                    | EventMask::POINTER_MOTION
+                    | pointer
                     | EventMask::EXPOSURE,
             ),
         )?;
@@ -462,6 +522,8 @@ impl Wm {
         self.clients.push(Client {
             window,
             frame,
+            corners,
+            grip,
             title,
             limits: normal.limits,
             static_gravity: normal.static_gravity,
@@ -478,6 +540,9 @@ impl Wm {
             answer: true,
         });
         self.desktop.add(model);
+        if undecorated {
+            self.cutouts.add(&self.conn, window, frame)?;
+        }
         Ok(())
     }
 
@@ -527,6 +592,7 @@ impl Wm {
             return Ok(());
         };
         let client = self.clients.remove(index);
+        self.cutouts.remove(&self.conn, window)?;
         if !destroyed {
             let content = client.extents.unwrap_or_default().inner(client.rect);
             let (x, y) = (content.x as i16, content.y as i16);
@@ -545,6 +611,7 @@ impl Wm {
             }
         }
         self.conn.destroy_window(client.frame)?;
+        self.conn.destroy_window(client.grip)?;
         if self.drag.as_ref().is_some_and(|d| d.window == window) {
             self.end_drag()?;
         }
@@ -649,7 +716,14 @@ impl Wm {
                 }
             }
             Event::ConfigureRequest(e) => self.configure_request(&e)?,
+            Event::MapNotify(e) if e.event == self.root && e.override_redirect => {
+                self.cutouts.add(&self.conn, e.window, e.window)?;
+            }
+            Event::DamageNotify(e) => self.cutouts.changed(e.drawable),
             Event::UnmapNotify(e) => {
+                if e.event == self.root {
+                    self.cutouts.remove(&self.conn, e.window)?;
+                }
                 let synthetic = e.response_type & 0x80 != 0;
                 if self.fixtures.iter().any(|f| f.window == e.window) {
                     self.remove_fixture(e.window)?;
@@ -673,14 +747,22 @@ impl Wm {
                 self.unmanage(e.window, true)?;
             }
             Event::ConfigureNotify(e) if e.window == self.root => self.update_monitors()?,
+            Event::ConfigureNotify(e) => {
+                self.cutouts
+                    .resized(&self.conn, e.window, (e.width, e.height))?;
+            }
             Event::RandrScreenChangeNotify(_) => self.update_monitors()?,
             Event::PropertyNotify(e) => self.property_changed(e.window, e.atom)?,
             Event::Expose(e) if e.count == 0 => {
                 if let Some(client) = self.clients.iter().find(|c| c.frame == e.window)
                     && let Some(look) = &client.look
                 {
-                    self.painter
-                        .draw(&self.conn, client.frame, client.rect.width, look)?;
+                    self.painter.draw(
+                        &self.conn,
+                        (client.frame, client.corners),
+                        (client.rect.width, client.rect.height),
+                        look,
+                    )?;
                 }
             }
             Event::ButtonPress(e) => self.button_press(&e)?,
@@ -979,7 +1061,7 @@ impl Wm {
         let Some(client) = self
             .clients
             .iter()
-            .find(|c| c.window == e.event || c.frame == e.event)
+            .find(|c| [c.window, c.frame, c.grip].contains(&e.event))
         else {
             return Ok(());
         };
@@ -1166,7 +1248,11 @@ impl Wm {
         let pointer = (i32::from(e.root_x), i32::from(e.root_y));
         let Some(drag) = &mut self.drag else {
             // Show what a press would do here.
-            if let Some(client) = self.clients.iter_mut().find(|c| c.frame == e.event) {
+            if let Some(client) = self
+                .clients
+                .iter_mut()
+                .find(|c| [c.frame, c.grip].contains(&e.event))
+            {
                 let (rect, extents) = (client.rect, client.extents.unwrap_or_default());
                 let position = (pointer.0 - rect.x, pointer.1 - rect.y);
                 let mut part = frame::part_at(position, (rect.width, rect.height), extents);
@@ -1175,10 +1261,10 @@ impl Wm {
                 }
                 if part != client.cursor {
                     client.cursor = part;
-                    self.conn.change_window_attributes(
-                        client.frame,
-                        &ChangeWindowAttributesAux::new().cursor(self.painter.cursor(part)),
-                    )?;
+                    let aux = ChangeWindowAttributesAux::new().cursor(self.painter.cursor(part));
+                    for window in [client.frame, client.grip] {
+                        self.conn.change_window_attributes(window, &aux)?;
+                    }
                 }
             }
             return Ok(());
@@ -1259,6 +1345,7 @@ impl Wm {
             if !visible && client.visible != Some(false) {
                 client.visible = Some(false);
                 self.conn.unmap_window(client.frame)?;
+                self.conn.unmap_window(client.grip)?;
                 if client.window_mapped {
                     client.window_mapped = false;
                     client.expected_unmaps += 1;
@@ -1308,9 +1395,21 @@ impl Wm {
                     .width(rect.width.cast_unsigned())
                     .height(rect.height.cast_unsigned()),
             )?;
+            let around = frame::GRIP;
+            self.conn.configure_window(
+                client.grip,
+                &ConfigureWindowAux::new()
+                    .x(rect.x - around)
+                    .y(rect.y - around)
+                    .width((rect.width + 2 * around).cast_unsigned())
+                    .height((rect.height + 2 * around).cast_unsigned()),
+            )?;
             client.answer = true;
         }
         if resized {
+            let size = (rect.width, rect.height);
+            self.painter
+                .shape(&self.conn, client.frame, client.corners, size, extents)?;
             self.conn.configure_window(
                 window,
                 &ConfigureWindowAux::new()
@@ -1348,9 +1447,22 @@ impl Wm {
             maximized: model.maximized,
         };
         if client.look.as_ref() != Some(&look) {
-            self.painter
-                .draw(&self.conn, client.frame, rect.width, &look)?;
+            self.painter.draw(
+                &self.conn,
+                (client.frame, client.corners),
+                (rect.width, rect.height),
+                &look,
+            )?;
             client.look = Some(look);
+        }
+
+        // Without edges there is nothing to grab.
+        if visible && (new_extents || client.visible != Some(true)) {
+            if extents.bottom > 0 {
+                self.conn.map_window(client.grip)?;
+            } else {
+                self.conn.unmap_window(client.grip)?;
+            }
         }
 
         let props = Props {
@@ -1419,7 +1531,7 @@ impl Wm {
             self.clients
                 .iter()
                 .find(|c| c.window == id)
-                .map(|c| c.frame)
+                .map(|c| [c.grip, c.frame])
         };
         let fixtures = |background| {
             self.fixtures
@@ -1433,9 +1545,9 @@ impl Wm {
             .into_iter()
             .partition(|&id| self.desktop.above_panels(id));
         let order: Vec<_> = fixtures(true)
-            .chain(below.into_iter().filter_map(frame))
+            .chain(below.into_iter().filter_map(frame).flatten())
             .chain(fixtures(false))
-            .chain(above.into_iter().filter_map(frame))
+            .chain(above.into_iter().filter_map(frame).flatten())
             .collect();
         if order == self.stacking {
             return Ok(());

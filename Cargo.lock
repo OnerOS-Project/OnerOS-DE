@@ -463,7 +463,10 @@ dependencies = [
 name = "oneros-wm"
 version = "0.0.0"
 dependencies = [
+ "nix",
  "oneros-core",
+ "oneros-draw",
+ "oneros-x11",
  "x11rb",
 ]
 

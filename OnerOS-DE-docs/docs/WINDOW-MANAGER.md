@@ -30,6 +30,20 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 - A fullscreen window covers panels while it is active.
 - When a monitor disappears, its windows move to a remaining one.
 
+## Frames
+
+Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of one pixel around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
+
+- An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
+- The SHAPE extension cuts the corners, without smoothing. On a server without it they are square.
+- Titles use the font of the shell. On screens with other than 24 bits per pixel the title bar stays empty, but its buttons work.
+
+## Transparent windows
+
+Some applications draw a shadow around their menus and need a compositing manager to show it. Without one (D-016), the X server shows it in black. `oneros-wm` therefore cuts off the parts of such windows that are more than half transparent: there is no shadow, but no black edge either.
+
+This applies to windows with an alpha channel that have no frame of ours, and not to those that set their own shape. The window is read again when it changes, at most once a second if it keeps changing. A menu that grows by animation without resizing its window could be cut too early; none has been seen so far. Tried with Audacity 4, which uses Qt.
+
 ## For panels and docks
 
 - Set `_NET_WM_WINDOW_TYPE` to `_NET_WM_WINDOW_TYPE_DOCK` and reserve space with `_NET_WM_STRUT_PARTIAL`. Such windows get no frame and no focus, choose their own position, and stay above normal windows.
@@ -44,14 +58,14 @@ Applications keep running, and the session manager starts a new window manager. 
 
 ## Cost
 
-Measured on x86_64 under Xvfb, release build with two terminals: 0.8 MB (PSS) and a binary of 0.85 MB. No wakeups when idle, nor when the pointer moves over the content of a window.
+Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and a binary of 3.9 MB. About 3 MB of this is program code that the system can drop and read again; the heap takes 0.5 MB. Before titles were drawn with the font of the shell, it was 0.8 MB. No wakeups within 20 seconds when idle.
 
 ## Known gaps
 
-- Titles are drawn with X11 bitmap fonts: no scaling, no anti-aliasing, and only Latin-1 where the server has no Unicode font.
+- Frames have one size and do not follow the scale of the shell.
 - No tiling or snapping to screen edges, and no configuration.
 - Any new window takes the focus, even while the user is typing.
 - An application that hangs cannot be closed by force.
 - Resizing does not wait for slow applications to redraw.
-- Not supported: windows on all workspaces, always on top, shaped windows, moving and resizing by keyboard.
+- Not supported: windows on all workspaces, always on top, frames around shaped windows, moving and resizing by keyboard.
 - Several monitors are covered only by tests of the shared logic, not by a run on real or emulated monitors.

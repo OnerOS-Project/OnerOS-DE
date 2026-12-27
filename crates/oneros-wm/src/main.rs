@@ -2,6 +2,7 @@
 //!
 //! What it does and its limits: `OnerOS-DE-docs/docs/WINDOW-MANAGER.md`.
 
+mod cutout;
 mod frame;
 mod keys;
 mod props;
