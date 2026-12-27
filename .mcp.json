@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "oneros-nested": {
+      "command": "python3",
+      "args": ["${CLAUDE_PROJECT_DIR:-.}/.claude/mcp/oneros-nested/server.py"]
+    }
+  }
+}
