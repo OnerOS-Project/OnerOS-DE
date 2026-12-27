@@ -33,6 +33,7 @@
           foot
           libxkbcommon
           pixman
+          fontconfig
         ];
 
       # Opt-in: `nix develop .#arm64` and so on. Each adds a C cross toolchain.
@@ -85,7 +86,17 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          default = pkgs.mkShell { packages = tools pkgs; };
+          default = pkgs.mkShell {
+            packages = tools pkgs;
+            # The same fonts for everyone, whatever the host has installed.
+            FONTCONFIG_FILE = pkgs.makeFontsConf {
+              fontDirectories = with pkgs; [
+                roboto
+                fira-code
+                dejavu_fonts
+              ];
+            };
+          };
         }
         // lib.optionalAttrs (system == "x86_64-linux") (
           lib.mapAttrs (_: crossShell pkgs) crossTargets

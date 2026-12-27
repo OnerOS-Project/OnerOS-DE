@@ -2,7 +2,7 @@
 # their dependencies do not count as project dependencies.
 [workspace]
 resolver = "3"
-members = ["x1-x11-wm", "w1-smithay-pixman"]
+members = ["x1-x11-wm", "w1-smithay-pixman", "p1-panel"]
 
 [workspace.package]
 version = "0.0.0"

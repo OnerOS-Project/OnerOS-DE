@@ -47,12 +47,13 @@ test-run: build ## Start the session headless and test crash recovery
 test-mcp: ## Test the nested session MCP server
 	$(PYTHON) .claude/mcp/oneros-nested/test_server.py
 
-test-prototypes: ## Build and check the backend prototypes
+test-prototypes: build ## Build and check the backend prototypes
 	cd prototypes && $(CARGO) fmt --all --check
 	cd prototypes && $(CARGO) clippy --workspace --all-targets --locked -- -D warnings
 	cd prototypes && $(CARGO) build --workspace --locked --release
 	$(PYTHON) prototypes/check.py x1 prototypes/target/release
 	$(PYTHON) prototypes/check.py w1 prototypes/target/release
+	$(PYTHON) prototypes/check.py p1 prototypes/target/release
 
 clean: ## Remove build output
 	$(CARGO) clean

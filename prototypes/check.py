@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Check the pass criteria of prototypes X1 and W1 in a nested headless session.
+"""Check the pass criteria of the prototypes in a nested headless session.
 
-Usage: check.py x1|w1 BINARY_DIR [SCREENSHOT_DIR]
-Needs Xvfb, xterm, xprop and foot, all in the project's Nix shell.
+Usage: check.py x1|w1|p1 BINARY_DIR [SCREENSHOT_DIR]
+Needs Xvfb, xterm, xprop, foot and Roboto, all in the project's Nix shell.
+p1 also needs a debug build of oneros-wm, and waits for the next full minute.
 """
 import base64
 import pathlib
@@ -203,12 +204,62 @@ def w1():
     check("focus returns to the remaining client", typed("again") == "again\n")
 
 
+def p1():
+    def root(prop):
+        return subprocess.run(["xprop", "-root", prop], env=nested.session.env,
+                              capture_output=True, text=True).stdout.strip()
+
+    def pixels():
+        return nested.t_screenshot()[0]["data"]
+
+    nested.t_run([str(ROOT / "target/debug/oneros-wm")], name="wm")
+    # Started right after a full minute, so that the clock leaves time to test.
+    if time.time() % 60 > 40:
+        time.sleep(60 - time.time() % 60)
+    panel = str(bindir / "p1-panel")
+    started = time.monotonic()
+    pid = nested.t_run([panel], name="p1", wait_ms=0)["pid"]
+    ready = wait_for(lambda: re.search(r"p1: ready.*", nested.t_logs("p1")))
+    check("starts", bool(ready), ready[0] if ready else nested.t_logs("p1"))
+    print(f"INFO  start until ready: at most {(time.monotonic() - started) * 1000:.0f} ms")
+    check("uses Roboto", "font Roboto" in ready[0])
+    maps = pathlib.Path(f"/proc/{pid}/maps").read_text()
+    check("no OpenGL library loaded", not re.search(r"lib(EGL|GL|GLES|gallium)", maps))
+    check("reserves its height", wait_for(lambda: "0, 40, 1024, 728" in root("_NET_WORKAREA")))
+
+    empty = pixels()
+    nested.t_run(["xterm"], name="term", wait_ms=800)
+    nested.t_pointer("click", 8 + 28 + 14, 20)
+    check("a click switches the workspace",
+          bool(wait_for(lambda: root("_NET_CURRENT_DESKTOP").endswith("= 1"))))
+    time.sleep(0.3)
+    check("the panel shows it", pixels() != empty)
+    shot("workspace-2")
+    nested.t_pointer("click", 8 + 14, 20)
+    check("and back", bool(wait_for(lambda: root("_NET_CURRENT_DESKTOP").endswith("= 0"))))
+    time.sleep(0.3)
+    shot("panel")
+
+    before = pixels()
+    row, _ = usage(pid, 1)
+    print(f"INFO  memory: pss {row['pss_kib'] / 1024:.1f} MB")
+    rest = 60 - time.time() % 60
+    if rest > 3:
+        count = wakeups(pid, min(5, rest - 2))
+        check("no wakeups within a minute", count == 0, f"{count}")
+    count = wakeups(pid, 60 - time.time() % 60 + 1)
+    check("one wakeup when the minute changes", count == 1, f"{count}")
+    check("the clock changed", pixels() != before)
+    nested.t_terminate("term", kill=True)
+    check("panel still running", nested.session.apps["p1"].poll() is None)
+
+
 nested.t_start("headless", 1024, 768)
 try:
-    {"x1": x1, "w1": w1}[which]()
+    {"x1": x1, "w1": w1, "p1": p1}[which]()
 finally:
     for app in list(nested.session.apps):
-        if app in ("w1", "wm1", "wm2"):
+        if app in ("w1", "wm1", "wm2", "p1"):
             log = nested.t_logs(app, 8)
             print(f"--- {app} log\n{log}")
     print(nested.t_stop())
