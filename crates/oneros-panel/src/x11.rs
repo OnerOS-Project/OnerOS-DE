@@ -19,6 +19,7 @@ use xkeysym::Keysym;
 use crate::Result;
 use crate::apps::Apps;
 use crate::clock::MinuteTimer;
+use crate::context::Context;
 use crate::dock::{self, Dock, Target, Task};
 use crate::look::Look;
 use crate::menu::{Action, Key, Menu};
@@ -45,9 +46,65 @@ x11rb::atom_manager! {
     }
 }
 
+enum Content {
+    Start(Menu),
+    Desktop(Context),
+}
+
+impl Content {
+    fn picture(&self) -> &Pixmap {
+        match self {
+            Self::Start(menu) => menu.picture(),
+            Self::Desktop(menu) => menu.picture(),
+        }
+    }
+
+    fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
+        match self {
+            Self::Start(menu) => menu.prepare(look, backdrop),
+            Self::Desktop(menu) => menu.prepare(look, backdrop),
+        }
+    }
+
+    fn draw(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
+        match self {
+            Self::Start(menu) => menu.draw(fonts, look, apps),
+            Self::Desktop(menu) => menu.draw(fonts, look),
+        }
+    }
+
+    fn point(&mut self, x: i16, y: i16, apps: &Apps) -> bool {
+        match self {
+            Self::Start(menu) => menu.point(x, y, apps),
+            Self::Desktop(menu) => menu.point(x, y),
+        }
+    }
+
+    fn click(&mut self, x: i16, y: i16, apps: &Apps) -> Option<Action> {
+        match self {
+            Self::Start(menu) => menu.click(x, y, apps),
+            Self::Desktop(menu) => menu.click(x, y),
+        }
+    }
+
+    fn scroll(&mut self, down: bool) -> Option<Action> {
+        match self {
+            Self::Start(menu) => menu.scroll(down),
+            Self::Desktop(_) => None,
+        }
+    }
+
+    fn key(&mut self, key: Key, apps: &Apps) -> Option<Action> {
+        match self {
+            Self::Start(menu) => menu.key(key, &apps.list),
+            Self::Desktop(menu) => menu.key(key),
+        }
+    }
+}
+
 struct Popup {
     window: Window,
-    menu: Menu,
+    menu: Content,
 }
 
 struct Shell {
@@ -175,6 +232,15 @@ impl Shell {
         let events = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
         let watch = ChangeWindowAttributesAux::new().event_mask(events);
         conn.change_window_attributes(root, &watch)?;
+        // Only one program may have the clicks on the desktop.
+        let watch = watch.event_mask(events | EventMask::BUTTON_PRESS);
+        if conn
+            .change_window_attributes(root, &watch)?
+            .check()
+            .is_err()
+        {
+            eprintln!("oneros-panel: another program handles clicks on the desktop");
+        }
 
         let clicks = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
         let hover = EventMask::POINTER_MOTION | EventMask::LEAVE_WINDOW;
@@ -393,7 +459,7 @@ impl Shell {
             Event::KeyPress(e) => {
                 if let Some(key) = self.key(e)?
                     && let Some(popup) = &mut self.popup
-                    && let Some(action) = popup.menu.key(key, &self.apps.list)
+                    && let Some(action) = popup.menu.key(key, &self.apps)
                 {
                     self.act(action)?;
                 }
@@ -480,7 +546,7 @@ impl Shell {
             bottom.saturating_sub(top) as f32 / self.scale,
         );
         let log_out = self.session.is_some();
-        let Some(mut menu) = Menu::new(self.scale, available, &self.apps.list, log_out) else {
+        let Some(menu) = Menu::new(self.scale, available, &self.apps.list, log_out) else {
             return Ok(());
         };
         let size = whole(menu.picture());
@@ -491,6 +557,29 @@ impl Shell {
             y: bottom.saturating_sub(size.height) as i32,
             ..size
         };
+        self.dock.menu_open = true;
+        self.open_popup(Content::Start(menu), area)
+    }
+
+    /// Open the menu of the desktop at the pointer.
+    fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
+        let can_quit = self.session.is_some() && std::env::var_os("ONEROS_NESTED").is_some();
+        let Some(menu) = Context::new(self.scale, self.apps.terminal(), can_quit) else {
+            return Ok(());
+        };
+        let size = whole(menu.picture());
+        let fit = |at: i16, size: u32, screen: u32| {
+            i32::from(at).min(screen.saturating_sub(size) as i32).max(0)
+        };
+        let area = Area {
+            x: fit(x, size.width, self.screen.0),
+            y: fit(y, size.height, self.screen.1),
+            ..size
+        };
+        self.open_popup(Content::Desktop(menu), area)
+    }
+
+    fn open_popup(&mut self, mut menu: Content, area: Area) -> Result<()> {
         let mut backdrop = self.below(area)?;
         // Windows may show at the rounded corners.
         if let (Some(backdrop), Some(screen)) =
@@ -508,13 +597,13 @@ impl Shell {
         // They come first, so that nothing is lost once the menu is visible.
         if !self.grab()? {
             eprintln!("oneros-panel: another program holds the keyboard or pointer");
+            self.dock.menu_open = false;
             return self.ungrab();
         }
         let window = window(&self.conn, self.root, events, true)?;
         self.place(window, area)?;
         self.conn.map_window(window)?;
         self.popup = Some(Popup { window, menu });
-        self.dock.menu_open = true;
         self.show_dock()?;
         self.show_menu()
     }
@@ -558,6 +647,12 @@ impl Shell {
     }
 
     fn menu_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
+        // Not on a window that lies on the desktop.
+        let desktop = e.event == self.root && e.child == x11rb::NONE;
+        if e.detail == 3 && desktop {
+            self.close_menu()?;
+            return self.open_context(e.root_x, e.root_y);
+        }
         let Some(popup) = &mut self.popup else {
             return Ok(());
         };
@@ -579,6 +674,10 @@ impl Shell {
                 self.close_menu()?;
                 self.apps.start(app);
                 Ok(())
+            }
+            Action::AllPrograms => {
+                self.close_menu()?;
+                self.open_menu()
             }
             Action::TogglePin(app) => {
                 if self.apps.toggle_pin(app) {

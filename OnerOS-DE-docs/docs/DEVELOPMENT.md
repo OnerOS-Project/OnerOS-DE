@@ -29,9 +29,9 @@ make test-run   # the same session headless, with a crash recovery test
 
 `make run` starts `oneros-session` with `dev/session.conf` inside Xephyr. Logs appear in the terminal. Ctrl-C ends it with status 0. Closing the window also ends it, but after about 3 seconds and with status 1; see the known gaps in [SESSION.md](SESSION.md). Home, configuration, runtime directory and D-Bus are private to the run and deleted afterwards.
 
-You see the wallpaper, panel, dock and start menu. The look is set in `dev/appearance.conf`: accent, Glass, wallpaper. Change it and run again. The start menu offers the applications of your system; they run inside the nested session, with an empty home directory that is deleted afterwards. Logging out from the start menu ends only the nested session. The nested session is X11 only.
+You see the wallpaper, panel, dock and start menu. The look is set in `dev/appearance.conf`: accent, Glass, wallpaper. Change it and run again. The start menu offers the applications of your system; they run inside the nested session, with an empty home directory that is deleted afterwards. To quit, right-click the desktop and choose "Zakończ sesję w oknie", or log out from the start menu. Both end only the nested session. The nested session is X11 only.
 
-Some keys, such as Super and Alt+Tab, may be taken by your own desktop before they reach the window.
+The window never takes the keyboard and pointer away from your desktop: Xephyr runs with `-no-host-grab`, because its default does so on Ctrl+Shift. Some keys, such as Super and Alt+Tab, may be taken by your own desktop before they reach the window.
 
 ## 4. Testing expectations
 

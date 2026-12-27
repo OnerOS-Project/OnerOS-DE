@@ -22,6 +22,8 @@ pub enum Action {
     Close,
     Start(usize),
     TogglePin(usize),
+    /// Open the start menu.
+    AllPrograms,
     LogOut,
     Redraw,
 }

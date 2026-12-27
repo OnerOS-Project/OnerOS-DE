@@ -95,6 +95,8 @@ How files are found is open. A permanent index costs memory and disk activity, s
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
+**Desktop menu:** a right click on the desktop offers a terminal and all programs. In a nested session (`ONEROS_NESTED` is set) it also quits, at once and without a question.
+
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
 
 **Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of the dock show the wallpaper too, even with a window behind them.

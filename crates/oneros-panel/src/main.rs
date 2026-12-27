@@ -6,6 +6,7 @@
 
 mod apps;
 mod clock;
+mod context;
 mod dock;
 mod look;
 mod menu;

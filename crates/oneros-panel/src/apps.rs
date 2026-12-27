@@ -252,6 +252,12 @@ impl Apps {
         }
     }
 
+    /// The terminal that the dock offers.
+    pub fn terminal(&self) -> Option<usize> {
+        let is_terminal = |index: &&usize| self.list[**index].icon == Some(Icon::Terminal);
+        self.docked.iter().find(is_terminal).copied()
+    }
+
     pub fn start(&mut self, index: usize) {
         self.reap();
         let entry = &self.list[index].entry;

@@ -34,7 +34,7 @@ def wait_for(condition, seconds=10):
     sys.exit(f"FAIL  timed out waiting for {condition.__name__}")
 
 
-def self_test(proc, children):
+def self_test(proc, children, how):
     def terminal():
         # Not the title, which the shell in it changes.
         return next(([w[k] for k in ("id", "x", "y", "width", "height") if k in w]
@@ -118,11 +118,19 @@ def self_test(proc, children):
     nested.t_pointer("click", *launcher)
     place = wait_for(menu)
     corner = (place["x"] + place["width"] - 30, place["y"] + place["height"] - 28)
-    nested.t_pointer("click", *corner)
-    nested.t_pointer("click", *corner)
+    if how == "start":
+        nested.t_pointer("click", *corner)
+        nested.t_pointer("click", *corner)
+    else:
+        def desktop_menu():
+            return next((w for w in windows("oneros-panel") if w["width"] == 250), None)
+        # Also replaces the open start menu.
+        nested.t_pointer("click", 60, 600, button=3)
+        place = wait_for(desktop_menu)
+        nested.t_pointer("click", place["x"] + 30, place["y"] + place["height"] - 20)
     if proc.wait(10) != 0 or children():
         sys.exit("FAIL  the session did not stop cleanly")
-    print("PASS  logging out from the menu stops the session cleanly")
+    print(f"PASS  quitting from the {how} menu stops the session cleanly")
 
 
 def main():
@@ -131,11 +139,19 @@ def main():
         sys.exit(__doc__)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     if check:
+        # Once for each way to quit.
+        return run("start") or run("desktop")
+    return run()
+
+
+def run(check=None):
+    if check:
         nested.t_start("headless", 1024, 768)
     else:
         nested.t_start("window", 1280, 800)
     try:
         env = dict(nested.session.env)
+        env["ONEROS_NESTED"] = "1"  # The desktop menu then offers to quit.
         # `nix develop` names a shell without line editing.
         env["SHELL"] = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
         if not check and "XDG_DATA_DIRS" in os.environ:
@@ -148,7 +164,7 @@ def main():
             path = pathlib.Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
             return path.read_text().split() if path.exists() else []
         if check:
-            self_test(proc, children)
+            self_test(proc, children, check)
             return 0
         while True:
             try:
