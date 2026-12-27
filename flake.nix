@@ -29,6 +29,10 @@
           xorg-server
           xprop
           xterm
+          # Prototypes
+          foot
+          libxkbcommon
+          pixman
         ];
 
       # Opt-in: `nix develop .#arm64` and so on. Each adds a C cross toolchain.

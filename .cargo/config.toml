@@ -1,0 +1,4 @@
+# Use the toolchain's own linker (D-012) instead of the lld bundled with Rust.
+# Under Nix the bundled one also skips the wrapper that records library paths.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-Clinker-features=-lld"]
