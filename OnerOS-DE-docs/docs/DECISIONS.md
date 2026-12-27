@@ -9,7 +9,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-001 | Primary language | Rust |
 | D-002 | C integration | C is allowed when required; C++ is not planned |
 | D-003 | Display targets | Wayland and X11 from the beginning |
-| D-004 | Wayland compositor | Smithay is a candidate, not yet a final selection |
+| D-004 | Wayland compositor | Smithay, with a software rendering path that needs no OpenGL |
 | D-005 | Window model | Floating by default; optional tiling |
 | D-006 | Default layout | Top panel + dock |
 | D-007 | Hardware philosophy | Very old and low-resource computers are a priority |
@@ -21,6 +21,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-013 | Process model | Separate processes for major components where isolation justifies overhead |
 | D-014 | Development workflow | Nested/windowed development session is P0; no host logout required |
 | D-015 | Default accent color | Green `#47b895`, matching the Web Preview |
+| D-016 | X11 window manager | Our own, built on `x11rb`, running as a separate process |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -29,18 +30,31 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** A blue accent; rejected because it would diverge from the existing visual identity.
 **Consequences:** White text on this accent has a contrast of only 2.45:1, so text and icons placed on it must be dark (`#181818` gives 7.24:1). The accent itself is readable on the dark surfaces, from 5.15:1 on `#333333` to 7.24:1 on `#181818`.
 
+### D-004: Smithay as the Wayland compositor library (2026-12-27)
+
+**Context:** Smithay was a candidate. Its own nested backends need EGL or DRI3, which conflicts with D-007 and D-014.
+**Decision:** Build the compositor on Smithay. Rendering without OpenGL must always work, nested and on real screens.
+**Alternatives:** wlroots (Rust bindings abandoned, large unsafe layer), River (GPL-3.0, Zig, outside our control), labwc (little control over behaviour). See [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md).
+**Consequences:** We maintain our own nested backend, as shown by prototype W1. Smithay's API changes between releases, so upgrades cost work.
+
+### D-016: Own X11 window manager on x11rb (2026-12-27)
+
+**Context:** D-003 requires X11 from the beginning, and the implementation model was open.
+**Decision:** Write our own window manager with `x11rb`, as a separate process and without a compositing manager by default.
+**Alternatives:** Openbox (little control over behaviour), `penrose` (tiling-oriented, small user base).
+**Consequences:** We implement ICCCM and EWMH ourselves. Applications survive a crash of the window manager, as shown by prototype X1. Only pure logic is shared with the Wayland side.
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations.
 - Session manager with bounded restart policies.
-- X11 through an own window manager built on `x11rb`, and Wayland through Smithay with a software rendering path; see [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md) for the comparison. Prototypes X1 and W1 both passed; awaiting a decision.
 - A `make` command interface for build, test, run and cross-build targets.
 
 ## Open technical questions
 
-1. Which X11 implementation model will be used, and which component owns window management there?
-2. Which Wayland compositor architecture and Smithay backend strategy will be used?
+1. How does the Wayland session recover when the compositor crashes, and should window policy be a separate process there?
+2. Does Smithay run well on a real screen through DRM dumb buffers on hardware without usable OpenGL?
 3. Which IPC contracts are needed between the session manager, compositor, shell and services?
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?

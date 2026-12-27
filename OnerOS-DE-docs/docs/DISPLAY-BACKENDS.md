@@ -1,6 +1,6 @@
 # Display Backend Comparison
 
-Research and prototypes from 2026-12-27 for open questions 1 and 2 in [DECISIONS.md](DECISIONS.md). The recommendations are **proposals**; nothing here is Agreed.
+Research and prototypes from 2026-12-27 for open questions 1 and 2 in [DECISIONS.md](DECISIONS.md). The recommendations were accepted as D-004 and D-016.
 
 ## 1. What separates the options
 

@@ -17,7 +17,7 @@ Wayland and X11 are both project targets from the beginning.
 
 Use shared interfaces for desktop concepts such as outputs, windows, focus, workspaces and input where practical. Backend implementations must explicitly handle differences in protocol capabilities and security models; do not pretend the two systems have identical semantics.
 
-Smithay is a candidate for the Wayland compositor implementation, not a final commitment. The X11 implementation strategy also needs a technical prototype and decision.
+The Wayland compositor is built on Smithay (D-004). The X11 window manager is our own, built on `x11rb` (D-016). See [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md).
 
 ## 4. Multi-process model
 

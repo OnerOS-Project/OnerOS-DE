@@ -44,7 +44,7 @@ Do not assume a planned feature is already implemented.
 - Do not assume Wayland and X11 have identical capabilities or security semantics.
 - Do not leak backend-specific types into shared application or shell logic without a clear reason.
 - Use appropriate native APIs and conventions for each backend.
-- Treat Smithay as a candidate until the repository records a final decision.
+- Build the Wayland compositor on Smithay (D-004) and the X11 window manager on `x11rb` (D-016). Rendering without OpenGL must always work.
 
 ## 5. Process and IPC discipline
 
