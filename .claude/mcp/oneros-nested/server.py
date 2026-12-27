@@ -257,7 +257,10 @@ class Session:
         # The server gets host env (Xephyr needs the host display) plus the marker.
         args = [binary, "-auth", auth, "-nolisten", "tcp", "-noreset"]
         if self.mode == "window":
-            args += ["-screen", f"{width}x{height}", "-title", "OnerOS DE (nested)"]
+            # By default Ctrl+Shift takes the keyboard and pointer away from the
+            # whole host desktop until it is pressed again.
+            args += ["-screen", f"{width}x{height}", "-title", "OnerOS DE (nested)",
+                     "-no-host-grab"]
         else:
             args += ["-screen", "0", f"{width}x{height}x24"]
         rfd, wfd = os.pipe()
