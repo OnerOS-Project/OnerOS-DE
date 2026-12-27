@@ -3,7 +3,7 @@
 use oneros_core::color::Rgb;
 use oneros_core::geometry::{Extents, Sides};
 use oneros_draw::{Fonts, Icon, Painter as Canvas, TextStyle};
-use oneros_x11::{Area, upload};
+use oneros_x11::{Area, inset, round_corners, upload};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
@@ -11,7 +11,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::Result;
 
-const BORDER: i32 = 1;
+const BORDER: i32 = 2;
 /// How far around a window its edges can be grabbed.
 pub const GRIP: i32 = 5;
 const TITLE: i32 = 32;
@@ -206,26 +206,7 @@ impl Painter {
             conn.unmap_window(corners)?;
             return Ok(());
         }
-        let row = |y: i32, inset: i32, height: i32| Rectangle {
-            x: inset as i16,
-            y: y as i16,
-            width: (width - 2 * inset) as u16,
-            height: height as u16,
-        };
-        let mut rows = Vec::with_capacity(2 * RADIUS as usize + 1);
-        rows.extend((0..RADIUS).map(|y| row(y, inset(y), 1)));
-        rows.push(row(RADIUS, 0, height - 2 * RADIUS));
-        rows.extend((0..RADIUS).rev().map(|y| row(height - 1 - y, inset(y), 1)));
-        conn.shape_rectangles(
-            shape::SO::SET,
-            kind,
-            ClipOrdering::YX_BANDED,
-            frame,
-            0,
-            0,
-            &rows,
-        )?;
-
+        round_corners(conn, frame, (width, height), RADIUS)?;
         let line: Vec<_> = corner_line()
             .flat_map(|(y, start, length)| {
                 [start, width - start - length].map(|x| Rectangle {
@@ -358,10 +339,10 @@ impl Painter {
         }
 
         if look.extents.bottom > 0 {
-            let radius = RADIUS as f32;
-            canvas.fill(radius, 0.0, whole - 2.0 * radius, 1.0, line);
-            canvas.fill(0.0, radius, 1.0, TITLE as f32 - radius, line);
-            canvas.fill(whole - 1.0, radius, 1.0, TITLE as f32 - radius, line);
+            let (radius, border) = (RADIUS as f32, BORDER as f32);
+            canvas.fill(radius, 0.0, whole - 2.0 * radius, border, line);
+            canvas.fill(0.0, radius, border, TITLE as f32 - radius, line);
+            canvas.fill(whole - border, radius, border, TITLE as f32 - radius, line);
             for (y, start, length) in corner_line() {
                 let (y, start, length) = (y as f32, start as f32, length as f32);
                 canvas.fill(start, y, length, 1.0, line);
@@ -372,20 +353,16 @@ impl Painter {
     }
 }
 
-/// How many pixels the round corner takes off a row, counted from the edge.
-fn inset(row: i32) -> i32 {
-    let radius = RADIUS as f32;
-    let up = radius - row as f32 - 0.5;
-    (radius - (radius * radius - up * up).max(0.0).sqrt()).round() as i32
-}
-
 /// The line along the corner: row from the edge, first pixel and length.
 fn corner_line() -> impl Iterator<Item = (i32, i32, i32)> {
     (0..RADIUS).map(|row| {
-        let start = inset(row);
-        // Reaches to where the row outside it begins, so that no gap remains.
-        let end = if row == 0 { RADIUS } else { inset(row - 1) };
-        (row, start, (end - start).max(1))
+        let start = inset(row, RADIUS);
+        let inside = if row < BORDER {
+            RADIUS
+        } else {
+            BORDER + inset(row - BORDER, RADIUS - BORDER)
+        };
+        (row, start, inside - start)
     })
 }
 
@@ -413,10 +390,10 @@ mod tests {
             ((295 - 60, 12), Part::Minimize),
             ((150, 100), Part::Nothing),
             ((-3, 100), edge(true, false, false, false)),
-            ((299, 100), edge(false, true, false, false)),
-            ((150, 0), edge(false, false, true, false)),
+            ((298, 100), edge(false, true, false, false)),
+            ((150, 1), edge(false, false, true, false)),
             ((150, 203), edge(false, false, false, true)),
-            ((10, 199), edge(true, false, false, true)),
+            ((10, 198), edge(true, false, false, true)),
             ((301, 5), edge(false, true, true, false)),
         ] {
             assert_eq!(part_at(position, SIZE, NORMAL), expected, "{position:?}");
@@ -455,13 +432,10 @@ mod tests {
     }
 
     #[test]
-    fn corners_are_round_and_their_line_has_no_gaps() {
-        let insets: Vec<i32> = (0..RADIUS).map(inset).collect();
-        assert!(insets.is_sorted_by(|a, b| a >= b), "{insets:?}");
-        assert!(insets[0] >= 4 && insets[RADIUS as usize - 1] == 0);
+    fn the_line_along_corners_has_no_gaps() {
         let mut below = RADIUS;
         for (row, start, length) in corner_line() {
-            assert_eq!(start, inset(row));
+            assert!(length >= BORDER.min(RADIUS - start), "row {row}");
             assert!(start + length >= below, "row {row}");
             below = start;
         }

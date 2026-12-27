@@ -32,7 +32,7 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 
 ## Frames
 
-Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of one pixel around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
+Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
 
 - An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
 - The SHAPE extension cuts the corners, without smoothing. On a server without it they are square.
@@ -42,7 +42,9 @@ Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a cen
 
 Some applications draw a shadow around their menus and need a compositing manager to show it. Without one (D-016), the X server shows it in black. `oneros-wm` therefore cuts off the parts of such windows that are more than half transparent: there is no shadow, but no black edge either.
 
-This applies to windows with an alpha channel that have no frame of ours, and not to those that set their own shape. The window is read again when it changes, at most once a second if it keeps changing. A menu that grows by animation without resizing its window could be cut too early; none has been seen so far. Tried with Audacity 4, which uses Qt.
+This applies to windows with an alpha channel that have no frame of ours, and not to those that set their own shape. The window is read again when it changes, at most once a second if it keeps changing. A menu that grows by animation without resizing its window could be cut too early; none has been seen so far.
+
+Menus stay invisible until they have drawn something, or for a quarter of a second at most, so that no black flashes up. This uses the Composite extension for the moment of opening only. While a compositing manager runs, all of this is off. Tried with Audacity 4, which uses Qt.
 
 ## For panels and docks
 
@@ -65,6 +67,7 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 - Frames have one size and do not follow the scale of the shell.
 - No tiling or snapping to screen edges, and no configuration.
 - Any new window takes the focus, even while the user is typing.
+- When the whole machine is overloaded, a very fast drag can stop short. Seen in 0.3 % of runs with 27 test sessions at once; the cause is unknown.
 - An application that hangs cannot be closed by force.
 - Resizing does not wait for slow applications to redraw.
 - Not supported: windows on all workspaces, always on top, frames around shaped windows, moving and resizing by keyboard.

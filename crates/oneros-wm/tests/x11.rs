@@ -18,7 +18,7 @@ const LEFT: u8 = 1;
 const RIGHT: u8 = 3;
 const TITLE: i16 = 32;
 const BUTTON: i16 = 28;
-const BORDER: i16 = 1;
+const BORDER: i16 = 2;
 
 const TAB: u32 = 0xff09;
 const ESCAPE: u32 = 0xff1b;
@@ -260,6 +260,18 @@ impl Session {
             self.point(from.0 + by.0 * step / 4, from.1 + by.1 * step / 4);
         }
         self.release(button);
+        // Until the window manager lets go of the pointer, it would take the next
+        // press for part of this drag.
+        self.wait(GrabStatus::SUCCESS, || {
+            let (free, none, now) = (GrabMode::ASYNC, x11rb::NONE, x11rb::CURRENT_TIME);
+            let events = EventMask::NO_EVENT;
+            let cookie = self
+                .conn
+                .grab_pointer(false, self.root, events, free, free, none, none, now);
+            cookie.unwrap().reply().unwrap().status
+        });
+        self.conn.ungrab_pointer(x11rb::CURRENT_TIME).unwrap();
+        self.conn.sync().unwrap();
     }
 
     fn key(&self, keysym: u32, down: bool) {
@@ -316,7 +328,7 @@ fn windows_are_centred_focused_and_listed() {
     let two = s.open(400, 300);
     assert_ne!(s.geometry(one), s.geometry(two));
     assert_eq!(s.get(s.root, "_NET_CLIENT_LIST"), [one, two]);
-    assert_eq!(s.get(one, "_NET_FRAME_EXTENTS"), [1, 1, 32, 1]);
+    assert_eq!(s.get(one, "_NET_FRAME_EXTENTS"), [2, 2, 32, 2]);
 
     let (x, y, ..) = s.geometry(one);
     s.click(x + 5, y + 5);
@@ -713,10 +725,30 @@ fn transparent_parts_are_cut_off() {
 
     // A menu with a shadow around it.
     let menu = create(true);
+    let pixel = || {
+        let format = ImageFormat::Z_PIXMAP;
+        let cookie = s.conn.get_image(format, s.root, 650, 440, 1, 1, u32::MAX);
+        cookie.unwrap().reply().unwrap().data[..3].to_vec()
+    };
+    let screen_color = ChangeWindowAttributesAux::new().background_pixel(0x0012_3456);
+    s.conn
+        .change_window_attributes(s.root, &screen_color)
+        .unwrap();
+    s.conn.clear_area(false, s.root, 0, 0, 0, 0).unwrap();
+    let below = pixel();
+    assert_eq!(below, [0x56, 0x34, 0x12]);
+    // Let the window manager see the new window, as toolkits do.
+    sleep(Duration::from_millis(100));
     s.map(menu);
+    // Not black before it has drawn itself.
+    for _ in 0..20 {
+        assert_eq!(pixel(), below);
+        sleep(Duration::from_millis(2));
+    }
     draw(menu, 0x4000_0000, (0, 0, 100, 80));
     draw(menu, 0xffff_ffff, (10, 5, 80, 60));
     s.wait(vec![(10, 5, 80, 60)], || shape(menu));
+    s.wait(vec![255; 3], pixel);
     // It starts afresh with another size.
     let aux = ConfigureWindowAux::new().width(200);
     s.conn.configure_window(menu, &aux).unwrap();

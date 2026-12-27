@@ -1,6 +1,7 @@
 //! What the X11 parts of several components share: moving pictures to and from
 //! the server, and the contract between the wallpaper and the glass surfaces.
 
+mod round;
 mod wallpaper;
 
 use std::error::Error;
@@ -10,6 +11,7 @@ use x11rb::connection::RequestConnection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
+pub use round::{inset, round_corners};
 pub use wallpaper::{Backdrop, Glass, Wallpaper, WallpaperAtoms};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

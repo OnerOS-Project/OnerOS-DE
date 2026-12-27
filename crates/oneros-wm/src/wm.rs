@@ -199,7 +199,7 @@ impl Wm {
         )?;
         let keys = Keys::read(&conn, WORKSPACES)?;
         keys.grab(&conn, root)?;
-        let cutouts = Cutouts::new(&conn)?;
+        let cutouts = Cutouts::new(&conn, screen)?;
         let mut wm = Self {
             conn,
             root,
@@ -716,13 +716,16 @@ impl Wm {
                 }
             }
             Event::ConfigureRequest(e) => self.configure_request(&e)?,
+            Event::CreateNotify(e) if e.override_redirect && e.parent == self.root => {
+                self.cutouts.popup_created(&self.conn, e.window)?;
+            }
             Event::MapNotify(e) if e.event == self.root && e.override_redirect => {
-                self.cutouts.add(&self.conn, e.window, e.window)?;
+                self.cutouts.popup_mapped(&self.conn, e.window)?;
             }
             Event::DamageNotify(e) => self.cutouts.changed(e.drawable),
             Event::UnmapNotify(e) => {
                 if e.event == self.root {
-                    self.cutouts.remove(&self.conn, e.window)?;
+                    self.cutouts.popup_unmapped(&self.conn, e.window)?;
                 }
                 let synthetic = e.response_type & 0x80 != 0;
                 if self.fixtures.iter().any(|f| f.window == e.window) {
@@ -741,6 +744,7 @@ impl Wm {
                 }
             }
             Event::DestroyNotify(e) => {
+                self.cutouts.remove(&self.conn, e.window)?;
                 if self.fixtures.iter().any(|f| f.window == e.window) {
                     self.remove_fixture(e.window)?;
                 }
@@ -1137,6 +1141,8 @@ impl Wm {
     fn button_release(&mut self, e: &ButtonReleaseEvent) -> Result<()> {
         if let Some(drag) = &self.drag {
             if drag.button == 0 || drag.button == e.detail {
+                // The server may have left out the last movements.
+                self.drag_to((e.root_x.into(), e.root_y.into()));
                 self.end_drag()?;
             }
             return Ok(());
@@ -1246,7 +1252,7 @@ impl Wm {
 
     fn pointer_motion(&mut self, e: &MotionNotifyEvent) -> Result<()> {
         let pointer = (i32::from(e.root_x), i32::from(e.root_y));
-        let Some(drag) = &mut self.drag else {
+        if self.drag.is_none() {
             // Show what a press would do here.
             if let Some(client) = self
                 .clients
@@ -1268,17 +1274,24 @@ impl Wm {
                 }
             }
             return Ok(());
-        };
+        }
+        self.drag_to(pointer);
+        Ok(())
+    }
+
+    /// Move or resize the window that is being dragged.
+    fn drag_to(&mut self, pointer: (i32, i32)) {
+        let Some(drag) = &mut self.drag else { return };
         let delta = (
             pointer.0.saturating_sub(drag.pointer.0),
             pointer.1.saturating_sub(drag.pointer.1),
         );
         if !drag.moving && delta.0.abs().max(delta.1.abs()) < DRAG_THRESHOLD {
-            return Ok(());
+            return;
         }
         let window = drag.window;
         let Some(model) = self.desktop.window(window) else {
-            return Ok(());
+            return;
         };
         if !drag.moving {
             drag.moving = true;
@@ -1307,7 +1320,7 @@ impl Wm {
             }
             DragKind::Resize(sides) => {
                 let Some(client) = self.clients.iter().find(|c| c.window == window) else {
-                    return Ok(());
+                    return;
                 };
                 let extents = client.extents.unwrap_or_default();
                 let mut limits = client.limits;
@@ -1319,7 +1332,6 @@ impl Wm {
             }
         };
         self.desktop.set_floating(window, sane(rect));
-        Ok(())
     }
 
     fn write_extents(&self, window: Window, extents: Extents) -> Result<()> {

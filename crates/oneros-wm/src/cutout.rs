@@ -3,11 +3,15 @@
 //! Without a compositing manager the X server shows transparent pixels as black.
 //! The parts of such a window that are mostly transparent are therefore cut off:
 //! the shadow is missing, but what lies below stays visible.
+//!
+//! Popups are redirected while they are created, so that the server draws them
+//! only into memory. They appear once their shape is known.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use x11rb::connection::{Connection as _, RequestConnection as _};
+use x11rb::protocol::composite::{self, ConnectionExt as _, Redirect};
 use x11rb::protocol::damage::{self, ConnectionExt as _, ReportLevel};
 use x11rb::protocol::shape::{self, ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::*;
@@ -21,6 +25,8 @@ const DEPTH: u8 = 32;
 const VISIBLE: u8 = 128;
 /// Time between two looks at a window that keeps changing. It doubles each time.
 const PAUSES: (Duration, Duration) = (Duration::from_millis(50), Duration::from_secs(1));
+/// How long a mapped popup may stay hidden while it draws nothing visible.
+const PATIENCE: Duration = Duration::from_millis(250);
 /// A more complicated shape costs more than it helps.
 const MOST_RECTANGLES: usize = 8192;
 
@@ -32,24 +38,77 @@ struct Cut {
     due: Option<Instant>,
     last: Option<Instant>,
     pause: Duration,
+    /// Kept off the screen until there is something to see.
+    hidden: bool,
+    /// When to show it anyway.
+    reveal: Option<Instant>,
+    /// Whether the present shape is ours.
+    shaped: bool,
 }
 
 /// All transparent windows on the screen.
 pub struct Cutouts {
     available: bool,
+    can_hide: bool,
+    /// Owned by a compositing manager, which needs no help from us.
+    compositor: Atom,
     windows: HashMap<Window, Cut>,
 }
 
 impl Cutouts {
-    pub fn new(conn: &RustConnection) -> Result<Self> {
+    pub fn new(conn: &RustConnection, screen: usize) -> Result<Self> {
         let has = |name| -> Result<bool> { Ok(conn.extension_information(name)?.is_some()) };
         let available = has(damage::X11_EXTENSION_NAME)?
             && has(shape::X11_EXTENSION_NAME)?
             && conn.damage_query_version(1, 1)?.reply().is_ok();
         Ok(Self {
             available,
+            can_hide: available
+                && has(composite::X11_EXTENSION_NAME)?
+                && conn.composite_query_version(0, 4)?.reply().is_ok(),
+            compositor: conn
+                .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())?
+                .reply()?
+                .atom,
             windows: HashMap::new(),
         })
+    }
+
+    /// A popup was created. If it can have transparent parts, keep it off the
+    /// screen until it has drawn itself.
+    pub fn popup_created(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+        self.add(conn, window, window)?;
+        if let Some(cut) = self.windows.get_mut(&window) {
+            cut.due = None;
+            if self.can_hide {
+                hide(conn, window, cut)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn popup_mapped(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+        self.add(conn, window, window)?;
+        if let Some(cut) = self.windows.get_mut(&window) {
+            let now = Instant::now();
+            (cut.due, cut.last, cut.pause) = (Some(now), None, PAUSES.0);
+            cut.reveal = cut.hidden.then(|| now + PATIENCE);
+        }
+        Ok(())
+    }
+
+    /// The popup may be shown again later.
+    pub fn popup_unmapped(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+        if let Some(cut) = self.windows.get_mut(&window) {
+            (cut.due, cut.reveal) = (None, None);
+            if std::mem::take(&mut cut.shaped) {
+                clear_shape(conn, cut.target)?;
+            }
+            if self.can_hide && !cut.hidden {
+                hide(conn, window, cut)?;
+            }
+        }
+        Ok(())
     }
 
     /// Watch a window if it can have transparent parts.
@@ -63,9 +122,7 @@ impl Cutouts {
         if geometry.depth != DEPTH {
             return Ok(());
         }
-        // Applications that shape their window know what they want.
-        let shape = conn.shape_query_extents(window)?.reply();
-        if shape.is_ok_and(|shape| shape.bounding_shaped) {
+        if conn.get_selection_owner(self.compositor)?.reply()?.owner != x11rb::NONE {
             return Ok(());
         }
         let damage = conn.generate_id()?;
@@ -77,6 +134,9 @@ impl Cutouts {
             due: Some(Instant::now()),
             last: None,
             pause: PAUSES.0,
+            hidden: false,
+            reveal: None,
+            shaped: false,
         };
         self.windows.insert(window, cut);
         Ok(())
@@ -86,8 +146,9 @@ impl Cutouts {
     pub fn remove(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
         if let Some(cut) = self.windows.remove(&window) {
             conn.damage_destroy(cut.damage)?.ignore_error();
-            conn.shape_mask(SO::SET, SK::BOUNDING, cut.target, 0, 0, x11rb::NONE)?
-                .ignore_error();
+            if cut.shaped {
+                clear_shape(conn, cut.target)?;
+            }
         }
         Ok(())
     }
@@ -113,20 +174,28 @@ impl Cutouts {
             cut.size = size;
             cut.pause = PAUSES.0;
             cut.due = Some(Instant::now());
-            conn.shape_mask(SO::SET, SK::BOUNDING, cut.target, 0, 0, x11rb::NONE)?
-                .ignore_error();
+            if std::mem::take(&mut cut.shaped) {
+                clear_shape(conn, cut.target)?;
+            }
         }
         Ok(())
     }
 
     /// When to call [`Self::update`] next.
     pub fn due(&self) -> Option<Instant> {
-        self.windows.values().filter_map(|cut| cut.due).min()
+        self.windows
+            .values()
+            .flat_map(|cut| [cut.due, cut.reveal])
+            .flatten()
+            .min()
     }
 
     pub fn update(&mut self, conn: &RustConnection) -> Result<()> {
         let now = Instant::now();
         for (window, cut) in &mut self.windows {
+            if cut.reveal.is_some_and(|at| at <= now) {
+                show(conn, *window, cut)?;
+            }
             if cut.due.take_if(|due| *due <= now).is_none() {
                 continue;
             }
@@ -134,6 +203,14 @@ impl Cutouts {
                 cut.pause = (cut.pause * 2).min(PAUSES.1);
             }
             cut.last = Some(now);
+            // Applications that shape their window know what they want.
+            if !cut.shaped {
+                let shape = conn.shape_query_extents(cut.target)?.reply();
+                if shape.is_ok_and(|shape| shape.bounding_shaped) {
+                    show(conn, *window, cut)?;
+                    continue;
+                }
+            }
             // Before reading, so that later drawing is reported again.
             conn.damage_subtract(cut.damage, x11rb::NONE, x11rb::NONE)?
                 .ignore_error();
@@ -164,9 +241,33 @@ impl Cutouts {
                 &rows,
             )?
             .ignore_error();
+            cut.shaped = true;
+            show(conn, *window, cut)?;
         }
         Ok(())
     }
+}
+
+fn clear_shape(conn: &RustConnection, window: Window) -> Result<()> {
+    conn.shape_mask(SO::SET, SK::BOUNDING, window, 0, 0, x11rb::NONE)?
+        .ignore_error();
+    Ok(())
+}
+
+fn hide(conn: &RustConnection, window: Window, cut: &mut Cut) -> Result<()> {
+    conn.composite_redirect_window(window, Redirect::MANUAL)?
+        .ignore_error();
+    cut.hidden = true;
+    Ok(())
+}
+
+fn show(conn: &RustConnection, window: Window, cut: &mut Cut) -> Result<()> {
+    cut.reveal = None;
+    if std::mem::take(&mut cut.hidden) {
+        conn.composite_unredirect_window(window, Redirect::MANUAL)?
+            .ignore_error();
+    }
+    Ok(())
 }
 
 /// Rectangles that cover the visible pixels. `None` if nothing is visible,
