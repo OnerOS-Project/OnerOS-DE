@@ -1,12 +1,14 @@
 //! The panel, dock and start menu as X11 windows.
 
 use std::os::fd::AsFd as _;
+use std::path::PathBuf;
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use oneros_core::appearance::Appearance;
+use oneros_core::settings;
 use oneros_draw::{Fonts, Pixmap};
 use oneros_x11::{Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, upload};
 use x11rb::connection::Connection;
@@ -19,10 +21,12 @@ use xkeysym::Keysym;
 use crate::Result;
 use crate::apps::Apps;
 use crate::clock::MinuteTimer;
-use crate::context::Context;
+use crate::context::{Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
+use crate::files::{self, Kind};
 use crate::look::Look;
 use crate::menu::{Action, Key, Menu};
+use crate::personal::Personal;
 use crate::view::{Span, View, Workspaces};
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
@@ -43,12 +47,15 @@ x11rb::atom_manager! {
         _NET_WM_STRUT_PARTIAL,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DOCK,
+        _ONEROS_APPEARANCE_CHANGED,
     }
 }
 
 enum Content {
     Start(Menu),
     Desktop(Context),
+    Notice(Notice),
+    Personal(Personal),
 }
 
 impl Content {
@@ -56,6 +63,8 @@ impl Content {
         match self {
             Self::Start(menu) => menu.picture(),
             Self::Desktop(menu) => menu.picture(),
+            Self::Notice(menu) => menu.picture(),
+            Self::Personal(menu) => menu.picture(),
         }
     }
 
@@ -63,6 +72,8 @@ impl Content {
         match self {
             Self::Start(menu) => menu.prepare(look, backdrop),
             Self::Desktop(menu) => menu.prepare(look, backdrop),
+            Self::Notice(menu) => menu.prepare(look, backdrop),
+            Self::Personal(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -70,6 +81,8 @@ impl Content {
         match self {
             Self::Start(menu) => menu.draw(fonts, look, apps),
             Self::Desktop(menu) => menu.draw(fonts, look),
+            Self::Notice(menu) => menu.draw(fonts, look),
+            Self::Personal(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -77,6 +90,8 @@ impl Content {
         match self {
             Self::Start(menu) => menu.point(x, y, apps),
             Self::Desktop(menu) => menu.point(x, y),
+            Self::Notice(_) => false,
+            Self::Personal(menu) => menu.point(x, y),
         }
     }
 
@@ -84,13 +99,15 @@ impl Content {
         match self {
             Self::Start(menu) => menu.click(x, y, apps),
             Self::Desktop(menu) => menu.click(x, y),
+            Self::Notice(_) => Some(Action::Close),
+            Self::Personal(menu) => menu.click(x, y),
         }
     }
 
     fn scroll(&mut self, down: bool) -> Option<Action> {
         match self {
             Self::Start(menu) => menu.scroll(down),
-            Self::Desktop(_) => None,
+            _ => None,
         }
     }
 
@@ -98,12 +115,15 @@ impl Content {
         match self {
             Self::Start(menu) => menu.key(key, &apps.list),
             Self::Desktop(menu) => menu.key(key),
+            Self::Notice(_) => Some(Action::Close),
+            Self::Personal(menu) => menu.key(key),
         }
     }
 }
 
 struct Popup {
     window: Window,
+    area: Area,
     menu: Content,
 }
 
@@ -116,6 +136,8 @@ struct Shell {
     atoms: Atoms,
     wallpaper_atoms: WallpaperAtoms,
     wallpaper: Option<Wallpaper>,
+    /// Where the look is stored.
+    settings: Option<PathBuf>,
     appearance: Appearance,
     look: Look,
     fonts: Fonts,
@@ -138,9 +160,9 @@ struct Changes {
 }
 
 /// Show the shell until the display goes away.
-pub fn run(scale: f32, appearance: Appearance, session: Option<Pid>) -> Result<()> {
+pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Result<()> {
     let timer = MinuteTimer::new()?;
-    let mut shell = Shell::new(scale, appearance, session)?;
+    let mut shell = Shell::new(scale, settings, session)?;
     shell.view.set_clock(&mut shell.fonts, timer.next()?);
     shell.read_windows()?;
     shell.refresh()?;
@@ -216,7 +238,8 @@ fn window(conn: &RustConnection, root: Window, events: EventMask, popup: bool) -
 }
 
 impl Shell {
-    fn new(scale: f32, appearance: Appearance, session: Option<Pid>) -> Result<Self> {
+    fn new(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Result<Self> {
+        let appearance = settings::appearance("oneros-panel", settings.as_deref());
         let (conn, screen) = x11rb::connect(None)?;
         let screen = &conn.setup().roots[screen];
         if screen.root_depth != 24 {
@@ -268,6 +291,7 @@ impl Shell {
             atoms,
             wallpaper_atoms,
             wallpaper: None,
+            settings,
             appearance,
             look,
             fonts: Fonts::default(),
@@ -290,7 +314,11 @@ impl Shell {
 
     /// Take over the screen size and wallpaper, and draw everything.
     fn refresh(&mut self) -> Result<()> {
-        self.close_menu()?;
+        // Personalization stays, to show what it changes.
+        let personal = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Personal(_)));
+        if !personal {
+            self.close_menu()?;
+        }
         self.wallpaper = Wallpaper::read(&self.conn, self.root, &self.wallpaper_atoms)?;
         let least = self.wallpaper.map(|w| f64::from(w.least_opacity) / 100.0);
         self.look = Look::new(&self.appearance, least);
@@ -318,7 +346,17 @@ impl Shell {
         (strut[2], strut[9]) = (height, width - 1);
         self.reserve(self.panel_window, &strut)?;
         self.show_panel(span)?;
-        self.update_dock(true)
+        self.update_dock(true)?;
+        if let Some(mut popup) = self.popup.take() {
+            // The resolution may have changed.
+            popup.area = self.fit(popup.area);
+            self.place(popup.window, popup.area)?;
+            let backdrop = self.below(popup.area)?;
+            popup.menu.prepare(&self.look, backdrop.as_ref());
+            self.popup = Some(popup);
+            self.show_menu()?;
+        }
+        Ok(())
     }
 
     fn below(&self, area: Area) -> Result<Option<Backdrop>> {
@@ -416,6 +454,14 @@ impl Shell {
                     _ => return Ok(()),
                 };
                 upload(&self.conn, e.window, self.gc, picture, area)?;
+            }
+            Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
+                let look = settings::appearance("oneros-panel", self.settings.as_deref());
+                // Usually we sent this ourselves and know it already.
+                if look != self.appearance {
+                    self.appearance = look;
+                    changes.wallpaper = true;
+                }
             }
             Event::ConfigureNotify(e) if e.window == self.root => {
                 let screen = (e.width.into(), e.height.into());
@@ -567,16 +613,99 @@ impl Shell {
         let Some(menu) = Context::new(self.scale, self.apps.terminal(), can_quit) else {
             return Ok(());
         };
-        let size = whole(menu.picture());
-        let fit = |at: i16, size: u32, screen: u32| {
-            i32::from(at).min(screen.saturating_sub(size) as i32).max(0)
-        };
         let area = Area {
-            x: fit(x, size.width, self.screen.0),
-            y: fit(y, size.height, self.screen.1),
-            ..size
+            x: x.into(),
+            y: y.into(),
+            ..whole(menu.picture())
         };
-        self.open_popup(Content::Desktop(menu), area)
+        self.open_popup(Content::Desktop(menu), self.fit(area))
+    }
+
+    /// Move an area onto the screen.
+    fn fit(&self, area: Area) -> Area {
+        let fit =
+            |at: i32, size: u32, screen: u32| at.min(screen.saturating_sub(size) as i32).max(0);
+        Area {
+            x: fit(area.x, area.width, self.screen.0),
+            y: fit(area.y, area.height, self.screen.1),
+            ..area
+        }
+    }
+
+    /// An area of this size in the middle of the space between panel and dock.
+    fn middle(&self, picture: &Pixmap) -> Area {
+        let size = whole(picture);
+        let (top, bottom) = (self.view.size().1 as i32, self.dock_area.y);
+        self.fit(Area {
+            x: (self.screen.0 as i32 - size.width as i32) / 2,
+            y: top + (bottom - top - size.height as i32) / 2,
+            ..size
+        })
+    }
+
+    fn create(&mut self, kind: Kind) -> Result<()> {
+        let at = self.popup.as_ref().map(|popup| popup.area);
+        self.close_menu()?;
+        let (title, detail) = match files::create(kind) {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let place = path.parent().unwrap_or(&path).display().to_string();
+                (format!("Utworzono „{name}”"), place)
+            }
+            Err(error) => {
+                eprintln!("oneros-panel: cannot create on the desktop: {error}");
+                ("Nie udało się utworzyć".to_owned(), error.to_string())
+            }
+        };
+        let Some(notice) = Notice::new(self.scale, title, detail) else {
+            return Ok(());
+        };
+        let size = whole(notice.picture());
+        let area = at.map_or_else(
+            || self.middle(notice.picture()),
+            |at| {
+                self.fit(Area {
+                    width: size.width,
+                    height: size.height,
+                    ..at
+                })
+            },
+        );
+        self.open_popup(Content::Notice(notice), area)
+    }
+
+    fn open_personal(&mut self) -> Result<()> {
+        self.close_menu()?;
+        let Some(personal) = Personal::new(self.scale, self.appearance.clone()) else {
+            return Ok(());
+        };
+        let area = self.middle(personal.picture());
+        self.open_popup(Content::Personal(personal), area)
+    }
+
+    /// Store what was chosen, tell the other components and draw with it.
+    fn apply_look(&mut self) -> Result<()> {
+        let Some(Popup {
+            menu: Content::Personal(personal),
+            ..
+        }) = &self.popup
+        else {
+            return Ok(());
+        };
+        self.appearance = personal.appearance.clone();
+        if let Some(path) = &self.settings {
+            match settings::save_appearance(path, &self.appearance) {
+                Ok(()) => {
+                    let kind = self.atoms._ONEROS_APPEARANCE_CHANGED;
+                    let message = ClientMessageEvent::new(32, self.root, kind, [0; 5]);
+                    // The window manager listens for the first, others for the second.
+                    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::STRUCTURE_NOTIFY;
+                    self.conn.send_event(false, self.root, mask, message)?;
+                }
+                Err(error) => eprintln!("oneros-panel: {}: {error}", path.display()),
+            }
+        }
+        self.refresh()
     }
 
     fn open_popup(&mut self, mut menu: Content, area: Area) -> Result<()> {
@@ -603,7 +732,7 @@ impl Shell {
         let window = window(&self.conn, self.root, events, true)?;
         self.place(window, area)?;
         self.conn.map_window(window)?;
-        self.popup = Some(Popup { window, menu });
+        self.popup = Some(Popup { window, area, menu });
         self.show_dock()?;
         self.show_menu()
     }
@@ -675,10 +804,9 @@ impl Shell {
                 self.apps.start(app);
                 Ok(())
             }
-            Action::AllPrograms => {
-                self.close_menu()?;
-                self.open_menu()
-            }
+            Action::Create(kind) => self.create(kind),
+            Action::Personalize => self.open_personal(),
+            Action::ApplyLook => self.apply_look(),
             Action::TogglePin(app) => {
                 if self.apps.toggle_pin(app) {
                     self.apps.save_pins();
@@ -716,6 +844,10 @@ impl Shell {
         Ok(match Keysym::from(symbol) {
             Keysym::Up => Some(Key::Up),
             Keysym::Down => Some(Key::Down),
+            Keysym::Left => Some(Key::Left),
+            Keysym::Right => Some(Key::Right),
+            Keysym::Tab => Some(Key::Tab),
+            Keysym::ISO_Left_Tab => Some(Key::Left),
             Keysym::Prior => Some(Key::PageUp),
             Keysym::Next => Some(Key::PageDown),
             Keysym::Home => Some(Key::Home),

@@ -4,6 +4,7 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps, MAX_PINS};
+use crate::files::Kind;
 use crate::look::{Look, SOFT, TEXT};
 
 const PADDING: f32 = 12.0;
@@ -22,8 +23,10 @@ pub enum Action {
     Close,
     Start(usize),
     TogglePin(usize),
-    /// Open the start menu.
-    AllPrograms,
+    Create(Kind),
+    Personalize,
+    /// Take over what was chosen in Personalization.
+    ApplyLook,
     LogOut,
     Redraw,
 }
@@ -32,6 +35,9 @@ pub enum Action {
 pub enum Key {
     Up,
     Down,
+    Left,
+    Right,
+    Tab,
     PageUp,
     PageDown,
     Home,
@@ -213,6 +219,7 @@ impl Menu {
             Key::PageDown => self.selected = (self.selected + page).min(last),
             Key::Home => self.selected = 0,
             Key::End => self.selected = last,
+            Key::Left | Key::Right | Key::Tab => return None,
             Key::Enter => return self.matches.get(self.selected).map(|i| Action::Start(*i)),
             Key::Escape if self.query.is_empty() => return Some(Action::Close),
             Key::Escape => {

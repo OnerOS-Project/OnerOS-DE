@@ -81,7 +81,8 @@ pub fn part_at((x, y): (i32, i32), (width, height): (i32, i32), extents: Extents
 
 /// Cursors and drawing resources shared by all frames.
 pub struct Painter {
-    accent: Rgb,
+    /// Background of the active window's frame.
+    pub accent: Rgb,
     gc: Gcontext,
     /// Whether the font covers Unicode rather than only Latin-1.
     unicode: bool,

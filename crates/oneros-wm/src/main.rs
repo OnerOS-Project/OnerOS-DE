@@ -9,8 +9,6 @@ mod wm;
 
 use std::process::ExitCode;
 
-use oneros_core::settings;
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn main() -> ExitCode {
@@ -27,8 +25,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let accent = settings::appearance("oneros-wm", file).accent();
-    match wm::Wm::new(accent).and_then(wm::Wm::run) {
+    match wm::Wm::new(file).and_then(wm::Wm::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("oneros-wm: {error}");

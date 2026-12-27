@@ -2,10 +2,12 @@
 //! pending events are handled, [`Wm::sync`] makes the screen match it.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 
 use oneros_core::color::Rgb;
 use oneros_core::desktop::{self, Desktop, Monitor};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
+use oneros_core::settings;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
@@ -87,6 +89,7 @@ pub struct Wm {
     check: Window,
     atoms: Atoms,
     painter: Painter,
+    settings: Option<PathBuf>,
     keys: Keys,
     has_monitors: bool,
 
@@ -132,8 +135,13 @@ fn sane(rect: Rect) -> Rect {
     }
 }
 
+fn accent(settings: Option<&Path>) -> Rgb {
+    settings::appearance("oneros-wm", settings).accent()
+}
+
 impl Wm {
-    pub fn new(accent: Rgb) -> Result<Self> {
+    /// `settings` is the file with the accent, unless it is the user's own.
+    pub fn new(settings: Option<PathBuf>) -> Result<Self> {
         let (conn, screen) = x11rb::connect(None)?;
         let root = conn.setup().roots[screen].root;
         let atoms = Atoms::new(&conn)?.reply()?;
@@ -173,7 +181,7 @@ impl Wm {
         )?;
         conn.map_window(check)?;
 
-        let painter = Painter::new(&conn, root, accent)?;
+        let painter = Painter::new(&conn, root, accent(settings.as_deref()))?;
         conn.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new().cursor(painter.cursor(Part::Nothing)),
@@ -186,6 +194,7 @@ impl Wm {
             check,
             atoms,
             painter,
+            settings,
             keys,
             has_monitors,
             desktop: Desktop::new(WORKSPACES, Vec::new()),
@@ -803,7 +812,13 @@ impl Wm {
     }
 
     fn client_message(&mut self, window: Window, kind: Atom, data: [u32; 5]) -> Result<()> {
-        if kind == self.atoms._NET_CURRENT_DESKTOP {
+        if kind == self.atoms._ONEROS_APPEARANCE_CHANGED {
+            self.painter.accent = accent(self.settings.as_deref());
+            for client in &mut self.clients {
+                // Drawn again at the next synchronisation.
+                client.look = None;
+            }
+        } else if kind == self.atoms._NET_CURRENT_DESKTOP {
             self.desktop.switch_workspace(data[0] as usize);
         } else if kind == self.atoms._NET_REQUEST_FRAME_EXTENTS {
             // Asked before the window is shown, to plan its size.

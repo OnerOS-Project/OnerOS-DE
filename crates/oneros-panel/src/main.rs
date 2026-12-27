@@ -8,8 +8,10 @@ mod apps;
 mod clock;
 mod context;
 mod dock;
+mod files;
 mod look;
 mod menu;
+mod personal;
 mod view;
 mod x11;
 
@@ -17,6 +19,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use nix::unistd::Pid;
+use oneros_core::settings;
 use oneros_x11::Result;
 
 const USAGE: &str = "usage: oneros-panel [--scale N] [--appearance FILE]";
@@ -51,8 +54,7 @@ fn session() -> Option<Pid> {
 
 fn run() -> Result<()> {
     let (scale, file) = arguments()?;
-    let appearance = oneros_core::settings::appearance("oneros-panel", file);
-    x11::run(scale, appearance, session())
+    x11::run(scale, file.or_else(settings::appearance_file), session())
 }
 
 fn main() -> ExitCode {

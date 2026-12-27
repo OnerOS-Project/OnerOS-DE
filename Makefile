@@ -61,7 +61,9 @@ test-prototypes: build ## Build and check the backend prototypes
 wallpapers: ## Render the supplied wallpapers from SVG to PNG
 	for name in lake-sunset aurora misty-forest dunes hills; do for width in 960 1920; do \
 		resvg -w $$width assets/wallpapers/$$name.svg assets/wallpapers/$$name-$$width.png || exit 1; \
-	done; done
+	done; \
+		resvg -w 192 assets/wallpapers/$$name.svg assets/wallpapers/thumbnails/$$name.png || exit 1; \
+	done
 
 clean: ## Remove build output
 	$(CARGO) clean

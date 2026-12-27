@@ -9,6 +9,7 @@ Build first; `make run` and `make test-run` do that.
 import os
 import pathlib
 import pwd
+import shutil
 import signal
 import subprocess
 import sys
@@ -151,6 +152,10 @@ def run(check=None):
         nested.t_start("window", 1280, 800)
     try:
         env = dict(nested.session.env)
+        # A copy, so that Personalization can change it without touching the original.
+        settings = pathlib.Path(env["XDG_CONFIG_HOME"], "oneros")
+        settings.mkdir()
+        shutil.copy("dev/appearance.conf", settings)
         env["ONEROS_NESTED"] = "1"  # The desktop menu then offers to quit.
         # `nix develop` names a shell without line editing.
         env["SHELL"] = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"

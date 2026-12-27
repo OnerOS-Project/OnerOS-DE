@@ -45,6 +45,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DOCK,
         _NET_WM_WINDOW_TYPE_SPLASH,
         _NET_WORKAREA,
+        _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_FLOATING,
     }
 }

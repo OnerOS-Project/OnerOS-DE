@@ -95,7 +95,9 @@ How files are found is open. A permanent index costs memory and disk activity, s
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
-**Desktop menu:** a right click on the desktop offers a terminal and all programs. In a nested session (`ONEROS_NESTED` is set) it also quits, at once and without a question.
+**Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place, because the desktop shows no icons yet.
+
+**Personalization** offers the accent, the style, the amount of Glass, the fit and the supplied wallpapers. A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
 

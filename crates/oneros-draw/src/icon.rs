@@ -5,6 +5,8 @@ use tiny_skia::{Path, PathBuilder};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Battery,
+    Check,
+    Close,
     Code,
     Editor,
     Files,
@@ -13,7 +15,10 @@ pub enum Icon {
     Mail,
     Music,
     Network,
+    NewFile,
+    NewFolder,
     Office,
+    Palette,
     Picture,
     Pin,
     Search,
@@ -32,6 +37,20 @@ impl Icon {
     fn data(self) -> (&'static str, &'static [Circle]) {
         match self {
             Self::Battery => ("M3 8h15v8h-15zM21 11v2M7 12h5", &[]),
+            Self::Check => ("M5 12l5 5l9 -10", &[]),
+            Self::Close => ("M6 6l12 12M18 6l-12 12", &[]),
+            Self::NewFile => ("M5 3h9l5 5v13h-14zM14 3v5h5M12 11v6M9 14h6", &[]),
+            Self::NewFolder => ("M3 6h6l2 2h10v11h-18zM12 10.5v6M9 13.5h6", &[]),
+            Self::Palette => (
+                "M12 3c-5 0 -9 4 -9 9c0 5 4 9 9 9c1.5 0 2 -1 2 -2c0 -1.5 -1 -2 -1 -3\
+                 c0 -1 1 -1.5 2 -1.5h2.5c2 0 3.5 -1.5 3.5 -3.5c0 -4.5 -4 -8 -9 -8z",
+                &[
+                    (7.5, 11.5, 0.6),
+                    (10.5, 7.5, 0.6),
+                    (15.0, 7.5, 0.6),
+                    (17.5, 11.0, 0.6),
+                ],
+            ),
             Self::Code => ("M8 7l-5 5l5 5M16 7l5 5l-5 5M14 4l-4 16", &[]),
             Self::Editor => ("M5 3h10l4 4v14h-14zM8 11h8M8 15h8M8 7h4", &[]),
             Self::Files => ("M3 6h6l2 2h10v11h-18z", &[]),
@@ -124,6 +143,11 @@ mod tests {
     fn every_icon_is_valid() {
         for icon in [
             Icon::Battery,
+            Icon::Check,
+            Icon::Close,
+            Icon::NewFile,
+            Icon::NewFolder,
+            Icon::Palette,
             Icon::Code,
             Icon::Editor,
             Icon::Files,

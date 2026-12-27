@@ -148,6 +148,66 @@ impl Appearance {
         Ok(appearance)
     }
 
+    /// The accent as chosen. Draw with [`Appearance::accent`].
+    pub fn chosen_accent(&self) -> Rgb {
+        self.chosen_accent
+    }
+
+    pub fn choose_accent(&mut self, accent: Rgb) {
+        self.chosen_accent = accent;
+    }
+
+    /// Amount of glass in percent.
+    pub fn glass(&self) -> u8 {
+        self.glass
+    }
+
+    pub fn set_glass(&mut self, percent: u8) {
+        self.glass = percent.min(100);
+    }
+
+    /// Put these settings into the text of a settings file. Comments and the
+    /// order of the lines stay.
+    pub fn update(&self, text: &str) -> String {
+        let mut settings = vec![
+            ("accent", self.chosen_accent.to_string()),
+            (
+                "style",
+                match self.style {
+                    Style::Opaque => "opaque",
+                    Style::Glass => "glass",
+                }
+                .to_owned(),
+            ),
+            ("glass", self.glass.to_string()),
+            ("wallpaper", self.wallpaper.clone()),
+            (
+                "fit",
+                match self.fit {
+                    Fit::Fill => "fill",
+                    Fit::Fit => "fit",
+                }
+                .to_owned(),
+            ),
+        ];
+        let mut result = String::new();
+        for line in text.lines() {
+            let key = line.split_once('=').map(|(key, _)| key.trim());
+            let known = settings.iter().position(|(name, _)| Some(*name) == key);
+            match known {
+                Some(index) => {
+                    let (name, value) = settings.remove(index);
+                    result += &format!("{name} = {value}\n");
+                }
+                None => result += &format!("{line}\n"),
+            }
+        }
+        for (name, value) in settings {
+            result += &format!("{name} = {value}\n");
+        }
+        result
+    }
+
     /// The accent to draw with: the chosen colour, lightened as far as needed
     /// for dark text on it to be readable.
     pub fn accent(&self) -> Rgb {
@@ -249,5 +309,22 @@ mod tests {
         assert_eq!(least(0, 0, 0), 0);
         assert_eq!(least(0xff, 0xff, 0xff), 80);
         assert!((55..65).contains(&least(187, 127, 112)));
+    }
+
+    #[test]
+    fn updating_keeps_comments_and_can_be_read_again() {
+        let mut look = Appearance::default();
+        look.choose_accent(Rgb::new(1, 2, 3));
+        look.style = Style::Glass;
+        look.set_glass(200);
+        look.fit = Fit::Fit;
+        let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
+        let updated = look.update(text);
+        assert!(
+            updated.starts_with("# My look\nglass = 100\n\n# accent = #ffffff\nstyle = glass\n")
+        );
+        assert_eq!(Appearance::parse(&updated), Ok(look.clone()));
+        assert_eq!(look.update(&updated), updated);
+        assert_eq!(Appearance::parse(&look.update("")), Ok(look));
     }
 }

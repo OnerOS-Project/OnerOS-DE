@@ -240,13 +240,7 @@ impl Apps {
             .iter()
             .map(|pin| format!("{}\n", self.list[*pin].entry.id))
             .collect();
-        // Replaced as a whole, so that a crash cannot leave half a file.
-        let new = path.with_extension("new");
-        let saved = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&new, text))
-            .and_then(|()| std::fs::rename(&new, &path));
+        let saved = oneros_core::settings::replace(&path, &text);
         if let Err(error) = saved {
             eprintln!("oneros-panel: {}: {error}", path.display());
         }

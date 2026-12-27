@@ -1,6 +1,6 @@
 //! Finding and loading the user's settings.
 
-use std::io::{ErrorKind, Read as _};
+use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 use crate::appearance::Appearance;
@@ -18,10 +18,15 @@ pub fn directory() -> Option<PathBuf> {
     Some(config.join("oneros"))
 }
 
+/// The file with the look, unless the user names another.
+pub fn appearance_file() -> Option<PathBuf> {
+    Some(directory()?.join("appearance.conf"))
+}
+
 /// Load the given file, or the user's. A mistake is reported in the name of
 /// `component` and leads to the default look: it must not take anything away.
-pub fn appearance(component: &str, file: Option<PathBuf>) -> Appearance {
-    let Some(path) = file.or_else(|| Some(directory()?.join("appearance.conf"))) else {
+pub fn appearance(component: &str, file: Option<&Path>) -> Appearance {
+    let Some(path) = file.map(Path::to_owned).or_else(appearance_file) else {
         return Appearance::default();
     };
     load(&path).unwrap_or_else(|problem| {
@@ -31,6 +36,34 @@ pub fn appearance(component: &str, file: Option<PathBuf>) -> Appearance {
         );
         Appearance::default()
     })
+}
+
+/// Write the look to the file. Comments stay; a file with mistakes is kept as
+/// `NAME.bad`.
+pub fn save_appearance(path: &Path, appearance: &Appearance) -> io::Result<()> {
+    // Follow a link instead of replacing it.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let old = match std::fs::read(&path) {
+        Ok(old) => String::from_utf8_lossy(&old).into_owned(),
+        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let mut text = appearance.update(&old);
+    if Appearance::parse(&text).as_ref() != Ok(appearance) {
+        std::fs::copy(&path, path.with_extension("conf.bad"))?;
+        text = appearance.update("");
+    }
+    replace(&path, &text)
+}
+
+/// Replace a file as a whole, so that a crash cannot leave half of it.
+pub fn replace(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let new = path.with_extension("new");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path)
 }
 
 fn load(path: &Path) -> Result<Appearance, String> {
@@ -51,7 +84,7 @@ mod tests {
     #[test]
     fn bad_settings_fall_back_to_the_default_look() {
         let file = std::env::temp_dir().join(format!("oneros-settings-{}", std::process::id()));
-        let look = |file: &Path| appearance("test", Some(file.to_owned()));
+        let look = |file: &Path| appearance("test", Some(file));
         assert_eq!(look(&file), Appearance::default(), "missing");
         for (content, expected) in [
             (&b"accent = green"[..], "#47b895"),
@@ -63,5 +96,21 @@ mod tests {
             std::fs::remove_file(&file).unwrap();
             assert_eq!(accent, expected);
         }
+    }
+
+    #[test]
+    fn saves_and_sets_a_broken_file_aside() {
+        let directory = std::env::temp_dir().join(format!("oneros-save-{}", std::process::id()));
+        let file = directory.join("sub/appearance.conf");
+        let mut look = Appearance::default();
+        look.set_glass(80);
+        save_appearance(&file, &look).unwrap();
+        assert_eq!(appearance("test", Some(&file)), look);
+        std::fs::write(&file, "colour = red\n").unwrap();
+        save_appearance(&file, &look).unwrap();
+        assert_eq!(appearance("test", Some(&file)), look);
+        let bad = std::fs::read_to_string(directory.join("sub/appearance.conf.bad"));
+        std::fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(bad.unwrap(), "colour = red\n");
     }
 }

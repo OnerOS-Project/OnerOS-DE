@@ -119,7 +119,7 @@ fn run() -> Result<()> {
             _ => return Err(USAGE.into()),
         }
     }
-    let appearance = settings::appearance("oneros-wallpaper", file);
+    let mut appearance = settings::appearance("oneros-wallpaper", file.as_deref());
 
     let (conn, screen) = x11rb::connect(None)?;
     let screen = &conn.setup().roots[screen];
@@ -134,6 +134,10 @@ fn run() -> Result<()> {
     let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
     conn.change_window_attributes(root, &watch)?;
     let atoms = WallpaperAtoms::new(&conn)?.reply()?;
+    let changed = conn
+        .intern_atom(false, b"_ONEROS_APPEARANCE_CHANGED")?
+        .reply()?
+        .atom;
     let mut screen = Screen {
         conn,
         root,
@@ -146,14 +150,26 @@ fn run() -> Result<()> {
     eprintln!("oneros-wallpaper: ready, {}", appearance.wallpaper);
     loop {
         let event = screen.conn.wait_for_event()?;
-        if let Event::ConfigureNotify(e) = event {
-            let size = (e.width.into(), e.height.into());
-            if e.window == screen.root && size != screen.size {
+        match event {
+            Event::ConfigureNotify(e) if e.window == screen.root => {
+                let size = (e.width.into(), e.height.into());
+                if size == screen.size {
+                    continue;
+                }
                 screen.size = size;
-                screen.show(&appearance, &directory)?;
-                release_memory();
             }
+            Event::ClientMessage(e) if e.type_ == changed => {
+                let new = settings::appearance("oneros-wallpaper", file.as_deref());
+                let old = std::mem::replace(&mut appearance, new);
+                let relevant = |a: &Appearance| (a.wallpaper.clone(), a.fit, a.style);
+                if relevant(&old) == relevant(&appearance) {
+                    continue;
+                }
+            }
+            _ => continue,
         }
+        screen.show(&appearance, &directory)?;
+        release_memory();
     }
 }
 

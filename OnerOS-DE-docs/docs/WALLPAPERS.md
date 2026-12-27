@@ -1,6 +1,6 @@
 # Wallpapers
 
-Six wallpapers are in `assets/wallpapers/`. `oneros-wallpaper` shows them on X11; there is no settings window yet, so the section on changing the wallpaper is a proposal.
+Six wallpapers are in `assets/wallpapers/`. `oneros-wallpaper` shows them on X11; [Personalization](PANEL-AND-DOCK.md) in the desktop menu changes them. Own pictures and colours cannot be chosen there yet.
 
 The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 
@@ -15,7 +15,7 @@ The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 | `hills.svg` | Wzgórza | Dark |
 | `graphite.svg` | Grafit | Dark, one colour |
 
-They were drawn for this project, not taken from another source, and follow the project's licence once that is chosen. They are drawn as SVG at 1920 by 1200. The desktop uses the PNG files next to them, 960 and 1920 pixels wide, about 1.3 MB in all; `make wallpapers` renders them again after a change. `graphite` needs no file. Pictures from elsewhere need a licence that allows redistribution.
+They were drawn for this project, not taken from another source, and follow the project's licence once that is chosen. They are drawn as SVG at 1920 by 1200. The desktop uses the PNG files next to them, 960 and 1920 pixels wide, about 1.3 MB in all, and thumbnails that are built into the panel; `make wallpapers` renders them again after a change. `graphite` needs no file. Pictures from elsewhere need a licence that allows redistribution.
 
 ## Changing the wallpaper
 

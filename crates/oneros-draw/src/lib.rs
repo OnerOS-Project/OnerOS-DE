@@ -218,6 +218,28 @@ impl Painter {
         }
     }
 
+    /// Fill a rounded rectangle with a whole picture, scaled to its size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn thumbnail(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, picture: &Pixmap) {
+        let (across, down) = (w / picture.width() as f32, h / picture.height() as f32);
+        let paint = Paint {
+            shader: Pattern::new(
+                picture.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                1.0,
+                Transform::from_row(across, 0.0, 0.0, down, x, y),
+            ),
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if let Some(path) = rounded_path(x, y, w, h, radius) {
+            let transform = self.transform();
+            self.pixmap
+                .fill_path(&path, &paint, FillRule::Winding, transform, None);
+        }
+    }
+
     fn transform(&self) -> Transform {
         Transform::from_scale(self.scale, self.scale)
     }
