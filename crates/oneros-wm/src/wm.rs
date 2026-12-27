@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use oneros_core::color::Rgb;
 use oneros_core::desktop::{self, Desktop, Monitor};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
 use x11rb::connection::{Connection, RequestConnection as _};
@@ -132,7 +133,7 @@ fn sane(rect: Rect) -> Rect {
 }
 
 impl Wm {
-    pub fn new() -> Result<Self> {
+    pub fn new(accent: Rgb) -> Result<Self> {
         let (conn, screen) = x11rb::connect(None)?;
         let root = conn.setup().roots[screen].root;
         let atoms = Atoms::new(&conn)?.reply()?;
@@ -172,7 +173,7 @@ impl Wm {
         )?;
         conn.map_window(check)?;
 
-        let painter = Painter::new(&conn, root)?;
+        let painter = Painter::new(&conn, root, accent)?;
         conn.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new().cursor(painter.cursor(Part::Nothing)),

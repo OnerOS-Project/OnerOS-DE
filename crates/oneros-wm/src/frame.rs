@@ -1,6 +1,6 @@
 //! Window frames: their shape, what is where on them, and drawing.
 
-use oneros_core::color::{DEFAULT_ACCENT, Rgb};
+use oneros_core::color::Rgb;
 use oneros_core::geometry::{Extents, Sides};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -81,6 +81,7 @@ pub fn part_at((x, y): (i32, i32), (width, height): (i32, i32), extents: Extents
 
 /// Cursors and drawing resources shared by all frames.
 pub struct Painter {
+    accent: Rgb,
     gc: Gcontext,
     /// Whether the font covers Unicode rather than only Latin-1.
     unicode: bool,
@@ -122,7 +123,7 @@ pub fn pixel(color: Rgb) -> u32 {
 }
 
 impl Painter {
-    pub fn new(conn: &RustConnection, root: Window) -> Result<Self> {
+    pub fn new(conn: &RustConnection, root: Window, accent: Rgb) -> Result<Self> {
         let font = conn.generate_id()?;
         let unicode = conn
             .open_font(
@@ -162,6 +163,7 @@ impl Painter {
         conn.close_font(cursor_font)?;
         let height = i32::from(metrics.font_ascent) + i32::from(metrics.font_descent);
         Ok(Self {
+            accent,
             gc,
             unicode,
             character_width: i32::from(metrics.max_bounds.character_width).max(1),
@@ -182,11 +184,7 @@ impl Painter {
         look: &Look,
     ) -> Result<()> {
         let extents = look.extents;
-        let background = if look.active {
-            DEFAULT_ACCENT
-        } else {
-            INACTIVE
-        };
+        let background = if look.active { self.accent } else { INACTIVE };
         conn.change_window_attributes(
             frame,
             &ChangeWindowAttributesAux::new().background_pixel(pixel(background)),
