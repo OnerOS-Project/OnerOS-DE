@@ -2,7 +2,7 @@
 
 ## 1. Default layout
 
-The agreed default desktop layout is a top panel, a dock and a desktop background/wallpaper. Exact placement, dimensions and behavior remain subject to visual prototypes and usability testing.
+The agreed default desktop layout is a top panel, a dock and a desktop background/wallpaper. Three layouts are agreed (D-017); [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) specifies them. Dimensions and behavior remain subject to native prototypes and usability testing.
 
 ## 2. Top panel
 

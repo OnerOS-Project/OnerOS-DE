@@ -22,6 +22,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-014 | Development workflow | Nested/windowed development session is P0; no host logout required |
 | D-015 | Default accent color | Green `#47b895`, matching the Web Preview |
 | D-016 | X11 window manager | Our own, built on `x11rb`, running as a separate process |
+| D-017 | Panel and dock layouts | Centred dock by default; full-width taskbar and the "OnerOS 2026" layout as options |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -44,6 +45,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** Openbox (little control over behaviour), `penrose` (tiling-oriented, small user base).
 **Consequences:** We implement ICCCM and EWMH ourselves. Applications survive a crash of the window manager, as shown by prototype X1. Only pure logic is shared with the Wayland side.
 
+### D-017: Panel and dock layouts (2026-12-27)
+
+**Context:** D-006 fixed a top panel and a dock, but not their form.
+**Decision:** The dock sits in the centre of the bottom edge by default. Users can choose a full-width taskbar or a layout modelled on "OnerOS 2026" from the Web Preview.
+**Alternatives:** A single layout; rejected in favour of user choice.
+**Consequences:** Components must take their arrangement from a setting, and each layout has to work at 800x600 and without effects. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
@@ -59,7 +67,8 @@ This file records currently agreed project direction. Update it when a decision 
 3. Which IPC contracts are needed between the session manager, compositor, shell and services?
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?
-6. Which components are critical to session survival, and which can be independently restarted?
+6. How do shell components draw text and icons, without OpenGL and on both backends?
+7. Which components are critical to session survival, and which can be independently restarted?
 
 ## Decision policy
 

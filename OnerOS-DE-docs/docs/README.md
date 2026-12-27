@@ -14,7 +14,8 @@ This directory contains project-level specifications for the native OnerOS deskt
 8. [Display backend comparison](DISPLAY-BACKENDS.md) — options for X11 and Wayland, with measurements.
 9. [Session manager](SESSION.md) — session file, restarts, shutdown and logs.
 10. [X11 window manager](WINDOW-MANAGER.md) — shortcuts, behaviour, and the interface for panels.
-11. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
+11. [Panel and dock](PANEL-AND-DOCK.md) — design of the three layouts; not implemented yet.
+12. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
 
 ## Status vocabulary
 
