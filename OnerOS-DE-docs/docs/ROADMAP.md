@@ -40,9 +40,9 @@ A roadmap item is not implemented merely because it appears here. Mark a feature
 ## Suggested first milestones
 
 1. Toolchain and repository skeleton. **Done** for x86_64; cross builds are defined but untested.
-2. Minimal process/session prototype.
-3. Nested window-based development runner.
-4. Backend feasibility prototypes for Wayland and X11.
+2. Minimal process/session prototype. **Done:** `oneros-session`, see [SESSION.md](SESSION.md). Not yet ready for Wayland.
+3. Nested window-based development runner. **Done** for X11: `make run`.
+4. Backend feasibility prototypes for Wayland and X11. **Done**, see [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md). Not tried on a real screen.
 5. Minimal visible desktop surface.
 6. Window operations and basic application launching.
 7. Initial low-resource measurements.

@@ -1,0 +1,60 @@
+# Session Manager
+
+`oneros-session` starts the desktop components, restarts them after failures and stops them in order. This describes what is implemented.
+
+## Command line
+
+```sh
+oneros-session [--log-dir DIR] FILE   # run the session described by FILE
+oneros-session --check FILE           # only validate FILE
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Ended normally: a critical component finished, or a stop signal arrived |
+| 1 | A critical component failed for good, or an internal error |
+| 2 | Wrong arguments or an invalid session file |
+
+There is no default path for the session file yet.
+
+## Session file
+
+```ini
+# Comments take a whole line.
+[wm]
+exec = oneros-wm --option
+critical = true
+
+[panel]
+exec = oneros-panel
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `exec` | required | Program and arguments, split at spaces. No shell, quotes or variables |
+| `critical` | `false` | The session ends when this component is gone for good |
+| `restart` | `true` | Start it again after a failure |
+
+Names use `a-z`, `0-9` and `-`. At least one component must be critical. Any unknown setting or malformed line rejects the whole file before anything starts.
+
+## Behaviour
+
+- **Start:** in file order, without waiting for a component to be ready.
+- **Failure** is a non-zero exit, death by signal, or a program that cannot be started. Restart delays are 0.1, 0.2, 0.4, 0.8 and 1.6 seconds. A sixth failure within 60 seconds means giving up: an ordinary component stays off, a critical one ends the session.
+- **Exit code 0** is never a failure. An ordinary component stays off; a critical one ends the session, which is how a window manager logs the user out.
+- **Stop** on SIGTERM, SIGINT or SIGHUP: ordinary components first, then critical ones. Each stage gets SIGTERM and 3 seconds before SIGKILL. A second signal kills at once.
+- **Idle:** no timers and no wakeups.
+- **Logs:** with `--log-dir`, each component writes to `NAME.log`, readable only by the user; the previous session's file becomes `NAME.log.old`. Otherwise components share the session's output. Log size is not limited.
+
+## Process groups
+
+Each component runs in its own process group. Stopping it signals the whole group, and helpers still there when the component exits during a stop are killed. Use `exec` in wrapper scripts, or the real program gets no time to finish.
+
+After a crash, helpers are left alone, so that applications started by a panel survive it. Components that launch applications should still use `setsid`, or those applications receive the stop signal too.
+
+## Known gaps
+
+- No readiness: a Wayland compositor must create its socket before its clients start, so Wayland sessions need this first.
+- A lost display looks like a crash: the window manager is retried for about 3 seconds before the session ends with code 1.
+- No control interface or IPC.
+- If the session manager itself is killed with SIGKILL, components keep running until the display server ends.

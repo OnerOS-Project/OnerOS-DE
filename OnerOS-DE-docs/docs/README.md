@@ -12,7 +12,8 @@ This directory contains project-level specifications for the native OnerOS deskt
 6. [Roadmap and status](ROADMAP.md) — priorities and implementation status.
 7. [Architecture decisions](DECISIONS.md) — decisions and open questions.
 8. [Display backend comparison](DISPLAY-BACKENDS.md) — options for X11 and Wayland, with measurements.
-9. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
+9. [Session manager](SESSION.md) — session file, restarts, shutdown and logs.
+10. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
 
 ## Status vocabulary
 

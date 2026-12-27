@@ -2,13 +2,14 @@
 
 A lightweight, Rust-first Linux desktop environment for low-end and legacy hardware.
 
-**Status:** repository skeleton. There is no desktop to run yet: `oneros-session` only reports its version. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
+**Status:** early development. The session manager works; the window manager is a prototype, and there is no panel or dock yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
 
 ## Development
 
 ```sh
 nix develop    # enter the environment
 make check     # formatting, clippy and tests
+make run       # open the desktop in a nested window
 make help      # all commands
 ```
 
@@ -19,7 +20,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | Path | Contents |
 |---|---|
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
-| `crates/oneros-session` | Session manager (placeholder) |
+| `crates/oneros-session` | Session manager: starts, restarts and stops components |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |
 | `.claude` | Agents, skills and the nested session MCP server |

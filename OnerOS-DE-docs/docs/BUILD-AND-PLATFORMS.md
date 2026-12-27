@@ -19,14 +19,14 @@ Implemented in the root `Makefile`; `make help` lists everything:
 make             # debug build
 make release
 make check       # formatting, clippy and tests
+make run         # nested desktop, see DEVELOPMENT.md
+make test-run    # headless session test
 make test-mcp    # nested session tooling
 make clean
 make target-arm64 build-arm64 test-arm64
 ```
 
 The architecture suffix is one of `x86_64`, `x86`, `arm64` or `armhf`. `target-*` installs the Rust target; the C cross toolchain comes from `nix develop .#x86`, `.#arm64` or `.#armhf` on an x86_64 host. These commands do not by themselves mean that a target is supported; see section 6.
-
-`make run` will be added once there is a session to run.
 
 Only publish targets after their recipes are implemented and tested.
 
