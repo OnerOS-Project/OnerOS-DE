@@ -11,7 +11,7 @@ TARGET_armhf  := armv7-unknown-linux-gnueabihf
 ARCHES := x86_64 x86 arm64 armhf
 
 .DEFAULT_GOAL := build
-.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes clean \
+.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes clean dev-panel \
 	$(ARCHES:%=target-%) $(ARCHES:%=build-%) $(ARCHES:%=test-%)
 
 help: ## Show this help
@@ -26,7 +26,10 @@ build: ## Debug build (default)
 release: ## Optimised build
 	$(CARGO) build --workspace --locked --release
 
-run: build ## Open the desktop in a nested window
+dev-panel:
+	cd prototypes && $(CARGO) build --locked --release -p p1-panel
+
+run: build dev-panel ## Open the desktop in a nested window
 	$(PYTHON) scripts/dev-run.py
 
 test: ## Run all Rust tests
@@ -41,7 +44,7 @@ lint: ## Check formatting and run clippy
 
 check: lint test ## Everything to run before a commit
 
-test-run: build ## Start the session headless and test crash recovery
+test-run: build dev-panel ## Start the session headless and test crash recovery
 	$(PYTHON) scripts/dev-run.py --check
 
 test-mcp: ## Test the nested session MCP server

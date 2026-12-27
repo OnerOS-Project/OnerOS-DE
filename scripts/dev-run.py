@@ -38,12 +38,21 @@ def self_test(proc, children):
         return next((w for w in nested.t_status()["windows"]
                      if "terminal" in w["class"] and w["x"] > 0), None)
 
-    def window_manager():
+    def component(name):
         return next((int(p) for p in children()
-                     if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == "oneros-wm"), None)
+                     if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == name), None)
 
+    def window_manager():
+        return component("oneros-wm")
+
+    def panel_space():
+        shown = subprocess.run(["xprop", "-root", "_NET_WORKAREA"], env=nested.session.env,
+                               capture_output=True, text=True).stdout
+        return "= 0, 40, 1024, 728" in shown
+
+    wait_for(panel_space)
     before = wait_for(terminal)
-    print("PASS  the session starts a window manager and a terminal")
+    print("PASS  the session starts a window manager, a panel and a terminal")
     old = window_manager()
     os.kill(old, signal.SIGKILL)
 
@@ -55,7 +64,17 @@ def self_test(proc, children):
     def same_terminal():
         return terminal() == before
     wait_for(same_terminal)
+    wait_for(panel_space)
     print("PASS  a killed window manager is restarted; the terminal stays in place")
+
+    old_panel = component("p1-panel")
+    os.kill(old_panel, signal.SIGKILL)
+
+    def new_panel():
+        return component("p1-panel") not in (None, old_panel)
+    wait_for(new_panel)
+    wait_for(panel_space)
+    print("PASS  a killed panel is restarted")
 
     proc.send_signal(signal.SIGTERM)
     if proc.wait(10) != 0 or children():
