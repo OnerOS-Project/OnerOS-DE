@@ -37,12 +37,12 @@ On small screens the clock is left out, because the panel shows it. Wi-Fi and Bl
 
 | | Opaque (default) | Glass (option) |
 |---|---|---|
-| Surface | `#1c1e24` | `#15171c` at 78% over the blurred background |
+| Surface | `#1c1e24` | `#15171c` at 80% over the blurred background |
 | Card | `#2a2d36` | White at 7% |
 | Border | `#3a3e49` | White at 26% |
 | Muted text | `#a3adbd` | `#c3cad6` |
 
-The 78% is a lower limit, not a matter of taste: even on a white wallpaper it leaves muted text with a contrast of at least 4.5:1.
+The 80% is a lower limit, not a matter of taste: even on a white wallpaper it leaves muted text with a contrast above the required 4.5:1 (calculated).
 
 How Glass can stay affordable:
 
