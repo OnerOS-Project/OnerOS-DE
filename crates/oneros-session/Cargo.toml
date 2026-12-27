@@ -10,3 +10,12 @@ workspace = true
 
 [dependencies]
 oneros-core.workspace = true
+
+# Wrappers for signalfd, poll and process groups, which std does not offer.
+[dependencies.nix]
+workspace = true
+features = ["poll", "process", "signal"]
+
+[dev-dependencies.nix]
+workspace = true
+features = ["signal"]

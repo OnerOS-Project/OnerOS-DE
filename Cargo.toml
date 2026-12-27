@@ -9,6 +9,7 @@ rust-version = "1.101"
 publish = false
 
 [workspace.dependencies]
+nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
 
 [workspace.lints.rust]
