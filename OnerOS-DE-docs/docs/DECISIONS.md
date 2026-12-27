@@ -34,6 +34,7 @@ This file records currently agreed project direction. Update it when a decision 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations.
 - Session manager with bounded restart policies.
+- X11 through an own window manager built on `x11rb`, and Wayland through Smithay with a software rendering path; see [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md) for the comparison and the prototypes that would confirm it.
 - A `make` command interface for build, test, run and cross-build targets.
 
 ## Open technical questions
