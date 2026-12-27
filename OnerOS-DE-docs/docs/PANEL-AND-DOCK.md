@@ -57,7 +57,7 @@ No state relies on colour alone.
 
 Opens above the dock from the four dots: a field that filters while typing, the list of applications and a bottom bar.
 
-- **Quick launch:** the left end of the bottom bar holds up to five applications, as icons in one colour. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
+- **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
 - The right end has lock, log out and power off.
 - The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
 
