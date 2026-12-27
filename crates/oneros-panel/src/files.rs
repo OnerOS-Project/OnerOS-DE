@@ -35,6 +35,18 @@ fn desktop() -> io::Result<PathBuf> {
     Ok(path.unwrap_or_else(|| home.join("Desktop")))
 }
 
+/// The path for people to read, with `~` for the home directory.
+pub fn short(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Create an empty file or folder on the desktop, under a name that is free.
 pub fn create(kind: Kind) -> io::Result<PathBuf> {
     create_in(&desktop()?, kind)

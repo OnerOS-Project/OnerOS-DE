@@ -59,12 +59,10 @@ pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
     };
     let mut items: Vec<Item> = docked.iter().map(|app| known(*app)).collect();
     for task in tasks {
+        let named = |app: &usize| apps[*app].entry.is_named(&task.class);
         let owns = |app: &usize| apps[*app].entry.owns(&task.class);
-        let owner = docked
-            .iter()
-            .copied()
-            .find(owns)
-            .or_else(|| (0..apps.len()).find(owns));
+        let mut all = docked.iter().copied().chain(0..apps.len());
+        let owner = all.clone().find(named).or_else(|| all.find(owns));
         let same = |item: &&mut Item| match owner {
             Some(_) => item.app == owner,
             None => item.app.is_none() && item.tasks.iter().any(|t| t.class == task.class),
@@ -153,6 +151,11 @@ impl Dock {
     /// Left edge of an item.
     fn left(&self, index: usize) -> f32 {
         PADDING + self.button + SEPARATOR + index as f32 * (self.button + 2.0)
+    }
+
+    /// Middle of an item in device pixels.
+    pub fn middle(&self, index: usize) -> i32 {
+        ((self.left(index) + self.button / 2.0) * self.scale) as i32
     }
 
     /// What is at this device pixel.

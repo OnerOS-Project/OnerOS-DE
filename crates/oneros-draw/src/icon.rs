@@ -27,6 +27,7 @@ pub enum Icon {
     Video,
     Volume,
     Web,
+    Window,
 }
 
 type Circle = (f32, f32, f32);
@@ -80,6 +81,7 @@ impl Icon {
             Self::Terminal => ("M3 5h18v14h-18zM7 9l3 3l-3 3M12 15h5", &[]),
             Self::Video => ("M3 6h12v12h-12zM15 11l6 -4v10l-6 -4z", &[]),
             Self::Volume => ("M4 9h4l5 -4v14l-5 -4h-4zM17 9c1.5 2 1.5 4 0 6", &[]),
+            Self::Window => ("M3 5h18v14h-18zM3 9h18", &[]),
             Self::Web => (
                 "M3 12h18M12 3c-5 5 -5 13 0 18M12 3c5 5 5 13 0 18",
                 &[(12.0, 12.0, 9.0)],
@@ -165,6 +167,7 @@ mod tests {
             Icon::Video,
             Icon::Volume,
             Icon::Web,
+            Icon::Window,
         ] {
             let bounds = icon.path().expect("a valid path").bounds();
             assert!(bounds.left() >= 1.0 && bounds.right() <= 23.0, "{icon:?}");

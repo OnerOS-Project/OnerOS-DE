@@ -5,6 +5,7 @@
 //! Only X11 is supported so far. See `OnerOS-DE-docs/docs/PANEL-AND-DOCK.md`.
 
 mod apps;
+mod capture;
 mod clock;
 mod context;
 mod dock;
@@ -12,6 +13,7 @@ mod files;
 mod look;
 mod menu;
 mod personal;
+mod previews;
 mod view;
 mod x11;
 

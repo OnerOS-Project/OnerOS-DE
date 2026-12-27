@@ -46,7 +46,7 @@ No state relies on colour alone.
 
 ## Behaviour
 
-- A click starts the application, activates its window, or minimizes it if it is active. With several windows a click opens a list of them.
+- A click starts the application, activates its window, or minimizes it if it is active. With several windows, resting the pointer on it shows small pictures of them.
 - The middle button opens a new window. The right button opens a menu: windows, pin or unpin, close.
 - Buttons at a screen edge react up to the last pixel, except in the floating dock.
 - Workspaces: a click switches, the wheel moves to the next one.
@@ -87,11 +87,15 @@ How files are found is open. A permanent index costs memory and disk activity, s
 | | Works | Missing |
 |---|---|---|
 | Panel | Workspaces with click and wheel, clock; the search field opens the start menu | Network, volume and battery are only drawn; search, action center |
-| Dock | Start and switch to applications, minimize, windows without an own entry | Tooltips, menus, own choice of applications, dragging, keyboard use, show desktop |
+| Dock | Start and switch to applications, minimize, windows without an own entry, pinning, pictures of windows | Tooltips, changing the order by dragging, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
 
-**Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window. Until users can choose, the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`.
+**Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
+
+A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
+
+**Pictures of windows:** resting the pointer on an application with several windows for 0.3 s shows a small picture of each. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
@@ -117,7 +121,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
 
 A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` needs `oneros-wallpaper`; without it, surfaces are opaque. `oneros-wm` takes the accent from the same file.
 
-`make test-panel` checks the panel in a nested session, `make test-run` also the dock and start menu. Measured on x86_64, release builds: 2.9 MB (PSS) with Glass at 1280 by 800, 3.6 MB after the menu has been open, ready within 52 ms, no wakeup within a minute and one when the minute changes. The menu appears about 0.1 s after the click. The timer follows the system clock, so the time is right at once after sleep or a clock change; that has not been tested on real hardware.
+`make test-panel` checks the panel in a nested session, `make test-run` also the dock and start menu. Measured on x86_64, release builds: 5.0 MB (PSS) with Glass at 1280 by 800, 5.5 MB after the menu has been open; ready within 52 ms, no wakeup within a minute and one when the minute changes. The menu appears about 0.1 s after the click. The timer follows the system clock, so the time is right at once after sleep or a clock change; that has not been tested on real hardware.
 
 ## Drawing: prototype P1
 
@@ -145,7 +149,7 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 ## Open points
 
 - Rounded corners without a compositing manager on X11 have jagged edges. The floating dock may need square corners there.
-- `oneros-2026` also has its own window frames, with centred titles and a dark title bar. `oneros-wm` has one style so far.
+- The window frames of `oneros-2026` are the only ones so far. Whether the other layouts need their own is open.
 - Where the layout setting is stored, and how running components learn of a change in the appearance.
 - Which processes to use: panel and dock together or apart.
 - How to support screen readers.

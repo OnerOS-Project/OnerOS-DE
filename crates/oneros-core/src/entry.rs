@@ -89,13 +89,19 @@ impl Entry {
     /// Whether a window with this class belongs to the application.
     pub fn owns(&self, class: &str) -> bool {
         let program = self.command.first().map_or("", |p| base_name(p));
+        self.is_named(class) || program.eq_ignore_ascii_case(class)
+    }
+
+    /// Like [`Self::owns`], but without looking at the program, which several
+    /// applications can share.
+    pub fn is_named(&self, class: &str) -> bool {
         // Reverse domain names: `org.gnome.Nautilus` has windows of that class
         // or of `nautilus`.
         let short = self.id.rsplit('.').next().unwrap_or(&self.id);
         self.window_class
             .iter()
             .map(String::as_str)
-            .chain([self.id.as_str(), short, program])
+            .chain([self.id.as_str(), short])
             .any(|own| own.eq_ignore_ascii_case(class))
     }
 

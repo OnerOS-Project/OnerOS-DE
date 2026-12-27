@@ -1,7 +1,10 @@
 //! The panel, dock and start menu as X11 windows.
 
+use std::collections::HashMap;
 use std::os::fd::AsFd as _;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -20,28 +23,37 @@ use xkeysym::Keysym;
 
 use crate::Result;
 use crate::apps::Apps;
+use crate::capture::Capture;
 use crate::clock::MinuteTimer;
-use crate::context::{Context, Notice};
+use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::look::Look;
 use crate::menu::{Action, Key, Menu};
 use crate::personal::Personal;
+use crate::previews::{Hit, Preview, Previews};
 use crate::view::{Span, View, Workspaces};
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
 /// Says that a request comes from a panel, not from an application.
 const FROM_PAGER: u32 = 2;
+/// How long the pointer rests on the dock before pictures of windows appear,
+/// and how long it may be away before they go.
+const HOVER: Duration = Duration::from_millis(300);
+/// Time for a window to draw itself after it came to the front.
+const SETTLE: Duration = Duration::from_millis(400);
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         WM_CHANGE_STATE,
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST,
+        _NET_CLOSE_WINDOW,
         _NET_CURRENT_DESKTOP,
         _NET_NUMBER_OF_DESKTOPS,
         _NET_WM_DESKTOP,
+        _NET_WM_NAME,
         _NET_WM_STATE,
         _NET_WM_STATE_HIDDEN,
         _NET_WM_STRUT_PARTIAL,
@@ -127,6 +139,35 @@ struct Popup {
     menu: Content,
 }
 
+/// Things to do later. Each happens once, so nothing runs while idle.
+#[derive(Default)]
+struct Deadlines {
+    /// Take a picture of the active window.
+    capture: Option<Instant>,
+    /// Show the windows of the item below the pointer.
+    show: Option<Instant>,
+    /// Hide them.
+    hide: Option<Instant>,
+}
+
+impl Deadlines {
+    fn timeout(&self) -> PollTimeout {
+        let next = [self.capture, self.show, self.hide]
+            .into_iter()
+            .flatten()
+            .min();
+        next.map_or(PollTimeout::NONE, |at| {
+            // Rounded up, or we would wake just before the time.
+            let wait = at.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
+            PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX)
+        })
+    }
+}
+
+fn due(deadline: &mut Option<Instant>) -> bool {
+    deadline.take_if(|at| *at <= Instant::now()).is_some()
+}
+
 struct Shell {
     conn: RustConnection,
     root: Window,
@@ -149,6 +190,10 @@ struct Shell {
     dock_window: Window,
     dock_area: Area,
     popup: Option<Popup>,
+    capture: Option<Capture>,
+    pictures: HashMap<Window, Rc<Pixmap>>,
+    previews: Option<(Window, Previews)>,
+    deadlines: Deadlines,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -190,12 +235,13 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
             // Replies read here may have brought events along with them.
             continue;
         }
+        shell.on_time()?;
         shell.conn.flush()?;
         let mut sources = [
             PollFd::new(shell.conn.stream().as_fd(), PollFlags::POLLIN),
             PollFd::new(timer.as_fd(), PollFlags::POLLIN),
         ];
-        match poll(&mut sources, PollTimeout::NONE) {
+        match poll(&mut sources, shell.deadlines.timeout()) {
             Ok(_) | Err(Errno::EINTR) => {}
             Err(error) => return Err(error.into()),
         }
@@ -245,7 +291,7 @@ impl Shell {
         if screen.root_depth != 24 {
             return Err("only 24-bit screens are supported".into());
         }
-        let root = screen.root;
+        let (root, visual) = (screen.root, screen.root_visual);
         let size = (
             screen.width_in_pixels.into(),
             screen.height_in_pixels.into(),
@@ -266,7 +312,7 @@ impl Shell {
         }
 
         let clicks = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
-        let hover = EventMask::POINTER_MOTION | EventMask::LEAVE_WINDOW;
+        let hover = EventMask::POINTER_MOTION | EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW;
         let panel_window = window(&conn, root, clicks, false)?;
         let dock_window = window(&conn, root, clicks | hover, false)?;
         for window in [panel_window, dock_window] {
@@ -278,6 +324,7 @@ impl Shell {
         let aux = CreateGCAux::new().graphics_exposures(0);
         conn.create_gc(gc, panel_window, &aux)?;
 
+        let capture = Capture::new(&conn, root, visual, scale)?;
         let look = Look::new(&appearance, None);
         let view = View::new(size.0, scale, look).ok_or("invalid screen size")?;
         let dock = Dock::new(scale, (1.0, 1.0), Vec::new()).ok_or("invalid screen size")?;
@@ -302,6 +349,10 @@ impl Shell {
             dock,
             dock_window,
             popup: None,
+            capture,
+            pictures: HashMap::new(),
+            previews: None,
+            deadlines: Deadlines::default(),
             session,
         })
     }
@@ -314,6 +365,7 @@ impl Shell {
 
     /// Take over the screen size and wallpaper, and draw everything.
     fn refresh(&mut self) -> Result<()> {
+        self.hide_previews()?;
         // Personalization stays, to show what it changes.
         let personal = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Personal(_)));
         if !personal {
@@ -451,7 +503,10 @@ impl Shell {
                     _ if e.window == self.panel_window => self.view.picture(),
                     _ if e.window == self.dock_window => self.dock.picture(),
                     Some(popup) if e.window == popup.window => popup.menu.picture(),
-                    _ => return Ok(()),
+                    _ => match &self.previews {
+                        Some((window, view)) if e.window == *window => view.picture(),
+                        _ => return Ok(()),
+                    },
                 };
                 upload(&self.conn, e.window, self.gc, picture, area)?;
             }
@@ -489,11 +544,30 @@ impl Shell {
                 let target = self.dock.target(e.event_x);
                 self.dock_click(target, e.detail, e.time)?;
             }
+            Event::ButtonPress(e) if self.is_preview(e.event) => self.preview_click(e)?,
             Event::ButtonPress(e) => self.menu_click(e)?,
             Event::MotionNotify(e) if e.event == self.dock_window => {
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
+            Event::EnterNotify(e) if e.event == self.dock_window => {
+                // The last moment at which the active window is surely in front.
+                if e.mode == NotifyMode::NORMAL {
+                    self.take_picture()?;
+                }
+                self.hover_dock(self.dock.target(e.event_x))?;
+            }
             Event::LeaveNotify(e) if e.event == self.dock_window => self.hover_dock(None)?,
+            Event::EnterNotify(e) if self.is_preview(e.event) => {
+                self.deadlines.hide = None;
+                self.point_previews(Some((e.event_x, e.event_y)))?;
+            }
+            Event::MotionNotify(e) if self.is_preview(e.event) => {
+                self.point_previews(Some((e.event_x, e.event_y)))?;
+            }
+            Event::LeaveNotify(e) if self.is_preview(e.event) => {
+                self.deadlines.hide = Some(Instant::now() + HOVER);
+                self.point_previews(None)?;
+            }
             Event::MotionNotify(e) => {
                 if let Some(popup) = &mut self.popup
                     && popup.window == e.event
@@ -520,7 +594,185 @@ impl Shell {
             return Ok(());
         }
         self.dock.hover = target;
-        self.show_dock()
+        self.show_dock()?;
+        let several = |item: &dock::Item| item.tasks.len() > 1;
+        let wanted = match target {
+            Some(Target::Item(index)) => self.dock.items().get(index).is_some_and(several),
+            _ => false,
+        };
+        let now = Instant::now();
+        self.deadlines.show = None;
+        self.deadlines.hide = None;
+        if wanted && self.popup.is_none() {
+            // From one item to the next there is no waiting.
+            let wait = if self.previews.is_some() {
+                Duration::ZERO
+            } else {
+                HOVER
+            };
+            self.deadlines.show = Some(now + wait);
+        } else if self.previews.is_some() {
+            self.deadlines.hide = Some(now + HOVER);
+        }
+        Ok(())
+    }
+
+    // Pictures of windows
+
+    fn on_time(&mut self) -> Result<()> {
+        if due(&mut self.deadlines.capture) {
+            self.take_picture()?;
+        }
+        if due(&mut self.deadlines.hide) {
+            self.hide_previews()?;
+        }
+        if due(&mut self.deadlines.show)
+            && let Some(Target::Item(index)) = self.dock.hover
+        {
+            self.show_previews(index)?;
+        }
+        Ok(())
+    }
+
+    /// Keep a picture of the active window, unless something of ours covers it.
+    fn take_picture(&mut self) -> Result<()> {
+        if self.popup.is_none()
+            && self.previews.is_none()
+            && let Some(capture) = &self.capture
+            && let Some(task) = self.tasks.iter().find(|task| task.active)
+            && let Some(picture) = capture.take(&self.conn, task.window)?
+        {
+            self.pictures.insert(task.window, Rc::new(picture));
+        }
+        Ok(())
+    }
+
+    fn is_preview(&self, window: Window) -> bool {
+        self.previews
+            .as_ref()
+            .is_some_and(|(own, _)| *own == window)
+    }
+
+    /// Show the windows of an item in the dock above it.
+    fn show_previews(&mut self, index: usize) -> Result<()> {
+        self.hide_previews()?;
+        let Some(item) = self.dock.items().get(index) else {
+            return Ok(());
+        };
+        let mut windows = Vec::new();
+        for task in &item.tasks {
+            windows.push(Preview {
+                window: task.window,
+                title: self.title(task.window)?,
+                active: task.active,
+                picture: self.pictures.get(&task.window).cloned(),
+            });
+        }
+        let room = self.screen.0 as f32 / self.scale;
+        let Some(mut view) = Previews::new(self.scale, room, item.icon, windows) else {
+            return Ok(());
+        };
+        let area = self.above_item(index, view.picture());
+        let mut backdrop = self.below(area)?;
+        if let (Some(backdrop), Some(screen)) =
+            (&mut backdrop, download(&self.conn, self.root, area)?)
+        {
+            backdrop.sharp = screen;
+        }
+        view.prepare(&self.look, backdrop.as_ref());
+        view.draw(&mut self.fonts, &self.look);
+        let events = EventMask::EXPOSURE
+            | EventMask::BUTTON_PRESS
+            | EventMask::POINTER_MOTION
+            | EventMask::ENTER_WINDOW
+            | EventMask::LEAVE_WINDOW;
+        let window = window(&self.conn, self.root, events, true)?;
+        self.place(window, area)?;
+        self.conn.map_window(window)?;
+        self.previews = Some((window, view));
+        Ok(())
+    }
+
+    fn hide_previews(&mut self) -> Result<()> {
+        self.deadlines.show = None;
+        self.deadlines.hide = None;
+        if let Some((window, _)) = self.previews.take() {
+            self.conn.destroy_window(window)?;
+        }
+        Ok(())
+    }
+
+    fn point_previews(&mut self, at: Option<(i16, i16)>) -> Result<()> {
+        if let Some((window, view)) = &mut self.previews
+            && view.point(at)
+        {
+            view.draw(&mut self.fonts, &self.look);
+            let picture = view.picture();
+            upload(&self.conn, *window, self.gc, picture, whole(picture))?;
+        }
+        Ok(())
+    }
+
+    fn preview_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
+        let Some((_, view)) = &self.previews else {
+            return Ok(());
+        };
+        match (e.detail, view.click(e.event_x, e.event_y)) {
+            (1, Some(Hit::Show(window))) => {
+                let data = [FROM_PAGER, e.time, 0, 0, 0];
+                self.ask(window, self.atoms._NET_ACTIVE_WINDOW, data)?;
+                self.hide_previews()
+            }
+            (1, Some(Hit::Close(window))) | (2, Some(Hit::Show(window))) => {
+                self.ask_to_close(window, e.time)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn ask_to_close(&self, window: Window, time: Timestamp) -> Result<()> {
+        let data = [time, FROM_PAGER, 0, 0, 0];
+        self.ask(window, self.atoms._NET_CLOSE_WINDOW, data)
+    }
+
+    /// Forget closed windows, and show the others again if they are on display.
+    fn update_previews(&mut self) -> Result<()> {
+        let tasks = &self.tasks;
+        self.pictures
+            .retain(|window, _| tasks.iter().any(|task| task.window == *window));
+        let Some((_, view)) = &self.previews else {
+            return Ok(());
+        };
+        let shown = |item: &dock::Item| item.tasks.iter().any(|task| view.shows(task.window));
+        match self.dock.items().iter().position(shown) {
+            Some(index) => self.show_previews(index),
+            None => self.hide_previews(),
+        }
+    }
+
+    /// Place for something of this size, centred above an item of the dock.
+    fn above_item(&self, index: usize, picture: &Pixmap) -> Area {
+        let size = whole(picture);
+        let gap = self.pixels(dock::GAP) as i32;
+        self.fit(Area {
+            x: self.dock_area.x + self.dock.middle(index) - size.width as i32 / 2,
+            y: self.dock_area.y - gap - size.height as i32,
+            ..size
+        })
+    }
+
+    fn title(&self, window: Window) -> Result<String> {
+        for property in [self.atoms._NET_WM_NAME, AtomEnum::WM_NAME.into()] {
+            let request = self
+                .conn
+                .get_property(false, window, property, AtomEnum::ANY, 0, 256)?;
+            let value = request.reply().map(|r| r.value).unwrap_or_default();
+            if !value.is_empty() {
+                let title = String::from_utf8_lossy(&value);
+                return Ok(title.chars().filter(|c| !c.is_control()).collect());
+            }
+        }
+        Ok(String::new())
     }
 
     fn panel_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
@@ -547,6 +799,7 @@ impl Shell {
     fn dock_click(&mut self, target: Option<Target>, button: u8, time: Timestamp) -> Result<()> {
         let was_open = self.popup.is_some();
         self.close_menu()?;
+        self.hide_previews()?;
         let index = match target {
             Some(Target::Launcher) if button == 1 && !was_open => return self.open_menu(),
             Some(Target::Item(index)) => index,
@@ -555,6 +808,15 @@ impl Shell {
         let Some(item) = self.dock.items().get(index) else {
             return Ok(());
         };
+        if button == 3 {
+            let pinned = item.app.is_some_and(|app| self.apps.docked.contains(&app));
+            let entries = context::docked(item, pinned);
+            let Some(menu) = Context::new(self.scale, entries) else {
+                return Ok(());
+            };
+            let area = self.above_item(index, menu.picture());
+            return self.open_popup(Content::Desktop(menu), area);
+        }
         match (button, item.next(), item.app) {
             (1, Some(task), _) if task.active => {
                 let data = [ICONIC, 0, 0, 0, 0];
@@ -610,7 +872,8 @@ impl Shell {
     /// Open the menu of the desktop at the pointer.
     fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
         let can_quit = self.session.is_some() && std::env::var_os("ONEROS_NESTED").is_some();
-        let Some(menu) = Context::new(self.scale, self.apps.terminal(), can_quit) else {
+        let Some(menu) = Context::new(self.scale, context::desktop(self.apps.terminal(), can_quit))
+        else {
             return Ok(());
         };
         let area = Area {
@@ -649,7 +912,7 @@ impl Shell {
         let (title, detail) = match files::create(kind) {
             Ok(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let place = path.parent().unwrap_or(&path).display().to_string();
+                let place = files::short(path.parent().unwrap_or(&path));
                 (format!("Utworzono „{name}”"), place)
             }
             Err(error) => {
@@ -709,6 +972,7 @@ impl Shell {
     }
 
     fn open_popup(&mut self, mut menu: Content, area: Area) -> Result<()> {
+        self.hide_previews()?;
         let mut backdrop = self.below(area)?;
         // Windows may show at the rounded corners.
         if let (Some(backdrop), Some(screen)) =
@@ -807,6 +1071,20 @@ impl Shell {
             Action::Create(kind) => self.create(kind),
             Action::Personalize => self.open_personal(),
             Action::ApplyLook => self.apply_look(),
+            Action::ToggleDocked(app) => {
+                self.close_menu()?;
+                self.apps.toggle_docked(app);
+                self.update_dock(true)
+            }
+            Action::CloseAll(window) => {
+                self.close_menu()?;
+                let has = |item: &&dock::Item| item.tasks.iter().any(|t| t.window == window);
+                let item = self.dock.items().iter().find(has);
+                for task in item.into_iter().flat_map(|item| &item.tasks) {
+                    self.ask_to_close(task.window, x11rb::CURRENT_TIME)?;
+                }
+                Ok(())
+            }
             Action::TogglePin(app) => {
                 if self.apps.toggle_pin(app) {
                     self.apps.save_pins();
@@ -898,8 +1176,13 @@ impl Shell {
             self.show_panel(span)?;
         }
         if tasks != self.tasks {
+            let front = |tasks: &[Task]| tasks.iter().find(|t| t.active).map(|t| t.window);
+            if front(&tasks) != front(&self.tasks) {
+                self.deadlines.capture = Some(Instant::now() + SETTLE);
+            }
             self.tasks = tasks;
             self.update_dock(false)?;
+            self.update_previews()?;
         }
         Ok(())
     }

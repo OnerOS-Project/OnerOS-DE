@@ -134,9 +134,22 @@ fn entries(directories: &[PathBuf], language: &str) -> Vec<Entry> {
     found.into_values().flatten().collect()
 }
 
-fn pins_file() -> Option<PathBuf> {
-    Some(oneros_core::settings::directory()?.join("pins.conf"))
+/// Application names in one of our files, one per line. `None` if the file does
+/// not exist, so that the defaults apply.
+fn read_names(file: &str) -> Option<Vec<String>> {
+    let path = oneros_core::settings::directory()?.join(file);
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(text.lines().map(|line| line.trim().to_owned()).collect())
 }
+
+/// The terminal itself, rather than another application that runs in it.
+fn xterm(apps: &[App]) -> Option<usize> {
+    let find = |by: fn(&Entry, &str) -> bool| apps.iter().position(|app| by(&app.entry, "xterm"));
+    find(Entry::is_named).or_else(|| find(Entry::owns))
+}
+
+const PINS: &str = "pins.conf";
+const DOCK: &str = "dock.conf";
 
 impl Apps {
     pub fn load() -> Self {
@@ -157,13 +170,18 @@ impl Apps {
         }
         let mut apps = Self::new(found);
         apps.sources = sources;
-        if let Some(pins) = pins_file().and_then(|path| std::fs::read_to_string(path).ok()) {
-            apps.pins = pins
-                .lines()
-                .filter_map(|id| apps.list.iter().position(|app| app.entry.id == id.trim()))
-                .take(MAX_PINS)
-                .collect();
+        let known = |names: Vec<String>| -> Vec<usize> {
+            names
+                .iter()
+                .filter_map(|id| apps.list.iter().position(|app| app.entry.id == *id))
+                .collect()
+        };
+        let (pins, docked) = (read_names(PINS).map(known), read_names(DOCK).map(known));
+        if let Some(mut pins) = pins {
+            pins.truncate(MAX_PINS);
+            apps.pins = pins;
         }
+        apps.docked = docked.unwrap_or(apps.docked);
         apps
     }
 
@@ -179,7 +197,7 @@ impl Apps {
         // One application of each kind.
         let first = |icon: Icon| list.iter().position(|app| app.icon == Some(icon));
         // xterm is sure to work on X11, without graphics acceleration too.
-        let terminal = list.iter().position(|app| app.entry.owns("xterm"));
+        let terminal = xterm(&list);
         let choose = |icons: &[Icon]| {
             icons
                 .iter()
@@ -232,24 +250,36 @@ impl Apps {
     }
 
     pub fn save_pins(&self) {
-        let Some(path) = pins_file() else {
+        self.save(PINS, &self.pins);
+    }
+
+    /// Pin an application to the dock, or take it away, and remember that.
+    pub fn toggle_docked(&mut self, index: usize) {
+        match self.docked.iter().position(|app| *app == index) {
+            Some(at) => drop(self.docked.remove(at)),
+            None => self.docked.push(index),
+        }
+        self.save(DOCK, &self.docked);
+    }
+
+    fn save(&self, file: &str, apps: &[usize]) {
+        let Some(directory) = oneros_core::settings::directory() else {
             return;
         };
-        let text: String = self
-            .pins
+        let path = directory.join(file);
+        let text: String = apps
             .iter()
-            .map(|pin| format!("{}\n", self.list[*pin].entry.id))
+            .map(|app| format!("{}\n", self.list[*app].entry.id))
             .collect();
-        let saved = oneros_core::settings::replace(&path, &text);
-        if let Err(error) = saved {
+        if let Err(error) = oneros_core::settings::replace(&path, &text) {
             eprintln!("oneros-panel: {}: {error}", path.display());
         }
     }
 
-    /// The terminal that the dock offers.
+    /// The terminal for the desktop menu, also if it is not in the dock.
     pub fn terminal(&self) -> Option<usize> {
-        let is_terminal = |index: &&usize| self.list[**index].icon == Some(Icon::Terminal);
-        self.docked.iter().find(is_terminal).copied()
+        let is_terminal = |app: &App| app.icon == Some(Icon::Terminal);
+        xterm(&self.list).or_else(|| self.list.iter().position(is_terminal))
     }
 
     pub fn start(&mut self, index: usize) {

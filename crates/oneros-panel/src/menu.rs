@@ -25,6 +25,10 @@ pub enum Action {
     TogglePin(usize),
     Create(Kind),
     Personalize,
+    /// Pin to the dock, or take away.
+    ToggleDocked(usize),
+    /// Close every window of the application that this window belongs to.
+    CloseAll(u32),
     /// Take over what was chosen in Personalization.
     ApplyLook,
     LogOut,
