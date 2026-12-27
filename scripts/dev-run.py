@@ -40,7 +40,7 @@ def self_test(proc, children):
 
     def window_manager():
         return next((int(p) for p in children()
-                     if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == "x1-x11-wm"), None)
+                     if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == "oneros-wm"), None)
 
     before = wait_for(terminal)
     print("PASS  the session starts a window manager and a terminal")
