@@ -2,7 +2,7 @@
 
 A lightweight, Rust-first Linux desktop environment for low-end and legacy hardware.
 
-**Status:** early development. The session manager and the X11 window manager work. There is no panel, dock or Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
+**Status:** early development. On X11, the session manager, window manager, wallpaper, panel, dock and start menu work. There is no Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
 
 ## Development
 
@@ -22,7 +22,9 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
 | `crates/oneros-wm` | X11 window manager |
 | `crates/oneros-draw` | Drawing for shell components |
-| `crates/oneros-panel` | Top panel, X11 only so far |
+| `crates/oneros-panel` | Panel, dock and start menu, X11 only so far |
+| `crates/oneros-wallpaper` | Wallpaper and the blurred copy for Glass, X11 only so far |
+| `crates/oneros-x11` | X11 code shared by panel and wallpaper |
 | `crates/oneros-session` | Session manager: starts, restarts and stops components |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |

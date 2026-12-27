@@ -1,6 +1,6 @@
 # Wallpapers
 
-Six wallpapers are in `assets/wallpapers/`. **Nothing in the desktop shows them yet**; the behaviour below is a proposal.
+Six wallpapers are in `assets/wallpapers/`. `oneros-wallpaper` shows them on X11; there is no settings window yet, so the section on changing the wallpaper is a proposal.
 
 The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 
@@ -15,7 +15,7 @@ The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 | `hills.svg` | Wzgórza | Dark |
 | `graphite.svg` | Grafit | Dark, one colour |
 
-They were drawn for this project, not taken from another source, and follow the project's licence once that is chosen. They are SVG at 1920 by 1200, so they can be drawn sharply at any size. Pictures from elsewhere need a licence that allows redistribution.
+They were drawn for this project, not taken from another source, and follow the project's licence once that is chosen. They are drawn as SVG at 1920 by 1200. The desktop uses the PNG files next to them, 960 and 1920 pixels wide, about 1.3 MB in all; `make wallpapers` renders them again after a change. `graphite` needs no file. Pictures from elsewhere need a licence that allows redistribution.
 
 ## Changing the wallpaper
 
@@ -42,15 +42,40 @@ An own colour can be picked as well. Text on the accent is always `#181818`, so 
 
 The colours other than green are proposals. Red as an accent may be mistaken for a warning, so warnings must also carry an icon and text.
 
+## Implemented: `oneros-wallpaper`
+
+`oneros-wallpaper [--appearance FILE] [--directory DIR]` reads the same settings as the panel, by default from `~/.config/oneros/appearance.conf`:
+
+    wallpaper = lake-sunset
+    fit = fill
+
+`wallpaper` is the name of a supplied picture or the absolute path of a PNG file; `fit` is `fill` or `fit`. The program takes the smallest supplied size that covers the screen, and fits it again when the resolution changes. If a picture cannot be read, it shows one colour and logs why. JPEG is not supported, nor is a different picture on each monitor.
+
+It is a process of its own because decoding needs memory that this process can give back, and because a crash in a picture decoder must not take the panel along. It then sleeps until the resolution changes.
+
+### Interface for glass
+
+There is no compositing manager on X11 (D-016), so a surface cannot see through itself. `oneros-wallpaper` keeps the sharp picture in `_XROOTPMAP_ID`, as usual on X11, and a blurred one at a quarter of the width and height. The root window property `_ONEROS_WALLPAPER` holds six 32-bit numbers:
+
+| Position | Meaning |
+|---|---|
+| 0 | Version, now 1. Readers ignore other versions. |
+| 1 | Colour `0xRRGGBB` for where there is no picture |
+| 2 | Blurred pixmap, or 0 |
+| 3, 4 | Its width and height |
+| 5 | Least opacity of glass in percent |
+
+The least opacity comes from the brightest spot of the blurred picture, so that secondary text always reaches 4.5:1. Every change replaces the property. The pixmaps vanish if the program ends; readers must then use the colour.
+
 ## Cost
 
 - The picture is drawn once at the size of the screen, and again only when the picture, fit or resolution changes. There are no animated wallpapers.
 - At four bytes a pixel, a full-screen copy takes 1.8 MiB at 800 by 600 and 7.9 MiB at 1920 by 1080. This is calculated, not measured.
 - A single colour needs no copy, which is why `graphite` suits the Legacy profile.
-- Glass keeps one more copy, blurred and at a quarter of the size.
+- Glass keeps one more copy, blurred, at a quarter of the width and height.
+- Measured on x86_64, release build: the process keeps 0.6 MB (PSS) and did not wake up once in 20 seconds. The X server holds the pictures.
 
 ## Open points
 
-- Whether to draw SVG on the user's computer, which needs a library such as `resvg`, or to supply ready pictures in a few sizes. Own pictures need decoders for PNG and JPEG in either case.
-- Which process draws the wallpaper.
+- JPEG for own pictures, which needs another decoder.
 - A different picture on each monitor.

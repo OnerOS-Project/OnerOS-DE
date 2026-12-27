@@ -50,7 +50,9 @@ Names use `a-z`, `0-9` and `-`. At least one component must be critical. Any unk
 
 Each component runs in its own process group. Stopping it signals the whole group, and helpers still there when the component exits during a stop are killed. Use `exec` in wrapper scripts, or the real program gets no time to finish.
 
-After a crash, helpers are left alone, so that applications started by a panel survive it. Components that launch applications should still use `setsid`, or those applications receive the stop signal too.
+After a crash, helpers are left alone, so that applications started by a panel survive it. Components that launch applications should put them in their own process group, as `oneros-panel` does, or those applications receive the stop signal too.
+
+Every component gets the process id of the session manager in `ONEROS_SESSION_PID`. A direct child may send it SIGTERM to log out.
 
 ## Known gaps
 

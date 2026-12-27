@@ -82,11 +82,24 @@ How files are found is open. A permanent index costs memory and disk activity, s
 
 ## Implemented: `oneros-panel`
 
-`oneros-panel [--scale N] [--appearance FILE]` draws the panel of `oneros-2026` on X11.
+`oneros-panel [--scale N] [--appearance FILE]` draws the panel, dock and start menu of `oneros-2026` on X11.
 
-| Works | Only drawn | Missing |
+| | Works | Missing |
 |---|---|---|
-| Workspaces with click and wheel, clock, accent, scale, change of screen width | Search field, network, volume and battery icons | Dock, menus, tooltips, keyboard use, Glass, other layouts, more than one monitor, Wayland |
+| Panel | Workspaces with click and wheel, clock; the search field opens the start menu | Network, volume and battery are only drawn; search, action center |
+| Dock | Start and switch to applications, minimize, windows without an own entry | Tooltips, menus, own choice of applications, dragging, keyboard use, show desktop |
+| Start menu | Typing, arrow keys, wheel, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
+| All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
+
+**Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window. Until users can choose, the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`.
+
+**Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
+
+**Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
+
+**Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of the dock show the wallpaper too, even with a window behind them.
+
+**One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together. This choice is a proposal, listed in [DECISIONS.md](DECISIONS.md).
 
 `oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs`.
 
@@ -95,10 +108,12 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     accent = #47b895
     style = opaque
     glass = 50
+    wallpaper = lake-sunset
+    fit = fill
 
-A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` is accepted but drawn opaque, since nothing provides a wallpaper yet.
+A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` needs `oneros-wallpaper`; without it, surfaces are opaque. `oneros-wm` takes the accent from the same file.
 
-`make test-panel` checks it in a nested session. Measured on x86_64, release build: 3.9 MB (PSS), ready within 52 ms, no wakeup within a minute and one when the minute changes. The timer follows the system clock, so the time is right at once after sleep or a clock change; that has not been tested on real hardware.
+`make test-panel` checks the panel in a nested session, `make test-run` also the dock and start menu. Measured on x86_64, release builds: 2.9 MB (PSS) with Glass at 1280 by 800, 3.6 MB after the menu has been open, ready within 52 ms, no wakeup within a minute and one when the minute changes. The menu appears about 0.1 s after the click. The timer follows the system clock, so the time is right at once after sleep or a clock change; that has not been tested on real hardware.
 
 ## Drawing: prototype P1
 

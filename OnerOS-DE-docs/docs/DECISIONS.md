@@ -90,6 +90,8 @@ This file records currently agreed project direction. Update it when a decision 
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations.
 - The shortcuts and four workspaces described in [WINDOW-MANAGER.md](WINDOW-MANAGER.md). Implemented, open to change.
 - The restart limits and session file format described in [SESSION.md](SESSION.md). Implemented, open to change.
+- Panel, dock and start menu in one process, the wallpaper in another; reasons in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) and [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
+- The `_ONEROS_WALLPAPER` property described in [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
 - A `make` command interface for build, test, run and cross-build targets.
 
 ## Open technical questions

@@ -18,7 +18,7 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 | Alt+left button | Move the window from anywhere inside it |
 | Alt+right button | Resize it from the nearest corner |
 
-Shortcuts, the number of workspaces and the accent colour are fixed for now. This set is a proposal, open to change.
+Shortcuts and the number of workspaces are fixed for now. The accent colour comes from `~/.config/oneros/appearance.conf`, or the file given with `--appearance`. This set is a proposal, open to change.
 
 Dragging a title bar moves the window, and a double click maximizes it. Buttons act when released, so a press can be taken back.
 
