@@ -11,23 +11,26 @@ Agreed project tools:
 
 Make should call Cargo and the relevant native build tools; it should not duplicate Cargo's dependency resolution.
 
-## 2. Intended command interface
+## 2. Command interface
 
-The following is a proposed interface, not a claim that these targets already exist:
+Implemented in the root `Makefile`; `make help` lists everything:
 
 ```sh
-make
-make build
-make test
+make             # debug build
+make release
+make check       # formatting, clippy and tests
+make test-mcp    # nested session tooling
 make clean
-make run
-make build-x86
-make build-x86_64
-make build-arm64
-make build-armhf
+make target-arm64 build-arm64 test-arm64
 ```
 
+The architecture suffix is one of `x86_64`, `x86`, `arm64` or `armhf`. `target-*` installs the Rust target; the C cross toolchain comes from `nix develop .#x86`, `.#arm64` or `.#armhf` on an x86_64 host. These commands do not by themselves mean that a target is supported; see section 6.
+
+`make run` will be added once there is a session to run.
+
 Only publish targets after their recipes are implemented and tested.
+
+The development environment is defined in `flake.nix` (tools) and `rust-toolchain.toml` (Rust version).
 
 ## 3. CPU architecture goals
 

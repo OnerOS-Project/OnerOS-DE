@@ -39,7 +39,7 @@ A roadmap item is not implemented merely because it appears here. Mark a feature
 
 ## Suggested first milestones
 
-1. Toolchain and repository skeleton.
+1. Toolchain and repository skeleton. **Done** for x86_64; cross builds are defined but untested.
 2. Minimal process/session prototype.
 3. Nested window-based development runner.
 4. Backend feasibility prototypes for Wayland and X11.

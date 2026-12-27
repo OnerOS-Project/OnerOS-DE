@@ -1,6 +1,6 @@
 # OnerOS DE
 
-Native Linux desktop environment, Rust-first. The project lives in `OnerOS-DE-docs/`; so far it is documentation only, with no native code.
+Native Linux desktop environment, Rust-first. Specifications are in `OnerOS-DE-docs/`, Rust crates in `crates/`. The code is a skeleton: no desktop component exists yet.
 
 @OnerOS-DE-docs/SKILLS/AGENTS.md
 
@@ -8,6 +8,8 @@ Those rules are binding. Specs are in `OnerOS-DE-docs/docs/`; `DECISIONS.md` the
 
 ## Tooling
 
+- Run commands in the dev shell: `nix develop --command make check`. `make help` lists the rest. Run `make check` before every commit.
+- Never run two `rustup` commands at once; that can corrupt the toolchain.
 - Run and look at desktop components through the `oneros-nested` MCP server, never on the host display. See the `nested-session` skill.
 - Test that server after changing it: `python3 .claude/mcp/oneros-nested/test_server.py`
 - Agents: `designer`, `architect`, `de-engineer`, `nested-tester`, `reviewer`.
