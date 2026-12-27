@@ -20,6 +20,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 |---|---|
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
 | `crates/oneros-session` | Session manager (placeholder) |
+| `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |
 | `.claude` | Agents, skills and the nested session MCP server |
 

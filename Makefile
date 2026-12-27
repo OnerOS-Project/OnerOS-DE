@@ -11,11 +11,11 @@ TARGET_armhf  := armv7-unknown-linux-gnueabihf
 ARCHES := x86_64 x86 arm64 armhf
 
 .DEFAULT_GOAL := build
-.PHONY: help build release test fmt lint check test-mcp clean \
+.PHONY: help build release test fmt lint check test-mcp test-prototypes clean \
 	$(ARCHES:%=target-%) $(ARCHES:%=build-%) $(ARCHES:%=test-%)
 
 help: ## Show this help
-	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
+	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(firstword $(MAKEFILE_LIST))
 	@echo "  target-ARCH    Install the Rust target; ARCH is one of: $(ARCHES)"
 	@echo "  build-ARCH     Build for ARCH (cross shells: nix develop .#x86, .#arm64, .#armhf)"
 	@echo "  test-ARCH      Run tests for ARCH, under QEMU for ARM"
@@ -41,8 +41,16 @@ check: lint test ## Everything to run before a commit
 test-mcp: ## Test the nested session MCP server
 	$(PYTHON) .claude/mcp/oneros-nested/test_server.py
 
+test-prototypes: ## Build and check the backend prototypes
+	cd prototypes && $(CARGO) fmt --all --check
+	cd prototypes && $(CARGO) clippy --workspace --all-targets --locked -- -D warnings
+	cd prototypes && $(CARGO) build --workspace --locked --release
+	$(PYTHON) prototypes/check.py x1 prototypes/target/release
+	$(PYTHON) prototypes/check.py w1 prototypes/target/release
+
 clean: ## Remove build output
 	$(CARGO) clean
+	cd prototypes && $(CARGO) clean
 
 $(ARCHES:%=target-%): target-%:
 	$(RUSTUP) target add $(TARGET_$*)

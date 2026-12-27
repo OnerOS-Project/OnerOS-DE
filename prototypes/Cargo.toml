@@ -1,0 +1,25 @@
+# Throwaway feasibility prototypes. Kept out of the main workspace so that
+# their dependencies do not count as project dependencies.
+[workspace]
+resolver = "3"
+members = ["x1-x11-wm", "w1-smithay-pixman"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+[workspace.dependencies]
+oneros-core = { path = "../crates/oneros-core" }
+x11rb = "0.14"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
