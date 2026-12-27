@@ -11,7 +11,7 @@ TARGET_armhf  := armv7-unknown-linux-gnueabihf
 ARCHES := x86_64 x86 arm64 armhf
 
 .DEFAULT_GOAL := build
-.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel clean \
+.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel wallpapers clean \
 	$(ARCHES:%=target-%) $(ARCHES:%=build-%) $(ARCHES:%=test-%)
 
 help: ## Show this help
@@ -57,6 +57,11 @@ test-prototypes: build ## Build and check the backend prototypes
 	$(PYTHON) prototypes/check.py x1 prototypes/target/release
 	$(PYTHON) prototypes/check.py w1 prototypes/target/release
 	$(PYTHON) prototypes/check.py p1 prototypes/target/release
+
+wallpapers: ## Render the supplied wallpapers from SVG to PNG
+	for name in lake-sunset aurora misty-forest dunes hills; do for width in 960 1920; do \
+		resvg -w $$width assets/wallpapers/$$name.svg assets/wallpapers/$$name-$$width.png || exit 1; \
+	done; done
 
 clean: ## Remove build output
 	$(CARGO) clean

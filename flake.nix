@@ -29,6 +29,7 @@
           xorg-server
           xprop
           xterm
+          resvg # make wallpapers
           # Prototypes
           foot
           libxkbcommon
