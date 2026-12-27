@@ -4,8 +4,8 @@
 //! Positions and sizes are in logical pixels; [`Painter`] applies the scale.
 
 use cosmic_text::{
-    Attrs, Buffer, Color as TextColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
-    fontdb,
+    Attrs, Buffer, CacheKeyFlags, Color as TextColor, Family, FontSystem, Metrics, Shaping,
+    SwashCache, Weight, fontdb,
 };
 use oneros_core::color::Rgb;
 use tiny_skia::{
@@ -138,7 +138,9 @@ impl Painter {
         let mut buffer = Buffer::new(&mut self.fonts, metrics);
         let attrs = Attrs::new()
             .family(Family::Name(&self.family))
-            .weight(weight);
+            .weight(weight)
+            // Hinting closes gaps in bold digits at this size.
+            .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
@@ -325,6 +327,22 @@ mod tests {
             let bounds = icon.expect("a path").bounds();
             assert!(bounds.left() >= 0.0 && bounds.right() <= 24.0);
             assert!(bounds.top() >= 0.0 && bounds.bottom() <= 24.0);
+        }
+    }
+
+    #[test]
+    fn bold_digits_keep_their_gaps() {
+        // Going down the middle of these digits crosses three strokes.
+        for digit in ["3", "6", "8", "9"] {
+            let mut painter = painter(1.0);
+            painter.centered(digit, 100.0, 50.0, STRONG, LIGHT);
+            let (left, top, right, bottom) = drawn(&painter).expect("a font is installed");
+            let column = (left + right) / 2;
+            let levels: Vec<u8> = (top - 1..=bottom + 1)
+                .map(|y| painter.pixmap().pixel(column, y).unwrap().red())
+                .collect();
+            let strokes = levels.windows(2).filter(|w| w[0] < 160 && w[1] >= 160);
+            assert_eq!(strokes.count(), 3, "{digit}: {levels:?}");
         }
     }
 }
