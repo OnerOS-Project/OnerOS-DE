@@ -50,7 +50,7 @@ No state relies on colour alone.
 - The middle button opens a new window. The right button opens a menu: windows, pin or unpin, close.
 - Buttons at a screen edge react up to the last pixel, except in the floating dock.
 - Workspaces: a click switches, the wheel moves to the next one.
-- The status area opens quick settings: network, volume, brightness, lock, log out, settings, power off. The clock opens a calendar.
+- The status area and the clock open the [action center](ACTION-CENTER.md). Lock, log out and power off are in the launcher.
 - Search covers applications and settings. Arrow keys select, Enter opens, Esc closes.
 - Every element can be reached with Tab and arrow keys, and Esc returns the focus to the window.
 

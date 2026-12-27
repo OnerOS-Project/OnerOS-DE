@@ -24,6 +24,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-016 | X11 window manager | Our own, built on `x11rb`, running as a separate process |
 | D-017 | Panel and dock layouts | "OnerOS 2026" by default; attached centred dock and full-width taskbar as options |
 | D-018 | Drawing of shell components | On the CPU with `tiny-skia` (shapes) and `cosmic-text` (text) |
+| D-019 | Glass style | Optional; opaque surfaces stay the default |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -59,6 +60,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** Draw on the CPU with `tiny-skia` and `cosmic-text`.
 **Alternatives:** GTK (ready-made controls and accessibility, but a large C dependency; its cost was not measured), Qt (C++, conflicts with D-002).
 **Consequences:** We build controls and screen reader support ourselves. Prototype P1 used 4 MB on x86_64; see [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
+### D-019: Optional glass style (2026-12-27)
+
+**Context:** The reference design for the action center uses blurred, translucent surfaces. D-007 puts old hardware first.
+**Decision:** Offer a "Glass" style as an option. Opaque surfaces stay the default, and both use the same layout.
+**Alternatives:** Glass only; rejected because of its cost. No glass; rejected because users should have the choice.
+**Consequences:** Components take surface colours from the style. Glass must stay readable on any wallpaper. See [ACTION-CENTER.md](ACTION-CENTER.md).
 
 ## Proposals requiring validation
 
