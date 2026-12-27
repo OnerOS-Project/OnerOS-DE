@@ -13,7 +13,7 @@ const LIST: f32 = PADDING + FIELD + 8.0;
 const ROW: f32 = 44.0;
 const BAR: f32 = 56.0;
 const BUTTON: (f32, f32) = (40.0, 44.0);
-const RADIUS: f32 = 12.0;
+pub const RADIUS: f32 = 12.0;
 const MAX_QUERY: usize = 100;
 const SMALL_TEXT: TextStyle = TextStyle::normal(11.0);
 

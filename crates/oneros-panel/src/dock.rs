@@ -10,7 +10,7 @@ use crate::look::{Look, SOFT, TEXT};
 pub const GAP: f32 = 8.0;
 const PADDING: f32 = 9.0;
 const SEPARATOR: f32 = 13.0;
-const RADIUS: f32 = 12.0;
+pub const RADIUS: f32 = 12.0;
 
 /// A window as the dock sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

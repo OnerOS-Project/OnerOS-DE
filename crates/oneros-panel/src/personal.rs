@@ -12,7 +12,7 @@ use crate::menu::{Action, Key};
 const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 472.0;
 const PADDING: f32 = 16.0;
-const RADIUS: f32 = 12.0;
+pub const RADIUS: f32 = 12.0;
 const GRAPHITE: Rgb = Rgb::new(0x18, 0x18, 0x18);
 const TILE: (f32, f32) = (136.0, 85.0);
 const STEP: u8 = 5;

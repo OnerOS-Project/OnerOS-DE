@@ -11,7 +11,7 @@ use crate::menu::{Action, Key};
 const WIDTH: f32 = 250.0;
 const PADDING: f32 = 6.0;
 const ROW: f32 = 36.0;
-const RADIUS: f32 = 10.0;
+pub const RADIUS: f32 = 10.0;
 
 const SEPARATOR: f32 = 9.0;
 

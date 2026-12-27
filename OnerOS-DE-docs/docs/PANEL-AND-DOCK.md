@@ -46,7 +46,7 @@ No state relies on colour alone.
 
 ## Behaviour
 
-- A click starts the application, activates its window, or minimizes it if it is active. With several windows, resting the pointer on it shows small pictures of them.
+- A click starts the application, activates its window, or minimizes it if it is active. Resting the pointer on it shows small pictures of its windows.
 - The middle button opens a new window. The right button opens a menu: windows, pin or unpin, close.
 - Buttons at a screen edge react up to the last pixel, except in the floating dock.
 - Workspaces: a click switches, the wheel moves to the next one.
@@ -95,7 +95,7 @@ How files are found is open. A permanent index costs memory and disk activity, s
 
 A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
 
-**Pictures of windows:** resting the pointer on an application with several windows for 0.3 s shows a small picture of each. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
+**Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
@@ -105,7 +105,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
 
-**Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of the dock show the wallpaper too, even with a window behind them.
+**Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of dock and menus are cut off with the SHAPE extension, so whatever lies behind shows there.
 
 **One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together. This choice is a proposal, listed in [DECISIONS.md](DECISIONS.md).
 
@@ -148,7 +148,6 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 
 ## Open points
 
-- Rounded corners without a compositing manager on X11 have jagged edges. The floating dock may need square corners there.
 - The window frames of `oneros-2026` are the only ones so far. Whether the other layouts need their own is open.
 - Where the layout setting is stored, and how running components learn of a change in the appearance.
 - Which processes to use: panel and dock together or apart.

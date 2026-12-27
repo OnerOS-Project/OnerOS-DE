@@ -13,7 +13,9 @@ use nix::unistd::Pid;
 use oneros_core::appearance::Appearance;
 use oneros_core::settings;
 use oneros_draw::{Fonts, Pixmap};
-use oneros_x11::{Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, upload};
+use oneros_x11::{
+    Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, round_corners, upload,
+};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
@@ -29,9 +31,9 @@ use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::look::Look;
-use crate::menu::{Action, Key, Menu};
-use crate::personal::Personal;
-use crate::previews::{Hit, Preview, Previews};
+use crate::menu::{self, Action, Key, Menu};
+use crate::personal::{self, Personal};
+use crate::previews::{self, Hit, Preview, Previews};
 use crate::view::{Span, View, Workspaces};
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
@@ -77,6 +79,14 @@ impl Content {
             Self::Desktop(menu) => menu.picture(),
             Self::Notice(menu) => menu.picture(),
             Self::Personal(menu) => menu.picture(),
+        }
+    }
+
+    fn radius(&self) -> f32 {
+        match self {
+            Self::Start(_) => menu::RADIUS,
+            Self::Desktop(_) | Self::Notice(_) => context::RADIUS,
+            Self::Personal(_) => personal::RADIUS,
         }
     }
 
@@ -470,6 +480,7 @@ impl Shell {
             self.dock.hover = None;
             self.dock_area = area;
             self.place(self.dock_window, area)?;
+            self.round(self.dock_window, area, dock::RADIUS)?;
             let mut strut = [0; 12];
             strut[3] = area.height + gap;
             (strut[10], strut[11]) = (area.x as u32, area.x as u32 + area.width - 1);
@@ -595,9 +606,9 @@ impl Shell {
         }
         self.dock.hover = target;
         self.show_dock()?;
-        let several = |item: &dock::Item| item.tasks.len() > 1;
+        let running = |item: &dock::Item| !item.tasks.is_empty();
         let wanted = match target {
-            Some(Target::Item(index)) => self.dock.items().get(index).is_some_and(several),
+            Some(Target::Item(index)) => self.dock.items().get(index).is_some_and(running),
             _ => false,
         };
         let now = Instant::now();
@@ -673,12 +684,7 @@ impl Shell {
             return Ok(());
         };
         let area = self.above_item(index, view.picture());
-        let mut backdrop = self.below(area)?;
-        if let (Some(backdrop), Some(screen)) =
-            (&mut backdrop, download(&self.conn, self.root, area)?)
-        {
-            backdrop.sharp = screen;
-        }
+        let backdrop = self.behind(area)?;
         view.prepare(&self.look, backdrop.as_ref());
         view.draw(&mut self.fonts, &self.look);
         let events = EventMask::EXPOSURE
@@ -686,9 +692,7 @@ impl Shell {
             | EventMask::POINTER_MOTION
             | EventMask::ENTER_WINDOW
             | EventMask::LEAVE_WINDOW;
-        let window = window(&self.conn, self.root, events, true)?;
-        self.place(window, area)?;
-        self.conn.map_window(window)?;
+        let window = self.show_window(events, area, view.picture(), previews::RADIUS)?;
         self.previews = Some((window, view));
         Ok(())
     }
@@ -973,13 +977,7 @@ impl Shell {
 
     fn open_popup(&mut self, mut menu: Content, area: Area) -> Result<()> {
         self.hide_previews()?;
-        let mut backdrop = self.below(area)?;
-        // Windows may show at the rounded corners.
-        if let (Some(backdrop), Some(screen)) =
-            (&mut backdrop, download(&self.conn, self.root, area)?)
-        {
-            backdrop.sharp = screen;
-        }
+        let backdrop = self.behind(area)?;
         menu.prepare(&self.look, backdrop.as_ref());
 
         let events = EventMask::EXPOSURE
@@ -993,12 +991,59 @@ impl Shell {
             self.dock.menu_open = false;
             return self.ungrab();
         }
-        let window = window(&self.conn, self.root, events, true)?;
-        self.place(window, area)?;
-        self.conn.map_window(window)?;
+        menu.draw(&mut self.fonts, &self.look, &self.apps);
+        let window = self.show_window(events, area, menu.picture(), menu.radius())?;
         self.popup = Some(Popup { window, area, menu });
-        self.show_dock()?;
-        self.show_menu()
+        self.show_dock()
+    }
+
+    /// The wallpaper for glass, and the screen as it is for the soft edge of the
+    /// rounded corners.
+    fn behind(&self, area: Area) -> Result<Option<Backdrop>> {
+        let mut backdrop = self.below(area)?;
+        if let Some(screen) = download(&self.conn, self.root, area)? {
+            if let Some(backdrop) = &mut backdrop {
+                backdrop.sharp = screen;
+            } else {
+                // Surfaces are opaque without a wallpaper.
+                backdrop = Some(Backdrop {
+                    blurred: screen.clone(),
+                    sharp: screen,
+                    least_opacity: 1.0,
+                });
+            }
+        }
+        Ok(backdrop)
+    }
+
+    /// Open a window that shows its picture from the first moment: the server
+    /// has it as the background before the window appears.
+    fn show_window(
+        &self,
+        events: EventMask,
+        area: Area,
+        picture: &Pixmap,
+        radius: f32,
+    ) -> Result<Window> {
+        let conn = &self.conn;
+        let window = window(conn, self.root, events, true)?;
+        self.place(window, area)?;
+        self.round(window, area, radius)?;
+        let pixmap = conn.generate_id()?;
+        let (width, height) = (area.width as u16, area.height as u16);
+        conn.create_pixmap(24, pixmap, self.root, width, height)?;
+        upload(conn, pixmap, self.gc, picture, whole(picture))?;
+        let aux = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
+        conn.change_window_attributes(window, &aux)?;
+        conn.map_window(window)?;
+        // The server keeps it as long as the window needs it.
+        conn.free_pixmap(pixmap)?;
+        Ok(window)
+    }
+
+    fn round(&self, window: Window, area: Area, radius: f32) -> Result<()> {
+        let size = (area.width as i32, area.height as i32);
+        round_corners(&self.conn, window, size, self.pixels(radius) as i32)
     }
 
     fn grab(&self) -> Result<bool> {
