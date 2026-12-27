@@ -25,6 +25,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-017 | Panel and dock layouts | "OnerOS 2026" by default; attached centred dock and full-width taskbar as options |
 | D-018 | Drawing of shell components | On the CPU with `tiny-skia` (shapes) and `cosmic-text` (text) |
 | D-019 | Glass style | Optional; opaque surfaces stay the default |
+| D-020 | Personal appearance | Users choose the accent colour and the amount of Glass; green stays the default |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -67,6 +68,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** Offer a "Glass" style as an option. Opaque surfaces stay the default, and both use the same layout.
 **Alternatives:** Glass only; rejected because of its cost. No glass; rejected because users should have the choice.
 **Consequences:** Components take surface colours from the style. Glass must stay readable on any wallpaper. See [ACTION-CENTER.md](ACTION-CENTER.md).
+
+### D-020: Accent colour and amount of Glass (2026-12-27)
+
+**Context:** D-015 allows other accents and D-019 adds Glass, but neither says how users set them.
+**Decision:** Personalization has a "Main accent" section and an amount of Glass in percent. Green `#47b895` stays the default accent.
+**Alternatives:** A fixed accent and one fixed Glass strength; rejected because users should have the choice.
+**Consequences:** Components never hard-code the accent or the opacity. Both are limited so that text stays readable; see [ACTION-CENTER.md](ACTION-CENTER.md) and [WALLPAPERS.md](WALLPAPERS.md).
 
 ## Proposals requiring validation
 

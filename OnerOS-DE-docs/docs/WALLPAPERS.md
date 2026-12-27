@@ -17,13 +17,28 @@ They were drawn for this project, not taken from another source, and follow the 
 
 ## Changing the wallpaper
 
-In Settings, under Personalization: a grid of thumbnails with names, the style (Opaque or Glass, D-019), the fit and a button to choose an own picture.
+In Settings, under Personalization: a grid of thumbnails with names, the main accent, the style (Opaque or Glass, D-019) with the amount of Glass, the fit and a button to choose an own picture.
 
 - A click applies the choice at once; there is no separate Apply button.
 - The chosen item has an accent border, a check mark and bold text.
 - Tab moves between groups, arrow keys within one.
 - Fit: *Fill* crops the picture, *Fit* shows all of it on a plain background.
 - If a picture cannot be read, the desktop falls back to one colour and says so in Personalization.
+
+## Main accent
+
+| Name | Colour | Contrast with dark text |
+|---|---|---|
+| Zielony (default) | `#47b895` | 7.24:1 |
+| Niebieski | `#60a5fa` | 6.98:1 |
+| Fioletowy | `#a78bfa` | 6.52:1 |
+| Różowy | `#f472b6` | 6.70:1 |
+| Czerwony | `#f87171` | 6.42:1 |
+| Bursztynowy | `#f59e0b` | 8.27:1 |
+
+An own colour can be picked as well. Text on the accent is always `#181818`, so a colour that is too dark is lightened until it reaches 4.5:1, and the interface says so. The accent changes panel, dock, action center and window borders at once. It does not change the wallpaper.
+
+The colours other than green are proposals. Red as an accent may be mistaken for a warning, so warnings must also carry an icon and text.
 
 ## Cost
 

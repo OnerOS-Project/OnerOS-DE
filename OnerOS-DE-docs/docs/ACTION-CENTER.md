@@ -37,12 +37,28 @@ On small screens the clock is left out, because the panel shows it. Wi-Fi and Bl
 
 | | Opaque (default) | Glass (option) |
 |---|---|---|
-| Surface | `#1c1e24` | `#15171c` at 80% over the blurred background |
+| Surface | `#1c1e24` | `#15171c` over the blurred background; opacity set by the user |
 | Card | `#2a2d36` | White at 7% |
 | Border | `#3a3e49` | White at 26% |
 | Muted text | `#a3adbd` | `#c3cad6` |
 
-The 80% is a lower limit, not a matter of taste: even on a white wallpaper it leaves muted text with a contrast above the required 4.5:1 (calculated).
+### Amount of Glass
+
+Users set 0 to 100% (D-020); the proposed default is 50%. 0% is fully opaque. 100% is the most transparent setting that keeps muted text at 4.5:1 or better on the current wallpaper, so the same percentage looks different on different wallpapers:
+
+    opacity = 1 - amount * (1 - minimum opacity)
+
+The minimum comes from the brightest part of the blurred wallpaper, found once when the blurred copy is made. It is never below 40%, so that a surface stays distinct from the wallpaper. Calculated from browser renderings of the supplied wallpapers:
+
+| Wallpaper | Minimum opacity |
+|---|---|
+| `lake-sunset` | 59% |
+| `aurora` | 60% |
+| `misty-forest`, `dunes` | 78% |
+| `hills`, `graphite` | 40% |
+| Plain white, the worst case | 80% |
+
+These values hold for a surface over the wallpaper only. Where real windows are blurred instead, which is possible on Wayland, the 80% must be used.
 
 How Glass can stay affordable:
 
