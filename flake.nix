@@ -1,0 +1,91 @@
+{
+  description = "OnerOS DE development environment";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+
+  outputs =
+    { nixpkgs, ... }:
+    let
+      inherit (nixpkgs) lib;
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+
+      # Everyday tools. rustup installs the version pinned in rust-toolchain.toml.
+      tools =
+        pkgs: with pkgs; [
+          rustup
+          gnumake
+          pkg-config
+          cargo-deny
+          gdb
+          valgrind
+          perf
+          strace
+          python3
+          # Nested session
+          dbus
+          xorg-server
+          xprop
+          xterm
+        ];
+
+      # Opt-in: `nix develop .#arm64` and so on. Each adds a C cross toolchain.
+      crossTargets = {
+        x86 = {
+          triple = "i686-unknown-linux-gnu";
+          cross = "gnu32";
+          runner = null; # x86_64 hosts run it directly
+        };
+        arm64 = {
+          triple = "aarch64-unknown-linux-gnu";
+          cross = "aarch64-multiplatform";
+          runner = "qemu-aarch64";
+        };
+        armhf = {
+          triple = "armv7-unknown-linux-gnueabihf";
+          cross = "armv7l-hf-multiplatform";
+          runner = "qemu-arm";
+        };
+      };
+
+      crossShell =
+        pkgs:
+        {
+          triple,
+          cross,
+          runner,
+        }:
+        let
+          cc = pkgs.pkgsCross.${cross}.stdenv.cc;
+          compiler = "${cc}/bin/${cc.targetPrefix}cc";
+          lower = lib.replaceStrings [ "-" ] [ "_" ] triple;
+          upper = lib.toUpper lower;
+        in
+        pkgs.mkShell (
+          {
+            packages = tools pkgs ++ lib.optional (runner != null) pkgs.qemu-user;
+            "CARGO_TARGET_${upper}_LINKER" = compiler;
+            "CC_${lower}" = compiler;
+          }
+          // lib.optionalAttrs (runner != null) {
+            "CARGO_TARGET_${upper}_RUNNER" = runner;
+          }
+        );
+    in
+    {
+      devShells = lib.genAttrs systems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.mkShell { packages = tools pkgs; };
+        }
+        // lib.optionalAttrs (system == "x86_64-linux") (
+          lib.mapAttrs (_: crossShell pkgs) crossTargets
+        )
+      );
+    };
+}
