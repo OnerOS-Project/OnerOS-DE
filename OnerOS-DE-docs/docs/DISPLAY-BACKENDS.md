@@ -1,6 +1,6 @@
 # Display Backend Comparison
 
-Research from 2026-12-27 for open questions 1 and 2 in [DECISIONS.md](DECISIONS.md). The recommendations are **proposals**; nothing here is Agreed.
+Research and prototypes from 2026-12-27 for open questions 1 and 2 in [DECISIONS.md](DECISIONS.md). The recommendations are **proposals**; nothing here is Agreed.
 
 ## 1. What separates the options
 
@@ -26,13 +26,13 @@ X11 is in maintenance, not dead: X.Org Server 26.1 was released in December 2026
 
 | Option | For | Against |
 |---|---|---|
-| **A. Smithay** | Rust; MIT; used by COSMIC, niri and Xfce's xfwl4; Pixman renderer and dumb-buffer output for real screens | No nested mode without OpenGL ES; 86 crates; API still breaks between releases; we write more ourselves |
+| **A. Smithay** | Rust; MIT; used by COSMIC, niri and Xfce's xfwl4; Pixman renderer and dumb-buffer output for real screens | No ready-made nested mode without OpenGL ES (W1 adds one); 86 crates; API still breaks between releases; we write more ourselves |
 | B. wlroots from Rust | Mature; MIT; automatic Pixman fallback, also nested | C API breaks each release; the Rust bindings are abandoned (`wlroots` 2019, `wlroots-sys` 2023), so a large unsafe layer would be ours |
 | C. Compositor in C on wlroots | Most direct route to a working software path | A core component outside Rust, against the intent of D-001 |
 | D. River plus our own window manager | Window manager is a separate, restartable process, as on X11; stable MIT protocol | The compositor is GPL-3.0, written in Zig, and an external project controls it |
 | E. Reuse labwc | Works today | Same loss of control as Openbox |
 
-**Recommendation: A, on condition that prototype W1 below succeeds.** If it fails, B or D is the fallback.
+**Recommendation: A.** It depended on prototype W1, which passed; see section 6.
 
 River's idea is worth keeping whichever library is used: moving window policy out of the compositor would let that part crash and restart without closing applications. It costs a process and a round trip, so it needs its own measurement.
 
@@ -60,13 +60,30 @@ Verified in Smithay source at `907cdaa`:
 - 64-bit atomics use `portable-atomic`. Both `x11rb` and a Smithay build with Pixman, DRM, libinput and Xwayland pass `cargo check` for `i686-unknown-linux-gnu`. Not linked or run. ARM was not tried.
 - No C++ build dependency was found, and all crate licences are permissive. Licences of the system C libraries were not reviewed.
 
-## 6. Prototypes that settle this
+## 6. Prototype results
 
-**X1, X11 window manager.** `x11rb`: manage, focus, move, resize and close windows, with a simple frame. Passes if `xterm` keeps running after the manager is killed and restarted, and idle CPU is below measurement resolution.
+Code is in [`prototypes/`](../../prototypes/README.md); `make test-prototypes` repeats the checks (16 for X1, 11 for W1). Same environment as section 5, release builds; repeated runs differed by about 0.1 MB. **Both passed.**
 
-**W1, Smithay without OpenGL.** `PixmanRenderer` drawing into memory, shown in an X11 window through `x11rb`, redrawing only on damage. Passes if `foot` runs in Xvfb with EGL unavailable, idle CPU is below measurement resolution, and memory is of the same order as labwc.
+| | X1: window manager on `x11rb` | W1: Smithay with Pixman |
+|---|---|---|
+| Idle CPU over 10 s | below 0.1% | below 0.1% |
+| Idle wakeups in 5 s | 0 | 0 |
+| Memory (PSS), idle | 0.7 MB with 2 windows | 5.7 MB empty, 7.1 MB with `foot` |
+| Constantly scrolling terminal | not measured | 9.3% of one core |
+| Linked C libraries besides libc and libgcc | none | Pixman, xkbcommon |
 
-Later: W1 on a real screen through dumb buffers, on hardware without usable OpenGL.
+- **X1:** after `SIGKILL`, both terminals kept running, and the restarted manager took them over with the same position and size.
+- **W1:** ran `foot` with EGL disabled and no OpenGL library loaded. A killed client did not affect it. Separately, by hand: resizing, being covered by another window and closing worked with W1 running inside X1.
+- **Closing W1 ended `foot`**, as expected on Wayland. Crash recovery there remains unsolved.
+
+The prototypes do far less than Openbox or labwc, so their lower memory use does not show that a finished product would be smaller.
+
+### Still unknown
+
+- Smithay on a real screen through DRM dumb buffers, with libinput and session handling.
+- Speed on actual legacy hardware, where 9.3% here will be many times higher.
+- Running on x86 32-bit and ARM.
+- Whether window policy should be a separate process on Wayland.
 
 ## 7. Sources
 
