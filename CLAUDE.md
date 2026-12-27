@@ -1,6 +1,6 @@
 # OnerOS DE
 
-Native Linux desktop environment, Rust-first. Specifications are in `OnerOS-DE-docs/`, Rust crates in `crates/`. `oneros-session` works; other components are still prototypes in `prototypes/`.
+Native Linux desktop environment, Rust-first. Specifications are in `OnerOS-DE-docs/`, Rust crates in `crates/`. `oneros-session` and `oneros-wm` (X11) work; the Wayland compositor is still a prototype in `prototypes/`.
 
 @OnerOS-DE-docs/SKILLS/AGENTS.md
 

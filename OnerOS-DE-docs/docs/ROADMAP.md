@@ -44,5 +44,5 @@ A roadmap item is not implemented merely because it appears here. Mark a feature
 3. Nested window-based development runner. **Done** for X11: `make run`.
 4. Backend feasibility prototypes for Wayland and X11. **Done**, see [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md). Not tried on a real screen.
 5. Minimal visible desktop surface.
-6. Window operations and basic application launching.
+6. Window operations and basic application launching. Window operations are **done** for X11, see [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
 7. Initial low-resource measurements.

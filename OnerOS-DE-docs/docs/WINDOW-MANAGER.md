@@ -1,0 +1,57 @@
+# X11 Window Manager
+
+`oneros-wm` manages windows in the X11 session (D-016). This describes what is implemented.
+
+The rules for focus, stacking, workspaces, placement and panel space live in `oneros-core` (`desktop`, `geometry`) and know nothing about X11, so that the Wayland compositor can use them too. `oneros-wm` translates between them and the X server.
+
+## Using it
+
+| Shortcut | Action |
+|---|---|
+| Alt+Tab, Alt+Shift+Tab | Switch windows, most recently used first. Esc cancels |
+| Alt+F4 | Close |
+| Super+Up | Maximize or restore |
+| Super+Down | Minimize |
+| Super+F | Fullscreen on or off |
+| Super+1…4 | Go to a workspace |
+| Super+Shift+1…4 | Send the window to a workspace |
+| Alt+left button | Move the window from anywhere inside it |
+| Alt+right button | Resize it from the nearest corner |
+
+Shortcuts, the number of workspaces and the accent colour are fixed for now. This set is a proposal, open to change.
+
+Dragging a title bar moves the window, and a double click maximizes it. Buttons act when released, so a press can be taken back.
+
+## Behaviour
+
+- New windows appear in the centre of the monitor with the pointer and get the focus. Dialogs appear over their parent, stay above it and follow it when it is minimized or moved to another workspace.
+- Windows larger than the free space are made smaller, unless they have a fixed size. A title bar cannot be moved out of reach.
+- Maximized windows leave out the space reserved by panels. A panel that reserves nearly the whole monitor is ignored.
+- A fullscreen window covers panels while it is active.
+- When a monitor disappears, its windows move to a remaining one.
+
+## For panels and docks
+
+- Set `_NET_WM_WINDOW_TYPE` to `_NET_WM_WINDOW_TYPE_DOCK` and reserve space with `_NET_WM_STRUT_PARTIAL`. Such windows get no frame and no focus, choose their own position, and stay above normal windows.
+- Read `_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`, `_NET_CURRENT_DESKTOP`, and each window's `_NET_WM_STATE` and `_NET_WM_DESKTOP`.
+- Send `_NET_ACTIVE_WINDOW`, `_NET_CLOSE_WINDOW`, `_NET_CURRENT_DESKTOP`, `_NET_WM_DESKTOP`, `_NET_WM_STATE` or `WM_CHANGE_STATE` to the root window to act on them.
+
+`_NET_SUPPORTED` lists everything that is implemented from the EWMH specification.
+
+## After a crash
+
+Applications keep running, and the session manager starts a new window manager. It restores position, size, stacking, focus, workspace, and the maximized, minimized and fullscreen states from window properties. `_ONEROS_FLOATING` is private and holds the frame geometry to return to.
+
+## Cost
+
+Measured on x86_64 under Xvfb, release build with two terminals: 0.8 MB (PSS) and a binary of 0.85 MB. No wakeups when idle, nor when the pointer moves over the content of a window.
+
+## Known gaps
+
+- Titles are drawn with X11 bitmap fonts: no scaling, no anti-aliasing, and only Latin-1 where the server has no Unicode font.
+- No tiling or snapping to screen edges, and no configuration.
+- Any new window takes the focus, even while the user is typing.
+- An application that hangs cannot be closed by force.
+- Resizing does not wait for slow applications to redraw.
+- Not supported: windows on all workspaces, always on top, shaped windows, moving and resizing by keyboard.
+- Several monitors are covered only by tests of the shared logic, not by a run on real or emulated monitors.

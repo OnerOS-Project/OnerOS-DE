@@ -29,7 +29,7 @@ make test-run   # the same session headless, with a crash recovery test
 
 `make run` starts `oneros-session` with `dev/session.conf` inside Xephyr. Logs appear in the terminal. Ctrl-C ends it with status 0. Closing the window also ends it, but after about 3 seconds and with status 1; see the known gaps in [SESSION.md](SESSION.md). Home, configuration, runtime directory and D-Bus are private to the run and deleted afterwards.
 
-The window manager is still prototype X1. The nested session is X11 only.
+The nested session is X11 only.
 
 ## 4. Testing expectations
 

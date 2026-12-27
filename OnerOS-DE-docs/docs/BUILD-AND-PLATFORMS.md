@@ -18,7 +18,7 @@ Implemented in the root `Makefile`; `make help` lists everything:
 ```sh
 make             # debug build
 make release
-make check       # formatting, clippy and tests
+make check       # formatting, clippy and tests; needs Xvfb, included in the Nix shell
 make run         # nested desktop, see DEVELOPMENT.md
 make test-run    # headless session test
 make test-mcp    # nested session tooling
