@@ -1,0 +1,17 @@
+[package]
+name = "oneros-wallpaper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+oneros-core.workspace = true
+oneros-draw.workspace = true
+oneros-x11.workspace = true
+tiny-skia.workspace = true
+x11rb.workspace = true

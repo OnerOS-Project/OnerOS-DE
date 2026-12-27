@@ -5,6 +5,8 @@
 //! accent = #47b895
 //! style = glass
 //! glass = 50
+//! wallpaper = lake-sunset
+//! fit = fill
 //! ```
 
 use std::fmt;
@@ -16,6 +18,26 @@ const READABLE: f64 = 4.5;
 /// A glass surface stays distinct from the wallpaper.
 const LEAST_OPACITY: f64 = 0.4;
 
+/// Tint of glass surfaces.
+pub const GLASS_TINT: Rgb = Rgb::new(0x15, 0x17, 0x1c);
+/// Secondary text on glass surfaces.
+pub const GLASS_MUTED: Rgb = Rgb::new(0xc3, 0xca, 0xd6);
+/// Share of white in raised areas on glass, such as fields.
+pub const GLASS_RAISED: f64 = 0.07;
+
+/// The least opacity of glass, in percent, that keeps secondary text readable
+/// when `brightest` is the brightest colour below it.
+pub fn least_glass_opacity(brightest: Rgb) -> u8 {
+    (0..100)
+        .find(|percent| {
+            let surface = GLASS_TINT.over(brightest, f64::from(*percent) / 100.0);
+            let raised = Rgb::new(0xff, 0xff, 0xff).over(surface, GLASS_RAISED);
+            // A little more than required, because drawing rounds each step.
+            GLASS_MUTED.contrast(raised) >= READABLE + 0.1
+        })
+        .unwrap_or(100)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
     #[default]
@@ -23,13 +45,26 @@ pub enum Style {
     Glass,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a wallpaper with other proportions than the screen is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// Covers the screen; the picture is cropped.
+    #[default]
+    Fill,
+    /// Shows the whole picture on one colour.
+    Fit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Appearance {
     /// As chosen; draw with [`Appearance::accent`].
     chosen_accent: Rgb,
     pub style: Style,
     /// Amount of glass in percent, 0 to 100.
     glass: u8,
+    /// Name of a supplied wallpaper, or the absolute path of a PNG file.
+    pub wallpaper: String,
+    pub fit: Fit,
 }
 
 impl Default for Appearance {
@@ -38,6 +73,8 @@ impl Default for Appearance {
             chosen_accent: DEFAULT_ACCENT,
             style: Style::Opaque,
             glass: 50,
+            wallpaper: "lake-sunset".to_owned(),
+            fit: Fit::Fill,
         }
     }
 }
@@ -89,6 +126,22 @@ impl Appearance {
                         .filter(|percent| *percent <= 100)
                         .ok_or_else(|| error("glass is a number from 0 to 100".to_owned()))?;
                 }
+                "wallpaper" => {
+                    let name = value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                    if value.is_empty() || !(name || value.starts_with('/')) {
+                        return Err(error("wallpaper is a name or an absolute path".to_owned()));
+                    }
+                    appearance.wallpaper = value.to_owned();
+                }
+                "fit" => {
+                    appearance.fit = match value {
+                        "fill" => Fit::Fill,
+                        "fit" => Fit::Fit,
+                        _ => return Err(error("fit is fill or fit".to_owned())),
+                    };
+                }
                 _ => return Err(error(format!("unknown setting '{key}'"))),
             }
         }
@@ -134,6 +187,7 @@ mod tests {
                 chosen_accent: Rgb::new(0x60, 0xa5, 0xfa),
                 style: Style::Glass,
                 glass: 100,
+                ..Appearance::default()
             })
         );
     }
@@ -144,6 +198,9 @@ mod tests {
             ("accent = green", 1),
             ("\naccent", 2),
             ("style = clear", 1),
+            ("wallpaper = ../x", 1),
+            ("wallpaper =", 1),
+            ("fit = both", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),
             ("style = glass\ncolour = red", 2),
@@ -184,5 +241,13 @@ mod tests {
         assert!(close(opacity("style = glass\nglass = 50", 0.6), 0.8));
         assert!(close(opacity("style = glass\nglass = 100", 0.6), 0.6));
         assert!(close(opacity("style = glass\nglass = 100", 0.0), 0.4));
+    }
+
+    #[test]
+    fn bright_wallpapers_need_more_opaque_glass() {
+        let least = |r, g, b| least_glass_opacity(Rgb::new(r, g, b));
+        assert_eq!(least(0, 0, 0), 0);
+        assert_eq!(least(0xff, 0xff, 0xff), 80);
+        assert!((55..65).contains(&least(187, 127, 112)));
     }
 }

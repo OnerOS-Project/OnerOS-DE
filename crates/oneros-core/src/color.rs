@@ -26,7 +26,7 @@ impl Rgb {
     }
 
     /// WCAG relative luminance, from 0.0 (black) to 1.0 (white).
-    fn luminance(self) -> f64 {
+    pub fn luminance(self) -> f64 {
         let linear = |channel: u8| {
             let c = f64::from(channel) / 255.0;
             if c <= 0.04045 {
@@ -36,6 +36,18 @@ impl Rgb {
             }
         };
         0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
+    /// This colour drawn with an opacity of 0.0 to 1.0 on a background.
+    pub fn over(self, background: Self, opacity: f64) -> Self {
+        let mix = |top: u8, below: u8| {
+            (f64::from(top) * opacity + f64::from(below) * (1.0 - opacity)).round() as u8
+        };
+        Self {
+            r: mix(self.r, background.r),
+            g: mix(self.g, background.g),
+            b: mix(self.b, background.b),
+        }
     }
 
     /// WCAG contrast ratio, from 1.0 to 21.0. Argument order does not matter.

@@ -12,6 +12,8 @@ publish = false
 nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
 oneros-draw = { path = "crates/oneros-draw" }
+oneros-x11 = { path = "crates/oneros-x11" }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 x11rb = "0.14"
 
 [workspace.lints.rust]
@@ -21,6 +23,20 @@ unsafe_op_in_unsafe_fn = "deny"
 undocumented_unsafe_blocks = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
+
+# Drawing on the CPU is many times slower without optimisation, which would make
+# `make run` feel unlike the real thing.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.oneros-draw]
+opt-level = 2
+
+[profile.dev.package.oneros-x11]
+opt-level = 2
+
+[profile.dev.package.oneros-wallpaper]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

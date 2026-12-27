@@ -1,15 +1,9 @@
 //! What the panel looks like. Independent of the display server.
 
-use oneros_core::appearance::Appearance;
-use oneros_core::color::Rgb;
-use oneros_draw::{Icons, NORMAL, Painter, STRONG};
+use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
+use oneros_x11::Backdrop;
 
-const BAR: Rgb = Rgb::new(0x15, 0x17, 0x1c);
-const FIELD: Rgb = Rgb::new(0x1c, 0x1e, 0x24);
-const LINE: Rgb = Rgb::new(0x3a, 0x3e, 0x49);
-const TEXT: Rgb = Rgb::new(0xff, 0xff, 0xff);
-const SOFT: Rgb = Rgb::new(0xe0, 0xe0, 0xe0);
-const MUTED: Rgb = Rgb::new(0xa3, 0xad, 0xbd);
+use crate::look::{Look, SOFT, TEXT};
 
 const MARGIN: f32 = 8.0;
 const WORKSPACE_WIDTH: f32 = 28.0;
@@ -41,8 +35,7 @@ pub struct Span {
 
 pub struct View {
     painter: Painter,
-    icons: Icons,
-    accent: Rgb,
+    look: Look,
     scale: f32,
     /// Logical size.
     width: f32,
@@ -73,12 +66,11 @@ fn search_field(width: f32, workspaces: f32, status: f32) -> (f32, f32) {
 
 impl View {
     /// `None` if the screen has no usable width.
-    pub fn new(screen: u32, scale: f32, appearance: &Appearance) -> Option<Self> {
+    pub fn new(screen: u32, scale: f32, look: Look) -> Option<Self> {
         let pixels = size(screen, scale);
         Some(Self {
             painter: Painter::new(scale, pixels)?,
-            icons: Icons::default(),
-            accent: appearance.accent(),
+            look,
             scale,
             width: pixels.0 as f32 / scale,
             height: pixels.1 as f32 / scale,
@@ -87,17 +79,34 @@ impl View {
         })
     }
 
-    /// Adapt to another screen width. Everything must be drawn again.
-    pub fn resize(&mut self, screen: u32) -> Option<()> {
+    /// Adapt to another screen, look or wallpaper. Returns `None` if the screen
+    /// has no usable width.
+    pub fn adapt(
+        &mut self,
+        fonts: &mut Fonts,
+        screen: u32,
+        look: Look,
+        backdrop: Option<&Backdrop>,
+    ) -> Option<Span> {
         let pixels = size(screen, self.scale);
-        self.painter.resize(pixels)?;
-        self.width = pixels.0 as f32 / self.scale;
-        self.height = pixels.1 as f32 / self.scale;
-        Some(())
+        if pixels != self.size() {
+            self.painter = Painter::new(self.scale, pixels)?;
+            self.width = pixels.0 as f32 / self.scale;
+            self.height = pixels.1 as f32 / self.scale;
+        }
+        self.look = look;
+        if let Some(backdrop) = backdrop.filter(|_| look.bar.alpha < 1.0) {
+            self.painter.replace(&backdrop.blurred);
+        }
+        self.painter
+            .fill(0.0, 0.0, self.width, self.height, look.bar);
+        self.painter.keep_as_base();
+        Some(self.draw_all(fonts))
     }
 
-    pub fn font(&self) -> &str {
-        self.painter.family()
+    /// Height in device pixels on a screen of this width.
+    pub fn height(screen: u32, scale: f32) -> u32 {
+        size(screen, scale).1
     }
 
     /// Width and height in device pixels.
@@ -106,9 +115,8 @@ impl View {
         (pixmap.width(), pixmap.height())
     }
 
-    /// The picture as rows of RGBA pixels, all opaque.
-    pub fn pixels(&self) -> &[u8] {
-        self.painter.pixmap().data()
+    pub fn picture(&self) -> &Pixmap {
+        self.painter.pixmap()
     }
 
     pub fn workspaces(&self) -> &Workspaces {
@@ -121,8 +129,23 @@ impl View {
         (index >= 0.0 && index < self.workspaces.count as f32).then_some(index as u32)
     }
 
+    /// Whether this device pixel is in the search field.
+    pub fn search_at(&self, x: i16) -> bool {
+        let (left, width) = self.search();
+        (left..left + width).contains(&(f32::from(x) / self.scale))
+    }
+
+    fn status(&self) -> f32 {
+        self.width - self.clock_width() - 3.0 * ICON_STEP
+    }
+
+    fn search(&self) -> (f32, f32) {
+        let workspaces = MARGIN + self.workspaces.count as f32 * WORKSPACE_WIDTH;
+        search_field(self.width, workspaces, self.status())
+    }
+
     /// Returns what changed, if anything did.
-    pub fn set_workspaces(&mut self, workspaces: Workspaces) -> Option<Span> {
+    pub fn set_workspaces(&mut self, fonts: &mut Fonts, workspaces: Workspaces) -> Option<Span> {
         if workspaces == self.workspaces {
             return None;
         }
@@ -130,50 +153,48 @@ impl View {
         let moved = workspaces.count != self.workspaces.count;
         self.workspaces = workspaces;
         Some(if moved {
-            self.draw_all()
+            self.draw_all(fonts)
         } else {
-            self.draw_workspaces()
+            self.draw_workspaces(fonts)
         })
     }
 
     /// Returns what changed, if anything did.
-    pub fn set_clock(&mut self, clock: Clock) -> Option<Span> {
+    pub fn set_clock(&mut self, fonts: &mut Fonts, clock: Clock) -> Option<Span> {
         if clock == self.clock {
             return None;
         }
         self.clock = clock;
-        Some(self.draw_clock())
+        Some(self.draw_clock(fonts))
     }
 
-    pub fn draw_all(&mut self) -> Span {
-        self.painter.fill(0.0, 0.0, self.width, self.height, BAR);
+    fn draw_all(&mut self, fonts: &mut Fonts) -> Span {
+        self.painter.clear(0.0, 0.0, self.width, self.height);
         let middle = self.height / 2.0;
-
-        let status = self.width - self.clock_width() - 3.0 * ICON_STEP;
-        let workspaces = MARGIN + self.workspaces.count as f32 * WORKSPACE_WIDTH;
-        let (x, field) = search_field(self.width, workspaces, status);
+        let muted = self.look.muted;
+        let (x, field) = self.search();
         // Too narrow for even the icon: leave the field out.
         if field >= 36.0 {
+            let (y, look) = (middle - 14.0, self.look);
+            self.painter.rounded(x, y, field, 28.0, 6.0, look.field);
+            self.painter.outline(x, y, field, 28.0, 6.0, look.line);
             self.painter
-                .rounded(x, middle - 14.0, field, 28.0, 6.0, LINE);
-            self.painter
-                .rounded(x + 1.0, middle - 13.0, field - 2.0, 26.0, 5.0, FIELD);
-            if let Some(icon) = &self.icons.search {
-                self.painter.icon(icon, x + 11.0, middle - 7.0, 14.0, MUTED);
-            }
+                .icon(Icon::Search, x + 11.0, middle - 7.0, 14.0, muted);
         }
         if field > 150.0 {
+            let label = "Szukaj w OnerOS";
             self.painter
-                .text("Szukaj w OnerOS", x + 33.0, middle, NORMAL, MUTED);
+                .text(fonts, label, x + 33.0, middle, NORMAL, muted);
         }
 
-        let icons = [&self.icons.network, &self.icons.volume, &self.icons.battery];
-        for (index, icon) in icons.into_iter().flatten().enumerate() {
+        let status = self.status();
+        let icons = [Icon::Network, Icon::Volume, Icon::Battery];
+        for (index, icon) in icons.into_iter().enumerate() {
             let x = status + index as f32 * ICON_STEP;
             self.painter.icon(icon, x, middle - 8.0, 16.0, SOFT);
         }
-        self.draw_workspaces();
-        self.draw_clock();
+        self.draw_workspaces(fonts);
+        self.draw_clock(fonts);
         self.span(0.0, self.width)
     }
 
@@ -185,9 +206,9 @@ impl View {
         }
     }
 
-    fn draw_workspaces(&mut self) -> Span {
+    fn draw_workspaces(&mut self, fonts: &mut Fonts) -> Span {
         let width = self.workspaces.count as f32 * WORKSPACE_WIDTH;
-        self.painter.fill(MARGIN, 0.0, width, self.height, BAR);
+        self.painter.clear(MARGIN, 0.0, width, self.height);
         for index in 0..self.workspaces.count {
             let x = MARGIN + index as f32 * WORKSPACE_WIDTH;
             let center = x + WORKSPACE_WIDTH / 2.0;
@@ -196,32 +217,40 @@ impl View {
             if current {
                 let height = self.height - 8.0;
                 self.painter
-                    .rounded(x, 4.0, WORKSPACE_WIDTH, height, 6.0, self.accent);
+                    .rounded(x, 4.0, WORKSPACE_WIDTH, height, 6.0, self.look.accent);
             } else if occupied {
                 self.painter
-                    .fill(center - 2.0, self.height - 9.0, 4.0, 4.0, MUTED);
+                    .fill(center - 2.0, self.height - 9.0, 4.0, 4.0, self.look.muted);
             }
             let (weight, color) = match (current, occupied) {
-                (true, _) => (STRONG, self.accent.foreground()),
+                (true, _) => (STRONG, self.look.accent.foreground()),
                 (_, true) => (NORMAL, SOFT),
-                _ => (NORMAL, MUTED),
+                _ => (NORMAL, self.look.muted),
             };
             let label = (index + 1).to_string();
             self.painter
-                .centered(&label, center, self.height / 2.0, weight, color);
+                .centered(fonts, &label, center, self.height / 2.0, weight, color);
         }
         self.span(MARGIN, width)
     }
 
-    fn draw_clock(&mut self) -> Span {
+    fn draw_clock(&mut self, fonts: &mut Fonts) -> Span {
         let (width, middle) = (self.clock_width(), self.height / 2.0);
         let left = self.width - width;
-        self.painter.fill(left, 0.0, width, self.height, BAR);
+        self.painter.clear(left, 0.0, width, self.height);
         let x = left + 10.0;
-        let used = self.painter.text(&self.clock.time, x, middle, STRONG, TEXT);
+        let used = self
+            .painter
+            .text(fonts, &self.clock.time, x, middle, STRONG, TEXT);
         if self.width > SMALL {
-            self.painter
-                .text(&self.clock.date, x + used + 8.0, middle, NORMAL, MUTED);
+            self.painter.text(
+                fonts,
+                &self.clock.date,
+                x + used + 8.0,
+                middle,
+                NORMAL,
+                self.look.muted,
+            );
         }
         self.span(left, width)
     }
@@ -240,25 +269,29 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oneros_core::appearance::Appearance;
+    use oneros_core::color::Rgb;
 
-    fn view(screen: u32, scale: f32, appearance: &str) -> View {
-        let appearance = Appearance::parse(appearance).unwrap();
-        let mut view = View::new(screen, scale, &appearance).unwrap();
-        view.set_workspaces(Workspaces {
+    const BAR: Rgb = Rgb::new(0x15, 0x17, 0x1c);
+
+    fn view(screen: u32, scale: f32, appearance: &str) -> (View, Fonts) {
+        let look = Look::new(&Appearance::parse(appearance).unwrap(), None);
+        let mut fonts = Fonts::default();
+        let mut view = View::new(screen, scale, look).unwrap();
+        view.adapt(&mut fonts, screen, look, None).unwrap();
+        let workspaces = Workspaces {
             count: 4,
             current: 0,
             occupied: vec![1],
-        });
-        view
+        };
+        view.set_workspaces(&mut fonts, workspaces);
+        (view, fonts)
     }
 
     fn pixel(view: &View, x: u32, y: u32) -> Rgb {
-        let index = 4 * (y * view.size().0 + x) as usize;
-        let [r, g, b, a] = view.pixels()[index..index + 4] else {
-            panic!("outside the picture");
-        };
-        assert_eq!(a, 255);
-        Rgb::new(r, g, b)
+        let pixel = view.picture().pixel(x, y).unwrap();
+        assert!(pixel.is_opaque());
+        Rgb::new(pixel.red(), pixel.green(), pixel.blue())
     }
 
     #[test]
@@ -283,53 +316,65 @@ mod tests {
 
     #[test]
     fn the_current_workspace_has_the_chosen_accent() {
-        let default = view(1024, 1.0, "");
+        let (default, _) = view(1024, 1.0, "");
         assert_eq!(pixel(&default, 12, 20).to_string(), "#47b895");
         assert_eq!(pixel(&default, 40, 20), BAR);
-        let mut blue = view(1024, 1.0, "accent = #60a5fa");
+        let (mut blue, mut fonts) = view(1024, 1.0, "accent = #60a5fa");
         assert_eq!(pixel(&blue, 12, 20).to_string(), "#60a5fa");
         let mut next = blue.workspaces().clone();
         next.current = 1;
-        assert_eq!(blue.set_workspaces(next), Some(Span { x: 8, width: 112 }));
+        assert_eq!(
+            blue.set_workspaces(&mut fonts, next),
+            Some(Span { x: 8, width: 112 })
+        );
         assert_eq!(pixel(&blue, 12, 20), BAR);
         assert_eq!(pixel(&blue, 40, 20).to_string(), "#60a5fa");
     }
 
     #[test]
     fn unchanged_values_draw_nothing() {
-        let mut view = view(1024, 1.0, "");
-        assert_eq!(view.set_workspaces(view.workspaces().clone()), None);
+        let (mut view, mut fonts) = view(1024, 1.0, "");
+        assert_eq!(
+            view.set_workspaces(&mut fonts, view.workspaces().clone()),
+            None
+        );
         let clock = Clock {
             time: "22:48".to_owned(),
             date: "niedz. 27 grudnia".to_owned(),
         };
         let clock_area = Span { x: 834, width: 190 };
-        assert_eq!(view.set_clock(clock.clone()), Some(clock_area));
-        assert_eq!(view.set_clock(clock), None);
+        assert_eq!(view.set_clock(&mut fonts, clock.clone()), Some(clock_area));
+        assert_eq!(view.set_clock(&mut fonts, clock), None);
     }
 
     #[test]
     fn a_partial_update_equals_a_full_one() {
         for scale in [1.0, 1.5, 2.0] {
-            let mut view = view(1600, scale, "");
-            view.set_clock(Clock {
-                time: "22:48".to_owned(),
-                date: "niedz. 27 września".to_owned(),
-            });
-            view.set_workspaces(Workspaces {
-                count: 4,
-                current: 2,
-                occupied: vec![0, 2],
-            });
-            let partial = view.pixels().to_vec();
-            view.draw_all();
-            assert!(partial == view.pixels(), "scale {scale}");
+            let (mut view, mut fonts) = view(1600, scale, "");
+            view.set_clock(
+                &mut fonts,
+                Clock {
+                    time: "22:48".to_owned(),
+                    date: "niedz. 27 września".to_owned(),
+                },
+            );
+            view.set_workspaces(
+                &mut fonts,
+                Workspaces {
+                    count: 4,
+                    current: 2,
+                    occupied: vec![0, 2],
+                },
+            );
+            let partial = view.picture().data().to_vec();
+            view.draw_all(&mut fonts);
+            assert!(partial == view.picture().data(), "scale {scale}");
         }
     }
 
     #[test]
     fn finds_the_workspace_under_the_pointer() {
-        let view = view(2048, 2.0, "");
+        let (view, _) = view(2048, 2.0, "");
         for (x, expected) in [
             (0, None),
             (-5, None),
@@ -345,11 +390,11 @@ mod tests {
 
     #[test]
     fn survives_very_small_screens() {
-        let mut view = view(1024, 1.0, "");
+        let (mut view, mut fonts) = view(1024, 1.0, "");
+        let look = view.look;
         for width in [1, 100, 320] {
-            view.resize(width).unwrap();
-            view.draw_all();
+            assert!(view.adapt(&mut fonts, width, look, None).is_some());
         }
-        assert!(view.resize(0).is_none());
+        assert!(view.adapt(&mut fonts, 0, look, None).is_none());
     }
 }

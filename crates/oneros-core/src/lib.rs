@@ -5,7 +5,9 @@
 pub mod appearance;
 pub mod color;
 pub mod desktop;
+pub mod entry;
 pub mod geometry;
+pub mod settings;
 
 /// Version of the OnerOS DE workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

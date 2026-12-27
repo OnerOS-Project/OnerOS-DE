@@ -3,28 +3,111 @@
 //!
 //! Positions and sizes are in logical pixels; [`Painter`] applies the scale.
 
+mod icon;
+
 use cosmic_text::{
     Attrs, Buffer, CacheKeyFlags, Color as TextColor, Family, FontSystem, Metrics, Shaping,
     SwashCache, Weight, fontdb,
 };
 use oneros_core::color::Rgb;
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, Rect,
+    SpreadMode, Stroke, Transform,
 };
+
+pub use icon::Icon;
+pub use tiny_skia::Pixmap;
 
 /// The first installed family is used.
 const SANS: [&str; 5] = ["Segoe UI", "Roboto", "Oxygen", "Ubuntu", "Cantarell"];
-/// Size of interface text.
-const TEXT_SIZE: f32 = 13.0;
-/// Weights the interface uses.
-pub const NORMAL: Weight = Weight::NORMAL;
-pub const STRONG: Weight = Weight::SEMIBOLD;
+/// Size in logical pixels and weight of a text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStyle {
+    size: f32,
+    weight: Weight,
+}
 
-pub struct Painter {
-    fonts: FontSystem,
+impl TextStyle {
+    pub const fn normal(size: f32) -> Self {
+        Self {
+            size,
+            weight: Weight::NORMAL,
+        }
+    }
+
+    pub const fn strong(size: f32) -> Self {
+        Self {
+            size,
+            weight: Weight::SEMIBOLD,
+        }
+    }
+}
+
+/// The usual text of the interface.
+pub const NORMAL: TextStyle = TextStyle::normal(13.0);
+pub const STRONG: TextStyle = TextStyle::strong(13.0);
+
+/// A colour that may be translucent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ink {
+    pub color: Rgb,
+    /// From 0.0 to 1.0.
+    pub alpha: f32,
+}
+
+impl From<Rgb> for Ink {
+    fn from(color: Rgb) -> Self {
+        Self { color, alpha: 1.0 }
+    }
+}
+
+/// The installed fonts. Loading them is costly, so share one between surfaces.
+pub struct Fonts {
+    system: FontSystem,
     glyphs: SwashCache,
     family: String,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        let (db, family) = installed_fonts();
+        Self {
+            system: FontSystem::new_with_locale_and_db("pl-PL".to_owned(), db),
+            glyphs: SwashCache::new(),
+            family,
+        }
+    }
+}
+
+impl Fonts {
+    /// Font family in use.
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    fn shape(&mut self, text: &str, style: TextStyle, scale: f32) -> Buffer {
+        let size = style.size * scale;
+        let mut buffer = Buffer::new(&mut self.system, Metrics::new(size, line_height(size)));
+        let attrs = Attrs::new()
+            .family(Family::Name(&self.family))
+            .weight(style.weight)
+            // Hinting closes gaps in bold digits at this size.
+            .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.system, false);
+        buffer
+    }
+}
+
+fn line_height(size: f32) -> f32 {
+    (size * 1.4).round()
+}
+
+/// One picture, usually the content of one window.
+pub struct Painter {
     pixmap: Pixmap,
+    /// What [`Painter::clear`] brings back.
+    base: Pixmap,
     scale: f32,
 }
 
@@ -42,32 +125,44 @@ fn installed_fonts() -> (fontdb::Database, String) {
     (db, family.to_owned())
 }
 
-fn paint(color: Rgb) -> Paint<'static> {
+fn paint(ink: Ink) -> Paint<'static> {
     let mut paint = Paint {
         anti_alias: true,
         ..Paint::default()
     };
-    paint.set_color(Color::from_rgba8(color.r, color.g, color.b, 255));
+    let Rgb { r, g, b } = ink.color;
+    let alpha = (ink.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+    paint.set_color(Color::from_rgba8(r, g, b, alpha));
     paint
+}
+
+fn rounded_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Option<Path> {
+    // Distance of the control points that makes a cubic curve nearly circular.
+    let k = radius * 0.4477;
+    let (r, b) = (x + width, y + height);
+    let mut path = PathBuilder::new();
+    path.move_to(x + radius, y);
+    path.line_to(r - radius, y);
+    path.cubic_to(r - k, y, r, y + k, r, y + radius);
+    path.line_to(r, b - radius);
+    path.cubic_to(r, b - k, r - k, b, r - radius, b);
+    path.line_to(x + radius, b);
+    path.cubic_to(x + k, b, x, b - k, x, b - radius);
+    path.line_to(x, y + radius);
+    path.cubic_to(x, y + k, x + k, y, x + radius, y);
+    path.close();
+    path.finish()
 }
 
 impl Painter {
     /// `size` is in device pixels. Fails if it is empty or too large.
     pub fn new(scale: f32, size: (u32, u32)) -> Option<Self> {
-        let (db, family) = installed_fonts();
+        let pixmap = Pixmap::new(size.0, size.1)?;
         Some(Self {
-            fonts: FontSystem::new_with_locale_and_db("pl-PL".to_owned(), db),
-            glyphs: SwashCache::new(),
-            family,
-            pixmap: Pixmap::new(size.0, size.1)?,
+            base: pixmap.clone(),
+            pixmap,
             scale,
         })
-    }
-
-    /// Change the size in device pixels. The content is lost.
-    pub fn resize(&mut self, size: (u32, u32)) -> Option<()> {
-        self.pixmap = Pixmap::new(size.0, size.1)?;
-        Some(())
     }
 
     /// The finished picture.
@@ -75,46 +170,87 @@ impl Painter {
         &self.pixmap
     }
 
-    /// Font family in use.
-    pub fn family(&self) -> &str {
-        &self.family
+    /// Remember the current picture as the background for [`Painter::clear`].
+    pub fn keep_as_base(&mut self) {
+        self.base.data_mut().copy_from_slice(self.pixmap.data());
+    }
+
+    /// Bring back the background in this area, rounded out to whole pixels.
+    pub fn clear(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        let (columns, rows) = (self.pixmap.width() as usize, self.pixmap.height() as usize);
+        let first = |v: f32, end: usize| ((v * self.scale).floor().max(0.0) as usize).min(end);
+        let last = |v: f32, end: usize| ((v * self.scale).ceil().max(0.0) as usize).min(end);
+        let (left, right) = (first(x, columns), last(x + width, columns));
+        for row in first(y, rows)..last(y + height, rows) {
+            let part = 4 * (row * columns + left)..4 * (row * columns + right.max(left));
+            self.pixmap.data_mut()[part.clone()].copy_from_slice(&self.base.data()[part]);
+        }
+    }
+
+    /// Cover everything with a picture of the same size in device pixels.
+    pub fn replace(&mut self, picture: &Pixmap) {
+        if picture.data().len() == self.pixmap.data().len() {
+            self.pixmap.data_mut().copy_from_slice(picture.data());
+        }
+    }
+
+    /// Fill a rounded rectangle with the matching part of a picture that is as
+    /// large as this one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rounded_picture(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, from: &Pixmap) {
+        let whole = Transform::from_scale(1.0 / self.scale, 1.0 / self.scale);
+        let pattern = Pattern::new(
+            from.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Nearest,
+            1.0,
+            whole,
+        );
+        let paint = Paint {
+            shader: pattern,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if let Some(path) = rounded_path(x, y, w, h, radius) {
+            let transform = self.transform();
+            self.pixmap
+                .fill_path(&path, &paint, FillRule::Winding, transform, None);
+        }
     }
 
     fn transform(&self) -> Transform {
         Transform::from_scale(self.scale, self.scale)
     }
 
-    pub fn fill(&mut self, x: f32, y: f32, width: f32, height: f32, color: Rgb) {
+    pub fn fill(&mut self, x: f32, y: f32, width: f32, height: f32, ink: impl Into<Ink>) {
         let transform = self.transform();
         if let Some(rect) = Rect::from_xywh(x, y, width, height) {
-            self.pixmap.fill_rect(rect, &paint(color), transform, None);
-        }
-    }
-
-    pub fn rounded(&mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Rgb) {
-        // Distance of the control points that makes a cubic curve nearly circular.
-        let k = radius * 0.4477;
-        let (r, b) = (x + width, y + height);
-        let mut path = PathBuilder::new();
-        path.move_to(x + radius, y);
-        path.line_to(r - radius, y);
-        path.cubic_to(r - k, y, r, y + k, r, y + radius);
-        path.line_to(r, b - radius);
-        path.cubic_to(r, b - k, r - k, b, r - radius, b);
-        path.line_to(x + radius, b);
-        path.cubic_to(x + k, b, x, b - k, x, b - radius);
-        path.line_to(x, y + radius);
-        path.cubic_to(x, y + k, x + k, y, x + radius, y);
-        path.close();
-        if let Some(path) = path.finish() {
-            let transform = self.transform();
             self.pixmap
-                .fill_path(&path, &paint(color), FillRule::Winding, transform, None);
+                .fill_rect(rect, &paint(ink.into()), transform, None);
         }
     }
 
-    /// Draw an icon made of lines on a 24 by 24 grid at the given size.
-    pub fn icon(&mut self, path: &Path, x: f32, y: f32, size: f32, color: Rgb) {
+    pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, ink: impl Into<Ink>) {
+        if let Some(path) = rounded_path(x, y, w, h, radius) {
+            let transform = self.transform();
+            let paint = paint(ink.into());
+            self.pixmap
+                .fill_path(&path, &paint, FillRule::Winding, transform, None);
+        }
+    }
+
+    /// A line one logical pixel wide just inside a rounded rectangle.
+    pub fn outline(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, ink: impl Into<Ink>) {
+        if let Some(path) = rounded_path(x + 0.5, y + 0.5, w - 1.0, h - 1.0, radius - 0.5) {
+            let transform = self.transform();
+            let stroke = Stroke::default();
+            self.pixmap
+                .stroke_path(&path, &paint(ink.into()), &stroke, transform, None);
+        }
+    }
+
+    /// Draw an icon with its top left corner at `(x, y)`.
+    pub fn icon(&mut self, icon: Icon, x: f32, y: f32, size: f32, color: Rgb) {
         let stroke = Stroke {
             width: 2.0,
             line_cap: LineCap::Round,
@@ -125,50 +261,88 @@ impl Painter {
             .transform()
             .pre_translate(x, y)
             .pre_scale(size / 24.0, size / 24.0);
-        self.pixmap
-            .stroke_path(path, &paint(color), &stroke, transform, None);
-    }
-
-    fn line_height(&self) -> f32 {
-        (TEXT_SIZE * self.scale * 1.4).round()
-    }
-
-    fn shape(&mut self, text: &str, weight: Weight) -> Buffer {
-        let metrics = Metrics::new(TEXT_SIZE * self.scale, self.line_height());
-        let mut buffer = Buffer::new(&mut self.fonts, metrics);
-        let attrs = Attrs::new()
-            .family(Family::Name(&self.family))
-            .weight(weight)
-            // Hinting closes gaps in bold digits at this size.
-            .cache_key_flags(CacheKeyFlags::DISABLE_HINTING);
-        buffer.set_text(text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
-        buffer
+        if let Some(path) = icon.path() {
+            self.pixmap
+                .stroke_path(&path, &paint(color.into()), &stroke, transform, None);
+        }
     }
 
     /// Draw one line of text centred on `(center, middle)`.
-    pub fn centered(&mut self, text: &str, center: f32, middle: f32, weight: Weight, color: Rgb) {
-        let mut buffer = self.shape(text, weight);
+    #[allow(clippy::too_many_arguments)]
+    pub fn centered(
+        &mut self,
+        fonts: &mut Fonts,
+        text: &str,
+        center: f32,
+        middle: f32,
+        style: TextStyle,
+        color: Rgb,
+    ) {
+        let mut buffer = fonts.shape(text, style, self.scale);
         let x = center - width(&buffer) / self.scale / 2.0;
-        self.draw_text(&mut buffer, x, middle, color);
+        self.draw_text(fonts, &mut buffer, x, middle, color);
     }
 
     /// Draw one line of text, vertically centred on `middle`. Returns its width.
-    pub fn text(&mut self, text: &str, x: f32, middle: f32, weight: Weight, color: Rgb) -> f32 {
-        let mut buffer = self.shape(text, weight);
-        self.draw_text(&mut buffer, x, middle, color);
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &mut self,
+        fonts: &mut Fonts,
+        text: &str,
+        x: f32,
+        middle: f32,
+        style: TextStyle,
+        color: Rgb,
+    ) -> f32 {
+        let mut buffer = fonts.shape(text, style, self.scale);
+        self.draw_text(fonts, &mut buffer, x, middle, color);
         width(&buffer) / self.scale
     }
 
-    fn draw_text(&mut self, buffer: &mut Buffer, x: f32, middle: f32, color: Rgb) {
+    /// Like [`Painter::text`], but shortened with "…" to at most `limit` wide.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_within(
+        &mut self,
+        fonts: &mut Fonts,
+        text: &str,
+        x: f32,
+        middle: f32,
+        style: TextStyle,
+        color: Rgb,
+        limit: f32,
+    ) -> f32 {
+        // Far more than ever fits; keeps absurdly long names cheap.
+        let mut short: String = text.chars().take(200).collect();
+        let mut buffer = fonts.shape(&short, style, self.scale);
+        while width(&buffer) / self.scale > limit && !short.is_empty() {
+            // Skip most of the way at once, then go one by one.
+            let excess = 1.0 - limit * self.scale / width(&buffer);
+            let count = short.chars().count();
+            let drop = ((count as f32 * excess * 0.8) as usize).max(1);
+            short = short.chars().take(count.saturating_sub(drop)).collect();
+            buffer = fonts.shape(&format!("{}…", short.trim_end()), style, self.scale);
+        }
+        self.draw_text(fonts, &mut buffer, x, middle, color);
+        width(&buffer) / self.scale
+    }
+
+    fn draw_text(
+        &mut self,
+        fonts: &mut Fonts,
+        buffer: &mut Buffer,
+        x: f32,
+        middle: f32,
+        color: Rgb,
+    ) {
+        let line = buffer.metrics().line_height;
         let left = (x * self.scale).round() as i32;
-        let top = (middle * self.scale - self.line_height() / 2.0).round() as i32;
+        let top = (middle * self.scale - line / 2.0).round() as i32;
         let (columns, rows) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
         let pixels = self.pixmap.data_mut();
         let color = TextColor::rgb(color.r, color.g, color.b);
         buffer.draw(
-            &mut self.fonts,
-            &mut self.glyphs,
+            &mut fonts.system,
+            &mut fonts.glyphs,
             color,
             |x, y, w, h, color| {
                 let alpha = u32::from(color.a());
@@ -197,63 +371,6 @@ impl Painter {
 /// Width of the widest line in device pixels.
 fn width(buffer: &Buffer) -> f32 {
     buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
-}
-
-/// Line icons on a 24 by 24 grid, for [`Painter::icon`].
-pub struct Icons {
-    pub search: Option<Path>,
-    pub network: Option<Path>,
-    pub volume: Option<Path>,
-    pub battery: Option<Path>,
-}
-
-fn lines(points: &[&[(f32, f32)]]) -> PathBuilder {
-    let mut path = PathBuilder::new();
-    for line in points {
-        for (index, &(x, y)) in line.iter().enumerate() {
-            if index == 0 {
-                path.move_to(x, y);
-            } else {
-                path.line_to(x, y);
-            }
-        }
-    }
-    path
-}
-
-impl Default for Icons {
-    fn default() -> Self {
-        let mut search = lines(&[&[(16.0, 16.0), (21.0, 21.0)]]);
-        search.push_circle(11.0, 11.0, 6.0);
-        let mut network = PathBuilder::new();
-        for (x, y, rise) in [(3.0, 9.0, 5.5), (6.5, 13.0, 3.5), (10.0, 17.0, 1.5)] {
-            network.move_to(x, y);
-            network.quad_to(12.0, y - rise * 1.4, 24.0 - x, y);
-        }
-        let mut volume = lines(&[&[
-            (8.0, 9.0),
-            (4.0, 9.0),
-            (4.0, 15.0),
-            (8.0, 15.0),
-            (13.0, 19.0),
-            (13.0, 5.0),
-            (8.0, 9.0),
-        ]]);
-        volume.move_to(17.0, 9.0);
-        volume.quad_to(20.0, 12.0, 17.0, 15.0);
-        let mut battery = lines(&[&[(21.0, 11.0), (21.0, 13.0)], &[(7.0, 12.0), (12.0, 12.0)]]);
-        battery.move_to(3.0, 8.0);
-        battery.line_to(18.0, 8.0);
-        battery.line_to(18.0, 16.0);
-        battery.line_to(3.0, 16.0);
-        battery.close();
-        Self {
-            search: search.finish(),
-            network: network.finish(),
-            volume: volume.finish(),
-            battery: battery.finish(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -305,37 +422,80 @@ mod tests {
     #[test]
     fn text_is_centred_and_clipped() {
         let mut painter = painter(1.0);
-        painter.centered("88", 100.0, 50.0, NORMAL, LIGHT);
+        painter.centered(&mut Fonts::default(), "88", 100.0, 50.0, NORMAL, LIGHT);
         let (left, top, right, bottom) = drawn(&painter).expect("a font is installed");
         assert!((left + right).abs_diff(200) <= 3, "{left} {right}");
         assert!((top + bottom).abs_diff(100) <= 4, "{top} {bottom}");
+        let mut fonts = Fonts::default();
         // Text past the edges must not panic.
-        painter.text("Zażółć gęślą jaźń", 190.0, 0.0, STRONG, LIGHT);
-        painter.text("Zażółć gęślą jaźń", -50.0, 99.0, STRONG, LIGHT);
+        painter.text(&mut fonts, "Zażółć gęślą jaźń", 190.0, 0.0, STRONG, LIGHT);
+        painter.text(&mut fonts, "Zażółć gęślą jaźń", -50.0, 99.0, STRONG, LIGHT);
     }
 
     #[test]
     fn refuses_an_empty_picture() {
         assert!(Painter::new(1.0, (0, 40)).is_none());
-        assert!(painter(1.0).resize((10, 0)).is_none());
     }
 
     #[test]
-    fn every_icon_is_valid() {
-        let icons = Icons::default();
-        for icon in [icons.search, icons.network, icons.volume, icons.battery] {
-            let bounds = icon.expect("a path").bounds();
-            assert!(bounds.left() >= 0.0 && bounds.right() <= 24.0);
-            assert!(bounds.top() >= 0.0 && bounds.bottom() <= 24.0);
-        }
+    fn clearing_brings_the_background_back() {
+        let mut painter = painter(1.5);
+        painter.rounded(
+            5.0,
+            5.0,
+            50.0,
+            30.0,
+            8.0,
+            Ink {
+                color: LIGHT,
+                alpha: 0.3,
+            },
+        );
+        painter.keep_as_base();
+        let before = painter.pixmap().data().to_vec();
+        painter.fill(10.3, 10.3, 20.0, 20.0, LIGHT);
+        assert!(painter.pixmap().data() != before);
+        painter.clear(10.3, 10.3, 20.0, 20.0);
+        assert!(painter.pixmap().data() == before);
+        // Areas outside the picture must not panic.
+        painter.clear(-10.0, -10.0, 1000.0, 1000.0);
+        painter.clear(500.0, 0.0, 10.0, 10.0);
+    }
+
+    #[test]
+    fn a_picture_fills_only_the_rounded_area() {
+        let mut painter = painter(2.0);
+        let mut picture = Pixmap::new(200, 100).unwrap();
+        picture.fill(Color::from_rgba8(200, 100, 50, 255));
+        painter.rounded_picture(10.0, 10.0, 40.0, 30.0, 6.0, &picture);
+        assert_eq!(drawn(&painter), Some((20, 20, 99, 79)));
+        let middle = painter.pixmap().pixel(60, 50).unwrap();
+        assert_eq!(
+            (middle.red(), middle.green(), middle.blue()),
+            (200, 100, 50)
+        );
+    }
+
+    #[test]
+    fn long_text_is_shortened() {
+        let mut fonts = Fonts::default();
+        let mut painter = painter(1.0);
+        let name = "Menedżer ustawień wyświetlania i kolorów";
+        let whole = painter.text(&mut fonts, name, 0.0, 50.0, NORMAL, LIGHT);
+        let mut within =
+            |limit| painter.text_within(&mut fonts, name, 0.0, 50.0, NORMAL, LIGHT, limit);
+        assert!((within(whole + 1.0) - whole).abs() < 0.01);
+        assert!((60.0..=100.0).contains(&within(100.0)));
+        assert!(within(0.0) >= 0.0);
     }
 
     #[test]
     fn bold_digits_keep_their_gaps() {
         // Going down the middle of these digits crosses three strokes.
+        let mut fonts = Fonts::default();
         for digit in ["3", "6", "8", "9"] {
             let mut painter = painter(1.0);
-            painter.centered(digit, 100.0, 50.0, STRONG, LIGHT);
+            painter.centered(&mut fonts, digit, 100.0, 50.0, STRONG, LIGHT);
             let (left, top, right, bottom) = drawn(&painter).expect("a font is installed");
             let column = (left + right) / 2;
             let levels: Vec<u8> = (top - 1..=bottom + 1)

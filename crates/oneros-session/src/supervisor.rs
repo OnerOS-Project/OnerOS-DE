@@ -158,6 +158,8 @@ impl Supervisor {
         // Its own process group lets us stop the component with its helpers.
         command
             .args(&spec.args)
+            // Lets the shell ask us to log out.
+            .env("ONEROS_SESSION_PID", std::process::id().to_string())
             .stdin(Stdio::null())
             .process_group(0);
         // Children inherit our blocked signals and would never see SIGTERM.

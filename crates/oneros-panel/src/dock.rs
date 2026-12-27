@@ -1,0 +1,327 @@
+//! The floating dock: one icon per application.
+
+use oneros_draw::{Fonts, Icon, Painter, Pixmap, TextStyle};
+use oneros_x11::Backdrop;
+
+use crate::apps::App;
+use crate::look::{Look, SOFT, TEXT};
+
+/// Space between the dock and the edge of the screen.
+pub const GAP: f32 = 8.0;
+const PADDING: f32 = 9.0;
+const SEPARATOR: f32 = 13.0;
+const RADIUS: f32 = 12.0;
+
+/// A window as the dock sees it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Task {
+    pub window: u32,
+    pub class: String,
+    pub hidden: bool,
+    pub active: bool,
+}
+
+/// One application in the dock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    /// Index of the application. Unknown programs have none.
+    pub app: Option<usize>,
+    pub icon: Option<Icon>,
+    /// Shown when there is no icon.
+    pub letter: char,
+    pub tasks: Vec<Task>,
+}
+
+impl Item {
+    pub fn active(&self) -> bool {
+        self.tasks.iter().any(|task| task.active)
+    }
+
+    /// The window that a click should go to, unless the application is active
+    /// with its only window.
+    pub fn next(&self) -> Option<&Task> {
+        let active = self.tasks.iter().position(|task| task.active);
+        let start = active.map_or(0, |index| index + 1);
+        self.tasks[start..]
+            .iter()
+            .chain(&self.tasks[..start])
+            .next()
+    }
+}
+
+/// The docked applications, then others with open windows in opening order.
+pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
+    let known = |app: usize| Item {
+        app: Some(app),
+        icon: apps[app].icon,
+        letter: initial(&apps[app].entry.name),
+        tasks: Vec::new(),
+    };
+    let mut items: Vec<Item> = docked.iter().map(|app| known(*app)).collect();
+    for task in tasks {
+        let owns = |app: &usize| apps[*app].entry.owns(&task.class);
+        let owner = docked
+            .iter()
+            .copied()
+            .find(owns)
+            .or_else(|| (0..apps.len()).find(owns));
+        let same = |item: &&mut Item| match owner {
+            Some(_) => item.app == owner,
+            None => item.app.is_none() && item.tasks.iter().any(|t| t.class == task.class),
+        };
+        if let Some(item) = items.iter_mut().find(same) {
+            item.tasks.push(task.clone());
+        } else {
+            let mut item = owner.map_or_else(
+                || Item {
+                    app: None,
+                    icon: None,
+                    letter: initial(&task.class),
+                    tasks: Vec::new(),
+                },
+                known,
+            );
+            item.tasks.push(task.clone());
+            items.push(item);
+        }
+    }
+    items
+}
+
+fn initial(name: &str) -> char {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_uppercase().next())
+        .unwrap_or('?')
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Launcher,
+    Item(usize),
+}
+
+pub struct Dock {
+    painter: Painter,
+    scale: f32,
+    /// Size of a button.
+    button: f32,
+    items: Vec<Item>,
+    pub hover: Option<Target>,
+    pub menu_open: bool,
+}
+
+impl Dock {
+    /// For a screen of this logical size.
+    pub fn new(scale: f32, screen: (f32, f32), mut items: Vec<Item>) -> Option<Self> {
+        let button = if screen.0 <= 800.0 || screen.1 <= 600.0 {
+            38.0
+        } else {
+            44.0
+        };
+        // What does not fit is left out; it is still in the window list.
+        let room = screen.0 - 2.0 * GAP - 2.0 * PADDING - button - SEPARATOR;
+        items.truncate((room / (button + 2.0)).max(0.0) as usize);
+        let width = 2.0 * PADDING + button + Self::items_width(button, items.len());
+        let size = |v: f32| (v * scale).round() as u32;
+        Some(Self {
+            painter: Painter::new(scale, (size(width), size(button + 6.0)))?,
+            scale,
+            button,
+            items,
+            hover: None,
+            menu_open: false,
+        })
+    }
+
+    fn items_width(button: f32, count: usize) -> f32 {
+        if count == 0 {
+            0.0
+        } else {
+            SEPARATOR + count as f32 * (button + 2.0) - 2.0
+        }
+    }
+
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    pub fn picture(&self) -> &Pixmap {
+        self.painter.pixmap()
+    }
+
+    /// Left edge of an item.
+    fn left(&self, index: usize) -> f32 {
+        PADDING + self.button + SEPARATOR + index as f32 * (self.button + 2.0)
+    }
+
+    /// What is at this device pixel.
+    pub fn target(&self, x: i16) -> Option<Target> {
+        let x = f32::from(x) / self.scale;
+        let within = |left: f32| (left..left + self.button).contains(&x);
+        if within(PADDING) {
+            return Some(Target::Launcher);
+        }
+        (0..self.items.len())
+            .find(|index| within(self.left(*index)))
+            .map(Target::Item)
+    }
+
+    /// Draw the background, which stays until the size or wallpaper changes.
+    pub fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
+        let picture = self.painter.pixmap();
+        let (width, height) = (picture.width() as f32, picture.height() as f32);
+        let size = (width / self.scale, height / self.scale);
+        look.floating(&mut self.painter, size, RADIUS, look.bar, backdrop);
+        self.painter.keep_as_base();
+    }
+
+    pub fn draw(&mut self, fonts: &mut Fonts, look: &Look) {
+        let button = self.button;
+        let height = button + 6.0;
+        self.painter.clear(0.0, 0.0, 1e6, height);
+        let top = 3.0;
+        if self.menu_open || self.hover == Some(Target::Launcher) {
+            self.painter
+                .rounded(PADDING, top, button, button, 8.0, look.highlight);
+        }
+        let center = (PADDING + button / 2.0, height / 2.0);
+        for (dx, dy) in [(-6.0, -6.0), (6.0, -6.0), (-6.0, 6.0), (6.0, 6.0)] {
+            let (x, y) = (center.0 + dx - 5.0, center.1 + dy - 5.0);
+            self.painter.rounded(x, y, 10.0, 10.0, 5.0, look.accent);
+        }
+        if !self.items.is_empty() {
+            let x = PADDING + button + SEPARATOR / 2.0;
+            self.painter
+                .fill(x.floor(), center.1 - 11.0, 1.0, 22.0, look.line);
+        }
+
+        let size = if button < 44.0 { 18.0 } else { 20.0 };
+        for index in 0..self.items.len() {
+            let x = self.left(index);
+            let item = &self.items[index];
+            let active = item.active();
+            if active || self.hover == Some(Target::Item(index)) {
+                self.painter
+                    .rounded(x, top, button, button, 8.0, look.highlight);
+            }
+            let color = if active { TEXT } else { SOFT };
+            let middle = x + button / 2.0;
+            if let Some(icon) = item.icon {
+                let (left, top) = (middle - size / 2.0, center.1 - size / 2.0);
+                self.painter.icon(icon, left, top, size, color);
+            } else {
+                let (style, letter) = (TextStyle::strong(size - 2.0), item.letter.to_string());
+                self.painter
+                    .centered(fonts, &letter, middle, center.1, style, color);
+            }
+            let y = top + button - 6.0;
+            let hidden = item.tasks.iter().all(|task| task.hidden);
+            match item.tasks.len() {
+                0 => {}
+                _ if active => self.painter.fill(middle - 10.0, y, 20.0, 3.0, look.accent),
+                _ if hidden => {
+                    self.painter
+                        .outline(middle - 7.0, y, 14.0, 3.0, 1.0, look.muted);
+                }
+                1 => self.painter.fill(middle - 7.0, y, 14.0, 3.0, look.muted),
+                _ => {
+                    self.painter.fill(middle - 10.0, y, 9.0, 3.0, look.muted);
+                    self.painter.fill(middle + 1.0, y, 9.0, 3.0, look.muted);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::tests::sample;
+
+    fn task(window: u32, class: &str, active: bool) -> Task {
+        Task {
+            window,
+            class: class.to_owned(),
+            hidden: false,
+            active,
+        }
+    }
+
+    #[test]
+    fn groups_windows_by_application() {
+        // Sorted: gra (0), pliki (1), siec (2).
+        let apps = sample(&[
+            ("Pliki", "FileManager"),
+            ("Siec", "WebBrowser"),
+            ("Gra", "Game"),
+        ]);
+        let tasks = [
+            task(1, "Obcy", false),
+            task(2, "siec", false),
+            task(3, "GRA", true),
+            task(4, "siec", false),
+            task(5, "Obcy", false),
+        ];
+        let items = items(&apps.list, &apps.docked, &tasks);
+        let summary: Vec<_> = items
+            .iter()
+            .map(|i| (i.app, i.tasks.iter().map(|t| t.window).collect()))
+            .collect();
+        let expected: Vec<(Option<usize>, Vec<u32>)> = vec![
+            (Some(1), vec![]),
+            (Some(2), vec![2, 4]),
+            (None, vec![1, 5]),
+            (Some(0), vec![3]),
+        ];
+        assert_eq!(summary, expected);
+        assert_eq!(items[2].letter, 'O');
+        assert!(items[3].active());
+    }
+
+    #[test]
+    fn a_click_goes_through_the_windows() {
+        let item = |tasks| Item {
+            app: None,
+            icon: None,
+            letter: 'X',
+            tasks,
+        };
+        let next = |tasks| item(tasks).next().map(|t| t.window);
+        assert_eq!(next(vec![]), None);
+        assert_eq!(next(vec![task(1, "", false), task(2, "", false)]), Some(1));
+        assert_eq!(next(vec![task(1, "", true), task(2, "", false)]), Some(2));
+        assert_eq!(next(vec![task(1, "", false), task(2, "", true)]), Some(1));
+        assert_eq!(next(vec![task(1, "", true)]), Some(1));
+    }
+
+    #[test]
+    fn fits_the_screen_and_finds_targets() {
+        let many: Vec<Item> = (0..60)
+            .map(|n| Item {
+                app: None,
+                icon: None,
+                letter: 'A',
+                tasks: vec![task(n, "a", n == 1)],
+            })
+            .collect();
+        for (screen, scale) in [
+            ((320.0, 240.0), 1.0),
+            ((800.0, 600.0), 2.0),
+            ((1280.0, 800.0), 1.0),
+        ] {
+            let mut dock = Dock::new(scale, screen, many.clone()).unwrap();
+            let width = dock.picture().width() as f32 / scale;
+            assert!(width <= screen.0 - 2.0 * GAP, "{width}");
+            let look = Look::new(&Default::default(), None);
+            dock.prepare(&look, None);
+            dock.draw(&mut Fonts::default(), &look);
+            let at = |x: f32| dock.target((x * scale) as i16);
+            assert_eq!(at(1.0), None);
+            assert_eq!(at(PADDING + 2.0), Some(Target::Launcher));
+            assert_eq!(at(dock.left(1) + 2.0), Some(Target::Item(1)));
+            assert_eq!(at(width - 1.0), None);
+        }
+        assert!(Dock::new(1.0, (1.0, 1.0), Vec::new()).is_some());
+    }
+}

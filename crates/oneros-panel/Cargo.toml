@@ -10,7 +10,9 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-nix = { workspace = true, features = ["poll", "time"] }
+nix = { workspace = true, features = ["poll", "signal", "time"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
+oneros-x11.workspace = true
 x11rb.workspace = true
+xkeysym = "0.2"
