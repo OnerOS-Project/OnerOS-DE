@@ -18,6 +18,7 @@ use nix::sys::signal::{SigSet, Signal, killpg};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
+use oneros_core::{settings, toolkit};
 
 use crate::config::Component;
 use crate::policy::{LIMIT, RestartPolicy};
@@ -116,6 +117,11 @@ impl Supervisor {
 
     /// Run until the session ends. Returns whether it ended normally.
     pub fn run(mut self) -> io::Result<bool> {
+        let file = settings::appearance_file();
+        let accent = settings::appearance("oneros-session", file.as_deref()).accent();
+        if let Err(error) = toolkit::write_terminal(accent) {
+            self.log(format!("cannot write the colours of terminals: {error}"));
+        }
         for index in 0..self.components.len() {
             if matches!(self.phase, Phase::Running) {
                 self.start(index);
@@ -127,7 +133,7 @@ impl Supervisor {
             self.reap()?;
             self.handle_deadlines();
         }
-        if let Err(error) = oneros_core::toolkit::withdraw() {
+        if let Err(error) = toolkit::withdraw() {
             self.log(format!("cannot remove the look of applications: {error}"));
         }
         self.log("session ended");
@@ -161,9 +167,9 @@ impl Supervisor {
         // Its own process group lets us stop the component with its helpers.
         command
             .args(&spec.args)
-            // Lets the shell ask us to log out.
             // Lets applications find the look that the shell generates.
-            .envs(oneros_core::toolkit::environment())
+            .envs(toolkit::environment())
+            // Lets the shell ask us to log out.
             .env("ONEROS_SESSION_PID", std::process::id().to_string())
             .stdin(Stdio::null())
             .process_group(0);

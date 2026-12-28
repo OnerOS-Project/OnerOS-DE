@@ -39,6 +39,10 @@ impl Fixture {
 
     fn command(&self) -> Command {
         let mut command = Command::new(BINARY);
+        // The session writes files for applications; not into the real home.
+        for name in ["HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+            command.env(name, self.dir.join("home"));
+        }
         command
             .current_dir(&self.dir)
             .args(["--log-dir", "logs", "session.conf"])
