@@ -6,10 +6,15 @@ use oneros_x11::Backdrop;
 use crate::look::{Look, SOFT, TEXT};
 
 const MARGIN: f32 = 8.0;
+/// Narrower search fields hold only their icon.
+const LEAST_FIELD: f32 = 150.0;
+/// Room for the cross at the right end of the search field.
+const CROSS: f32 = 30.0;
 const WORKSPACE_WIDTH: f32 = 28.0;
 const ICON_STEP: f32 = 26.0;
 const CLOCK_WIDTH: f32 = 190.0;
 const SHORT_CLOCK_WIDTH: f32 = 54.0;
+const IDLE_HINT: &str = "Szukaj w OnerOS";
 /// Screens up to this width get the small panel.
 const SMALL: f32 = 800.0;
 
@@ -24,6 +29,14 @@ pub struct Workspaces {
 pub struct Clock {
     pub time: String,
     pub date: String,
+}
+
+/// The search field while the search is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typing {
+    pub text: String,
+    /// Shown before the first letter.
+    pub hint: &'static str,
 }
 
 /// Part of the picture, in device pixels. It always has the full height.
@@ -42,6 +55,7 @@ pub struct View {
     height: f32,
     workspaces: Workspaces,
     clock: Clock,
+    typing: Option<Typing>,
 }
 
 /// Size of the panel in device pixels on a screen of this width.
@@ -76,6 +90,7 @@ impl View {
             height: pixels.1 as f32 / scale,
             workspaces: Workspaces::default(),
             clock: Clock::default(),
+            typing: None,
         })
     }
 
@@ -135,6 +150,19 @@ impl View {
         (left..left + width).contains(&(f32::from(x) / self.scale))
     }
 
+    /// Whether the search field has room for text.
+    pub fn has_search_text(&self) -> bool {
+        self.search().1 >= LEAST_FIELD
+    }
+
+    /// Whether this device pixel is on the cross that closes the search.
+    pub fn cross_at(&self, x: i16) -> bool {
+        let (left, width) = self.search();
+        let right = left + width;
+        let x = f32::from(x) / self.scale;
+        self.typing.is_some() && (right - CROSS..right).contains(&x)
+    }
+
     /// Whether this device pixel is on the status icons or the clock.
     pub fn status_at(&self, x: i16) -> bool {
         f32::from(x) / self.scale >= self.status() - ICON_STEP / 4.0
@@ -164,6 +192,16 @@ impl View {
         })
     }
 
+    /// Show what is typed, or the field at rest. Returns what changed, if
+    /// anything did.
+    pub fn set_typing(&mut self, fonts: &mut Fonts, typing: Option<Typing>) -> Option<Span> {
+        if typing == self.typing {
+            return None;
+        }
+        self.typing = typing;
+        Some(self.draw_search(fonts))
+    }
+
     /// Returns what changed, if anything did.
     pub fn set_clock(&mut self, fonts: &mut Fonts, clock: Clock) -> Option<Span> {
         if clock == self.clock {
@@ -176,22 +214,7 @@ impl View {
     fn draw_all(&mut self, fonts: &mut Fonts) -> Span {
         self.painter.clear(0.0, 0.0, self.width, self.height);
         let middle = self.height / 2.0;
-        let muted = self.look.muted;
-        let (x, field) = self.search();
-        // Too narrow for even the icon: leave the field out.
-        if field >= 36.0 {
-            let (y, look) = (middle - 14.0, self.look);
-            self.painter.rounded(x, y, field, 28.0, 6.0, look.field);
-            self.painter.outline(x, y, field, 28.0, 6.0, look.line);
-            self.painter
-                .icon(Icon::Search, x + 11.0, middle - 7.0, 14.0, muted);
-        }
-        if field > 150.0 {
-            let label = "Szukaj w OnerOS";
-            self.painter
-                .text(fonts, label, x + 33.0, middle, NORMAL, muted);
-        }
-
+        self.draw_search(fonts);
         let status = self.status();
         let icons = [Icon::Network, Icon::Volume, Icon::Battery];
         for (index, icon) in icons.into_iter().enumerate() {
@@ -201,6 +224,47 @@ impl View {
         self.draw_workspaces(fonts);
         self.draw_clock(fonts);
         self.span(0.0, self.width)
+    }
+
+    fn draw_search(&mut self, fonts: &mut Fonts) -> Span {
+        let (x, field) = self.search();
+        let (look, middle) = (self.look, self.height / 2.0);
+        let painter = &mut self.painter;
+        painter.clear(x, 0.0, field, self.height);
+        // Too narrow for even the icon: leave the field out.
+        if field >= 36.0 {
+            let y = middle - 14.0;
+            let (inside, line) = if self.typing.is_some() {
+                (look.highlight, look.accent.into())
+            } else {
+                (look.field, look.line)
+            };
+            painter.rounded(x, y, field, 28.0, 6.0, inside);
+            painter.outline(x, y, field, 28.0, 6.0, line);
+            painter.icon(Icon::Search, x + 11.0, middle - 7.0, 14.0, look.muted);
+        }
+        if field >= LEAST_FIELD {
+            let left = x + 33.0;
+            let Some(Typing { text, hint }) = &self.typing else {
+                painter.text(fonts, IDLE_HINT, left, middle, NORMAL, look.muted);
+                return self.span(x, field);
+            };
+            let room = field - 33.0 - CROSS;
+            let mut cursor = left;
+            if text.is_empty() {
+                painter.text_within(fonts, hint, left + 4.0, middle, NORMAL, look.muted, room);
+            } else {
+                // The end of a long text matters, because it is being typed.
+                let fits = |from: &usize| fonts.width(&text[*from..], NORMAL, self.scale) <= room;
+                let starts = text.char_indices().map(|(at, _)| at);
+                let from = { starts }.find(fits).unwrap_or(text.len());
+                cursor += 1.0 + painter.text(fonts, &text[from..], left, middle, NORMAL, TEXT);
+            }
+            painter.fill(cursor, middle - 8.0, 1.0, 16.0, TEXT);
+            let cross = x + field - CROSS + 8.0;
+            painter.icon(Icon::Close, cross, middle - 7.0, 14.0, TEXT);
+        }
+        self.span(x, field)
     }
 
     fn clock_width(&self) -> f32 {
@@ -375,6 +439,34 @@ mod tests {
             view.draw_all(&mut fonts);
             assert!(partial == view.picture().data(), "scale {scale}");
         }
+    }
+
+    #[test]
+    fn typing_shows_in_the_search_field() {
+        let (mut view, mut fonts) = view(1280, 1.0, "");
+        let rest = view.picture().data().to_vec();
+        let typing = |text: &str| {
+            Some(Typing {
+                text: text.to_owned(),
+                hint: "Szukaj w plikach",
+            })
+        };
+        assert!(view.has_search_text() && !view.cross_at(800));
+        let field = Some(Span { x: 463, width: 354 });
+        assert_eq!(view.set_typing(&mut fonts, typing("")), field);
+        assert_eq!(view.set_typing(&mut fonts, typing("")), None);
+        assert_eq!(pixel(&view, 640, 6).to_string(), "#47b895");
+        assert!(view.cross_at(800) && !view.cross_at(780) && !view.cross_at(817));
+        // A text longer than the field stays inside.
+        assert_eq!(
+            view.set_typing(&mut fonts, typing(&"żółw ".repeat(20))),
+            field
+        );
+        let clean = view.picture().data().to_vec();
+        view.draw_all(&mut fonts);
+        assert!(clean == view.picture().data());
+        assert_eq!(view.set_typing(&mut fonts, None), field);
+        assert!(rest == view.picture().data());
     }
 
     #[test]

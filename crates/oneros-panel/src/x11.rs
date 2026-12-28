@@ -42,7 +42,7 @@ use crate::previews::{self, Hit, Preview, Previews};
 use crate::quick::{self, Quick};
 use crate::search::{self, News, Search};
 use crate::system::{self, State};
-use crate::view::{Span, View, Workspaces};
+use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
 use desktop::Icons;
 
@@ -965,6 +965,11 @@ impl Shell {
     }
 
     fn panel_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
+        // While the search is open, its field is for typing.
+        let typing = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Finder(_)));
+        if typing && self.view.search_at(e.event_x) && !self.view.cross_at(e.event_x) {
+            return Ok(());
+        }
         let was_open = self.popup.is_some();
         if e.detail == 1 {
             self.close_menu()?;
@@ -1245,7 +1250,8 @@ impl Shell {
             self.read_desktop()?;
         }
         let (space, top) = self.space_below();
-        let Some(finder) = Finder::new(self.scale, space, &self.apps.list) else {
+        let own_field = !self.view.has_search_text();
+        let Some(finder) = Finder::new(self.scale, space, &self.apps, own_field) else {
             return Ok(());
         };
         let size = whole(finder.picture());
@@ -1254,7 +1260,46 @@ impl Shell {
             y: top,
             ..size
         });
-        self.open_popup(Content::Finder(finder), area)
+        self.open_popup(Content::Finder(finder), area)?;
+        self.show_typing()
+    }
+
+    /// Look everywhere for what was typed in the start menu.
+    fn find_all(&mut self) -> Result<()> {
+        let text = match &self.popup {
+            Some(Popup {
+                menu: Content::Start(menu),
+                ..
+            }) => menu.query().to_owned(),
+            _ => return Ok(()),
+        };
+        self.open_finder()?;
+        if let Some(Popup {
+            menu: Content::Finder(finder),
+            ..
+        }) = &mut self.popup
+        {
+            finder.type_text(&text, &self.apps.list);
+        }
+        self.find()
+    }
+
+    /// Show in the panel what is typed for the search.
+    fn show_typing(&mut self) -> Result<()> {
+        let typing = match &self.popup {
+            Some(Popup {
+                menu: Content::Finder(finder),
+                ..
+            }) => Some(Typing {
+                text: finder.query().to_owned(),
+                hint: finder.hint(),
+            }),
+            _ => None,
+        };
+        match self.view.set_typing(&mut self.fonts, typing) {
+            Some(span) => self.show_panel(span),
+            None => Ok(()),
+        }
     }
 
     /// Look for files with the text that is now in Finder.
@@ -1515,6 +1560,7 @@ impl Shell {
             }
             self.dock.menu_open = false;
             self.show_dock()?;
+            self.show_typing()?;
         }
         Ok(())
     }
@@ -1541,7 +1587,7 @@ impl Shell {
             let area = whole(picture);
             upload(&self.conn, popup.window, self.gc, picture, area)?;
         }
-        Ok(())
+        self.show_typing()
     }
 
     fn menu_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
@@ -1603,6 +1649,7 @@ impl Shell {
             Action::Close => self.close_front(),
             Action::Redraw => self.show_menu(),
             Action::Find => self.find(),
+            Action::FindAll => self.find_all(),
             Action::OpenFound => self.open_found(),
             Action::OpenQuick => self.open_quick(),
             Action::SetVolume | Action::SetMuted | Action::SetWifi => self.change_system(action),

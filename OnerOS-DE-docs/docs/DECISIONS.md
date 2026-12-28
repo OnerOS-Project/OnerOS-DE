@@ -38,6 +38,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-030 | Look of applications | Generated GTK and Qt settings with our colours; no style plugin of our own |
 | D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first. Not implemented |
 | D-032 | PAM library | `nonstick`. Tried, not used yet |
+| D-033 | Search field | The field in the panel is the only one; the start menu only filters applications |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -171,6 +172,12 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** Use the crate `nonstick` (MIT), provided that it works. A trial outside the repository passed; see [LOCK-SCREEN.md](LOCK-SCREEN.md).
 **Alternatives:** `pam-client2` (MPL-2.0), the second choice; `pam` (depends on an alpha version); our own bindings (more unsafe code).
 **Consequences:** Builds need `libpam`. The crate is young, so it stays behind a small interface that allows replacing it. It leaves one copy of the password in freed memory, so each check runs in a process that ends afterwards.
+
+### D-033: One search field (2026-12-28)
+
+**Context:** The search opened with a field of its own right below the one in the panel, and the start menu had a third that also said "search".
+**Decision:** Typing happens in the panel's field, and the search window shows only scopes, examples and results. The start menu keeps a field, which filters applications and can hand its text to the search.
+**Consequences:** Layouts without a field in the panel need one in the window. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
 
 ## Proposals requiring validation
 

@@ -55,20 +55,23 @@ No state relies on colour alone.
 
 ## Start menu
 
-Opens above the dock from the four dots: a field that filters while typing, the list of applications and a bottom bar.
+Opens above the dock from the four dots: a field that filters the applications while typing, the list of applications and a bottom bar.
 
 - **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
 - The right end has lock, log out and power off.
 - The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
+- The field is for applications only and says so ("Filtruj aplikacje"). While it holds a text, a last row, "Szukaj wszędzie", takes that text to the search.
 
 ## Search
 
-Opens below the search field, arranged like a file manager's search:
+Opens below the search field, arranged like a file manager's search (D-033):
 
-- A large field, then the scopes All, Applications, Files and Settings with the number of results.
+- The field in the panel is the only one. While the search is open it has an accent border, a cursor and a cross, and its hint names the scope. The window has a field of its own only where the panel has no room for text, as in the layouts `dock` and `taskbar`.
+- At the top the scopes All, Applications, Files and Settings with the number of results.
+- Before the first letter there are no results but three examples to click, and at the bottom what the keys do. The window keeps its size, so nothing jumps while typing.
 - Results on the left; on the right a preview of the selected one with its kind, date and an Open button.
 - At the bottom, the path to the selected item.
-- Arrow keys select, Enter opens, Esc closes. Up and down wrap around.
+- Arrow keys select, Tab changes the scope, Enter opens. Esc, the cross or a click elsewhere closes the search and clears the field. Up and down wrap around.
 
 It is 680 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
 

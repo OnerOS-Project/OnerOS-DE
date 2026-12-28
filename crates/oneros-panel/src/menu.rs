@@ -1,4 +1,4 @@
-//! The start menu: search, applications, quick launch and log out.
+//! The start menu: filter, applications, quick launch and log out.
 
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
@@ -44,6 +44,8 @@ pub enum Action {
     Redraw,
     /// The text in Finder changed.
     Find,
+    /// Look for the text of the start menu everywhere.
+    FindAll,
     /// Open what is selected in Finder.
     OpenFound,
     OpenQuick,
@@ -76,6 +78,8 @@ pub enum Key {
 enum Spot {
     /// Position in the list of matches.
     Row(usize),
+    /// The row after them, which looks for the text everywhere.
+    Everywhere,
     Pin(usize),
     Quick(usize),
     Scrollbar,
@@ -130,6 +134,15 @@ impl Menu {
         self.painter.pixmap()
     }
 
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Rows in all: the matches, and one to look everywhere for a text.
+    fn count(&self) -> usize {
+        self.matches.len() + usize::from(!self.query.trim().is_empty())
+    }
+
     fn rows(&self) -> usize {
         ((self.height - LIST - BAR) / ROW).round() as usize
     }
@@ -156,6 +169,9 @@ impl Menu {
         }
         if (LIST..self.height - BAR).contains(&y) {
             let row = self.first + ((y - LIST) / ROW) as usize;
+            if row == self.matches.len() && row < self.count() {
+                return Some(Spot::Everywhere);
+            }
             return (row < self.matches.len()).then_some(if x >= self.pin_left() {
                 Spot::Pin(row)
             } else {
@@ -190,7 +206,7 @@ impl Menu {
 
     /// Top and length of the scroll bar's handle, if there is more to see.
     fn handle(&self) -> Option<(f32, f32)> {
-        let (rows, count) = (self.rows(), self.matches.len());
+        let (rows, count) = (self.rows(), self.count());
         if count <= rows {
             return None;
         }
@@ -205,7 +221,7 @@ impl Menu {
         let Some((_, length)) = self.handle() else {
             return false;
         };
-        let last = self.matches.len() - self.rows();
+        let last = self.count() - self.rows();
         let share = (top - LIST) / (self.rows() as f32 * ROW - length);
         self.show_from((share.clamp(0.0, 1.0) * last as f32).round() as usize)
     }
@@ -241,6 +257,8 @@ impl Menu {
         self.hover = spot;
         if let Some(Spot::Row(row) | Spot::Pin(row)) = spot {
             self.selected = row;
+        } else if spot == Some(Spot::Everywhere) {
+            self.selected = self.matches.len();
         }
         true
     }
@@ -257,6 +275,7 @@ impl Menu {
     pub fn click(&mut self, x: i16, y: i16, apps: &Apps) -> Option<Action> {
         match self.spot(x, y, apps.pins.len())? {
             Spot::Row(row) => Some(Action::Start(self.matches[row])),
+            Spot::Everywhere => Some(Action::FindAll),
             Spot::Pin(row) => Some(Action::TogglePin(self.matches[row])),
             Spot::Quick(quick) => Some(Action::Start(apps.pins[quick])),
             Spot::Scrollbar => {
@@ -278,7 +297,7 @@ impl Menu {
     }
 
     pub fn scroll(&mut self, down: bool) -> Option<Action> {
-        let last = self.matches.len().saturating_sub(self.rows());
+        let last = self.count().saturating_sub(self.rows());
         let first = if down {
             (self.first + 3).min(last)
         } else {
@@ -299,7 +318,7 @@ impl Menu {
                 _ => None,
             };
         }
-        let last = self.matches.len().saturating_sub(1);
+        let last = self.count().saturating_sub(1);
         let page = self.rows();
         match key {
             Key::Up => self.selected = self.selected.checked_sub(1).unwrap_or(last),
@@ -310,7 +329,11 @@ impl Menu {
             Key::Home => self.selected = 0,
             Key::End => self.selected = last,
             Key::Left | Key::Right | Key::Tab => return None,
-            Key::Enter => return self.matches.get(self.selected).map(|i| Action::Start(*i)),
+            Key::Enter => {
+                let everywhere = (self.selected < self.count()).then_some(Action::FindAll);
+                let app = self.matches.get(self.selected);
+                return app.map(|i| Action::Start(*i)).or(everywhere);
+            }
             Key::Escape if self.query.is_empty() => return Some(Action::Close),
             Key::Escape => {
                 self.query.clear();
@@ -357,12 +380,19 @@ impl Menu {
         self.painter.clear(0.0, 0.0, self.width, self.height);
         self.draw_field(fonts, look);
         if self.matches.is_empty() {
-            let (center, middle) = (self.width / 2.0, LIST + ROW / 2.0);
+            // Below the row that looks everywhere.
+            let row = self.count() as f32;
+            let (center, middle) = (self.width / 2.0, LIST + (row + 0.5) * ROW);
+            let text = "Brak aplikacji o takiej nazwie";
             self.painter
-                .centered(fonts, "Brak wyników", center, middle, NORMAL, look.muted);
+                .centered(fonts, text, center, middle, NORMAL, look.muted);
         }
         for row in self.first..self.matches.len().min(self.first + self.rows()) {
             self.draw_row(fonts, look, apps, row);
+        }
+        let last = self.matches.len();
+        if (self.first..self.first + self.rows()).contains(&last) && self.count() > last {
+            self.draw_everywhere(fonts, look);
         }
         if let Some((top, length)) = self.handle() {
             let active = self.holding.is_some() || self.hover == Some(Spot::Scrollbar);
@@ -380,12 +410,12 @@ impl Menu {
         let painter = &mut self.painter;
         painter.rounded(PADDING, PADDING, width, FIELD, 8.0, look.field);
         painter.outline(PADDING, PADDING, width, FIELD, 8.0, look.accent);
-        painter.icon(Icon::Search, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
+        painter.icon(Icon::Filter, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
         let (x, room) = (PADDING + 38.0, width - 52.0);
         if self.query.is_empty() {
             painter.text(
                 fonts,
-                "Szukaj aplikacji",
+                "Filtruj aplikacje",
                 x + 4.0,
                 middle,
                 NORMAL,
@@ -453,6 +483,22 @@ impl Menu {
             };
             self.painter.icon(Icon::Pin, x, middle - 8.0, 16.0, color);
         }
+    }
+
+    fn draw_everywhere(&mut self, fonts: &mut Fonts, look: &Look) {
+        let row = self.matches.len();
+        let top = LIST + (row - self.first) as f32 * ROW;
+        let middle = top + ROW / 2.0;
+        let width = self.width - 2.0 * PADDING;
+        let painter = &mut self.painter;
+        if row == self.selected {
+            painter.rounded(PADDING, top, width, ROW, 8.0, look.highlight);
+        }
+        painter.icon(Icon::Search, PADDING + 14.0, middle - 8.0, 16.0, look.muted);
+        // The text comes last, where it may be cut off.
+        let text = format!("Szukaj wszędzie: „{}”", self.query.trim());
+        let (x, room) = (PADDING + 44.0, width - 52.0);
+        painter.text_within(fonts, &text, x, middle, NORMAL, TEXT, room);
     }
 
     fn draw_bar(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
@@ -551,8 +597,15 @@ mod tests {
         let index = menu.matches[0];
         assert_eq!(apps.list[index].entry.name, "Sieć");
         assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::Start(index)));
+        // After the matches comes the search everywhere.
+        menu.key(Key::Down, &apps.list);
+        assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::FindAll));
         menu.key(Key::Character('x'), &apps.list);
-        assert_eq!(menu.key(Key::Enter, &apps.list), None);
+        assert!(menu.matches.is_empty());
+        assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::FindAll));
+        let y = (LIST + ROW / 2.0) as i16;
+        assert_eq!(menu.click(60, y, &apps), Some(Action::FindAll));
+        assert_eq!(menu.app_at(60, y, &apps), None);
         for key in [Key::Up, Key::Down, Key::PageDown, Key::End, Key::PageUp] {
             menu.key(key, &apps.list);
         }
