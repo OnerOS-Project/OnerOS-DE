@@ -16,7 +16,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 - **Deleting means the trash**, the one other desktops use too (FreeDesktop.org Trash 1.0). On another disk it goes into the trash of that disk; if that is not possible, it fails and nothing is deleted. For good, things are deleted only from the trash, after a question.
 - An interrupted copy leaves no half files. A move to another disk deletes the original only after the copy is complete.
 - Files open with `xdg-open`.
-- The clipboard exchanges files and text with other applications (`text/uri-list`, `x-special/gnome-copied-files`).
+- The clipboard exchanges files and text with other applications (`text/uri-list`, `x-special/gnome-copied-files`, `application/x-kde-cutselection`). Tried in both directions with Nemo and `xclip`, not with a KDE program. Pasted text goes into the field that is being typed into, otherwise into a new file. What was copied is gone once the window it came from is closed; texts over 200 kB are not taken over.
 
 | Keys | |
 |---|---|

@@ -512,7 +512,36 @@ impl Browser {
         }
     }
 
+    /// The field that is being typed into.
+    fn typing(&mut self) -> Option<&mut Text> {
+        if self.question.is_some() {
+            return self.question.as_mut()?.text.as_mut();
+        }
+        let tab = &mut self.tabs[self.tab];
+        self.path.as_mut().or(tab.filter.as_mut())
+    }
+
     fn paste(&mut self, clip: Clip) {
+        let text = match &clip {
+            Clip::Text(text) => Some(text.clone()),
+            // Files are pasted into the folder, but not in the middle of typing.
+            Clip::Files { paths, .. } if self.path.is_some() || self.question.is_some() => {
+                paths.first().map(|path| path.display().to_string())
+            }
+            Clip::Files { .. } => None,
+        };
+        if let Some(text) = text
+            && let Some(field) = self.typing()
+        {
+            for letter in text.lines().next().unwrap_or_default().chars() {
+                field.key(Key::Character(letter));
+            }
+            return self.arrange();
+        }
+        // Not behind a question.
+        if self.question.is_some() {
+            return;
+        }
         let Some(folder) = self.now().folder().map(Path::to_owned) else {
             return;
         };
@@ -636,6 +665,10 @@ impl Browser {
     }
 
     fn key(&mut self, key: Key, held: Held, requests: &mut Vec<Request>) {
+        let named = self.question.as_ref().is_some_and(|q| q.text.is_some());
+        if key == Key::Command('v') && (named || self.path.is_some()) {
+            return requests.push(Request::Paste);
+        }
         if let Some(question) = &mut self.question {
             match question.key(key) {
                 Answer::Yes => self.agree(),

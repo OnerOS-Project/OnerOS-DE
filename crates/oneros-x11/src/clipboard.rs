@@ -17,9 +17,13 @@ x11rb::atom_manager! {
         CLIPBOARD,
         TARGETS,
         UTF8_STRING,
+        // The same text under other names.
+        PLAIN: b"text/plain;charset=utf-8",
         URIS: b"text/uri-list",
         // Files, and whether they were cut, as most file managers write it.
         GNOME: b"x-special/gnome-copied-files",
+        // What KDE writes beside `text/uri-list`: "1" for files that were cut.
+        KDE_CUT: b"application/x-kde-cutselection",
         _ONEROS_CLIP,
     }
 }
@@ -31,7 +35,7 @@ pub struct Clipboard {
     window: Window,
     atoms: Atoms,
     ours: Option<Clip>,
-    /// Files are asked for first, then text.
+    /// Files are asked for first, in both ways, then text.
     asked: Option<Atom>,
 }
 
@@ -50,6 +54,16 @@ fn read_files(text: &str) -> Option<Clip> {
     };
     let paths: Vec<PathBuf> = lines.filter_map(from_uri).collect();
     (!paths.is_empty()).then_some(Clip::Files { paths, cut })
+}
+
+/// Addresses of files, one in each line, as every other program writes it. What
+/// is no file, such as the address of a page, counts as text.
+fn read_uris(text: &str) -> Option<Clip> {
+    let lines = text.lines().filter(|line| !line.starts_with('#'));
+    let paths: Option<Vec<PathBuf>> = lines.map(from_uri).collect();
+    paths
+        .filter(|paths| !paths.is_empty())
+        .map(|paths| Clip::Files { paths, cut: false })
 }
 
 impl Clipboard {
@@ -106,15 +120,21 @@ impl Clipboard {
                 .reply()?;
             let text = String::from_utf8(reply.value).unwrap_or_default();
             if reply.bytes_after == 0 && reply.format == 8 {
-                if asked != self.atoms.GNOME {
-                    return Ok((!text.is_empty()).then_some(Clip::Text(text)));
-                }
-                if let Some(files) = read_files(&text) {
-                    return Ok(Some(files));
+                let clip = if asked == self.atoms.GNOME {
+                    read_files(&text)
+                } else if asked == self.atoms.URIS {
+                    read_uris(&text)
+                } else {
+                    (!text.is_empty()).then_some(Clip::Text(text))
+                };
+                if clip.is_some() {
+                    return Ok(clip);
                 }
             }
         }
         if asked == self.atoms.GNOME {
+            self.convert(conn, self.atoms.URIS)?;
+        } else if asked == self.atoms.URIS {
             self.convert(conn, self.atoms.UTF8_STRING)?;
         }
         Ok(None)
@@ -129,9 +149,13 @@ impl Clipboard {
         } else {
             e.property
         };
+        let is_text = [atoms.UTF8_STRING, atoms.PLAIN].contains(&e.target);
         let text = match &self.ours {
-            Some(Clip::Text(text)) if e.target == atoms.UTF8_STRING => Some(text.clone()),
-            Some(Clip::Files { paths, .. }) if e.target == atoms.UTF8_STRING => {
+            Some(Clip::Text(text)) if is_text => Some(text.clone()),
+            Some(Clip::Files { cut, .. }) if e.target == atoms.KDE_CUT => {
+                Some(u8::from(*cut).to_string())
+            }
+            Some(Clip::Files { paths, .. }) if is_text => {
                 let paths: Vec<_> = paths.iter().map(|p| p.display().to_string()).collect();
                 Some(paths.join("\n"))
             }
@@ -150,9 +174,9 @@ impl Clipboard {
             let data = text.as_bytes();
             conn.change_property8(replace, e.requestor, property, e.target, data)?;
         } else if e.target == atoms.TARGETS && self.ours.is_some() {
-            let mut targets = vec![atoms.TARGETS, atoms.UTF8_STRING];
+            let mut targets = vec![atoms.TARGETS, atoms.UTF8_STRING, atoms.PLAIN];
             if matches!(self.ours, Some(Clip::Files { .. })) {
-                targets.extend([atoms.GNOME, atoms.URIS]);
+                targets.extend([atoms.GNOME, atoms.URIS, atoms.KDE_CUT]);
             }
             let kind = AtomEnum::ATOM;
             conn.change_property32(replace, e.requestor, property, kind, &targets)?;
@@ -185,9 +209,21 @@ mod tests {
         let paths: Vec<PathBuf> = vec!["/a b/ż.txt".into(), "/c".into()];
         let text = format!("cut\n{}", write_uris(&paths, "\n"));
         assert_eq!(text, "cut\nfile:///a%20b/%C5%BC.txt\nfile:///c");
-        assert_eq!(read_files(&text), Some(Clip::Files { paths, cut: true }));
+        assert_eq!(
+            read_files(&text),
+            Some(Clip::Files {
+                paths: paths.clone(),
+                cut: true
+            })
+        );
         for text in ["", "copy", "move\nfile:///a", "copy\nhttp://a/b"] {
             assert_eq!(read_files(text), None, "{text}");
+        }
+        let cut = false;
+        let list = format!("# KDE\r\n{}\r\n", write_uris(&paths, "\r\n"));
+        assert_eq!(read_uris(&list), Some(Clip::Files { paths, cut }));
+        for text in ["", "https://example.org/a", "file:///a\nhttps://b/c"] {
+            assert_eq!(read_uris(text), None, "{text}");
         }
     }
 }

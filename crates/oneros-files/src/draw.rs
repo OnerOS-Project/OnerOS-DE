@@ -954,6 +954,32 @@ mod tests {
     }
 
     #[test]
+    fn text_is_pasted_where_one_types() {
+        let p = Playground::new("typed");
+        p.file("a", "");
+        let mut window = Window::new(&p, (800, 560));
+        let text = |text: &str| Input::Pasted(Clip::Text(text.to_owned()));
+        let mut requests = Vec::new();
+        window.key(Key::Command('l'));
+        window.key(Key::Command('u'));
+        window.browser.input(text("/usr\n/etc"), &mut requests);
+        assert_eq!(window.browser.path, Some(Text("/usr".to_owned())));
+        window.key(Key::Escape);
+        window.key(Key::Command('n'));
+        window.key(Key::Command('u'));
+        window.browser.input(text("Nowe"), &mut requests);
+        window.key(Key::Enter);
+        assert_eq!(window.names(), ["Nowe", "a"]);
+        window.type_text("x");
+        window.browser.input(text("yz"), &mut requests);
+        assert_eq!(window.browser.now().filter, Some(Text("xyz".to_owned())));
+        window.key(Key::Escape);
+        // Otherwise it becomes a file.
+        window.browser.input(text("treść"), &mut requests);
+        assert_eq!(window.names(), ["Nowe", "a", "Wklejony tekst.txt"]);
+    }
+
+    #[test]
     fn files_can_vanish() {
         let p = Playground::new("vanish");
         for name in ["a", "b", "c"] {
