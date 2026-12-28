@@ -1,12 +1,16 @@
 //! The action center: switches, volume and brightness, and a calendar below the
 //! clock.
 
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use chrono::{DateTime, Datelike as _, Days, Local, Months, NaiveDate, Weekday};
 use oneros_core::appearance::Appearance;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
-use crate::clock::{long_date, month_name};
+use crate::agenda::{Agenda, holiday, is_free};
+use crate::clock::{day_month, long_date, month_name};
 use crate::look::{Look, Place, SOFT, TEXT};
 use crate::menu::{Action, Key};
 use crate::preferences::Page;
@@ -18,6 +22,7 @@ const INNER: f32 = WIDTH - 2.0 * PADDING;
 pub const RADIUS: f32 = 14.0;
 const HEADER: f32 = 62.0;
 const GAP: f32 = 8.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Switches in a row, and their height.
 const COLUMNS: usize = 5;
 const TILE: f32 = 52.0;
@@ -27,6 +32,8 @@ const FACE: f32 = 72.0;
 /// From the top of the calendar to its days.
 const MONTH: f32 = 62.0;
 const DAY: f32 = (INNER - 16.0) / 7.0;
+/// The line with the events of a day.
+const NOTE: f32 = 26.0;
 /// Height of a week, also where there is little room.
 const WEEK: (f32, f32) = (32.0, 27.0);
 const CARD: f32 = 10.0;
@@ -46,6 +53,8 @@ enum Control {
     Month,
     Later,
     Day(NaiveDate),
+    /// The events of the chosen day.
+    Note,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +148,8 @@ pub struct Quick {
     /// First day of the month on display, if the calendar is open.
     month: Option<NaiveDate>,
     selected: Option<NaiveDate>,
+    agenda: Rc<Agenda>,
+    clicked: Option<(Instant, i16, i16)>,
 }
 
 /// The day at the top left of a month: a Monday.
@@ -154,7 +165,7 @@ impl Quick {
         mut state: State,
         switches: Vec<Switch>,
         appearance: Appearance,
-        today: NaiveDate,
+        (today, agenda): (NaiveDate, Rc<Agenda>),
         sample: bool,
     ) -> Option<Self> {
         let mut samples = Vec::new();
@@ -182,6 +193,8 @@ impl Quick {
             today,
             month: None,
             selected: None,
+            agenda,
+            clicked: None,
         };
         quick.fit()?;
         Some(quick)
@@ -200,7 +213,7 @@ impl Quick {
 
     /// With the calendar open the sliders make room where there is little.
     fn is_tight(&self) -> bool {
-        let rest = 2.0 * (SLIDER + GAP) + FACE + MONTH + 6.0 * WEEK.0 + 8.0 + PADDING;
+        let rest = 2.0 * (SLIDER + GAP) + FACE + MONTH + 6.0 * WEEK.0 + NOTE + 8.0 + PADDING;
         self.month.is_some() && self.room < SLIDERS + rest
     }
 
@@ -229,7 +242,9 @@ impl Quick {
 
     /// Height of the clock's card.
     fn card(&self) -> f32 {
-        let calendar = self.month.map_or(0.0, |_| MONTH + 6.0 * self.week() + 8.0);
+        let calendar = self
+            .month
+            .map_or(0.0, |_| MONTH + 6.0 * self.week() + NOTE + 8.0);
         FACE + calendar
     }
 
@@ -272,6 +287,11 @@ impl Quick {
                 let y = top + MONTH + (index / 7) as f32 * self.week();
                 list.push((Control::Day(day), Place::new(x, y, DAY, self.week())));
             }
+            let y = top + MONTH + 6.0 * self.week() + 4.0;
+            list.push((
+                Control::Note,
+                Place::new(PADDING + 6.0, y, INNER - 12.0, NOTE),
+            ));
         }
         list
     }
@@ -338,11 +358,23 @@ impl Quick {
     }
 
     pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
+        // The first of two clicks on the clock may have moved everything.
+        let now = Instant::now();
+        let before = self.clicked.take();
+        let twice = before.is_some_and(|(then, a, b)| {
+            now - then <= DOUBLE_CLICK && a.abs_diff(x) < 5 && b.abs_diff(y) < 5
+        });
+        if twice {
+            return Some(Action::Calendar(self.chosen()));
+        }
         let (control, _) = self.at(x, y)?;
         if let Control::Track(slider) = control {
             self.holding = Some(slider);
             self.slide(slider, x);
             return Some(Action::Redraw);
+        }
+        if matches!(control, Control::Clock | Control::Day(_)) {
+            self.clicked = Some((now, x, y));
         }
         self.activate(control)
     }
@@ -394,7 +426,6 @@ impl Quick {
                     None => self.today.with_day(1),
                 };
                 self.month = month;
-                self.selected = None;
                 self.fit()?;
                 return Some(Action::Resize);
             }
@@ -405,6 +436,7 @@ impl Quick {
                 self.selected = None;
             }
             Control::Day(day) => self.select(day),
+            Control::Note => return Some(Action::Calendar(self.chosen())),
         }
         Some(Action::Redraw)
     }
@@ -426,6 +458,11 @@ impl Quick {
         self.selected = Some(day);
         self.month = day.with_day(1);
         self.current = Some(Control::Day(day));
+    }
+
+    /// The day that the line below the calendar is about.
+    fn chosen(&self) -> NaiveDate {
+        self.selected.unwrap_or(self.today)
     }
 
     pub fn scroll(&mut self, up: bool) -> Option<Action> {
@@ -553,6 +590,7 @@ impl Quick {
                 Control::Mute | Control::Track(_) => {}
                 Control::Clock => self.draw_clock(fonts, look, now, place),
                 Control::Day(day) => self.draw_day(fonts, look, day, place),
+                Control::Note => self.draw_note(fonts, look, place),
                 Control::Earlier | Control::Month | Control::Later => {
                     self.draw_month(fonts, look, control, place);
                 }
@@ -659,6 +697,24 @@ impl Quick {
         painter.icon(icon, x + w - 30.0, y + h / 2.0 - 8.0, 16.0, SOFT);
     }
 
+    fn draw_note(&mut self, fonts: &mut Fonts, look: &Look, place: Place) {
+        let Place { x, y, w, h } = place;
+        let day = self.chosen();
+        let mut entries: Vec<String> = holiday(day).map(str::to_owned).into_iter().collect();
+        entries.extend(self.agenda.on(day).iter().map(|event| event.line()));
+        let text = if entries.is_empty() {
+            format!("{}: brak wpisów", day_month(day))
+        } else {
+            format!("{}: {}", day_month(day), entries.join(", "))
+        };
+        let (painter, middle) = (&mut self.painter, y + h / 2.0);
+        if self.current == Some(Control::Note) {
+            painter.rounded(x, y, w, h, 7.0, look.line);
+        }
+        painter.text_within(fonts, &text, x + 8.0, middle, SMALL, SOFT, w - 36.0);
+        painter.icon(Icon::Right, x + w - 19.0, middle - 6.0, 12.0, SOFT);
+    }
+
     fn draw_month(&mut self, fonts: &mut Fonts, look: &Look, control: Control, place: Place) {
         let Place { x, y, w, h } = place;
         let (center, middle) = (x + w / 2.0, y + h / 2.0);
@@ -684,7 +740,7 @@ impl Quick {
         let (left, top) = (center - size / 2.0, middle - size / 2.0);
         let painter = &mut self.painter;
         let inside = self.month.is_some_and(|m| m.month() == day.month());
-        let weekend = day.weekday().num_days_from_monday() > 4;
+        let weekend = day.weekday() == Weekday::Sat || is_free(day);
         let (mut color, mut style) = match (inside, weekend) {
             (false, _) => (look.muted, NORMAL),
             (_, true) => (look.accent, NORMAL),
@@ -701,6 +757,9 @@ impl Quick {
         }
         let text = day.day().to_string();
         painter.centered(fonts, &text, center, middle, style, color);
+        if self.agenda.has(day) {
+            painter.rounded(center - 2.0, middle + 8.0, 4.0, 4.0, 2.0, color);
+        }
     }
 }
 
@@ -745,8 +804,21 @@ mod tests {
         };
         let switches = TOGGLES.map(|t| Switch::new(t, on(t), !own_computer));
         let (switches, look) = (switches.to_vec(), Appearance::default());
+        let mut agenda = Agenda::default();
+        let event = crate::agenda::Event::new("Zakupy", date(2026, 12, 29));
+        agenda.add(event).unwrap();
+        let agenda = Rc::new(agenda);
         let today = date(2026, 12, 27);
-        Quick::new(1.0, room, state, switches, look, today, !own_computer).unwrap()
+        Quick::new(
+            1.0,
+            room,
+            state,
+            switches,
+            look,
+            (today, agenda),
+            !own_computer,
+        )
+        .unwrap()
     }
 
     fn quick(own_computer: bool, volume: bool) -> Quick {
@@ -781,6 +853,7 @@ mod tests {
             let mut quick = with_room(own, volume, room);
             for open in [false, true] {
                 assert_eq!(quick.month.is_some(), open);
+                quick.clicked = None;
                 let controls = quick.controls();
                 for control in TOGGLES.map(switch).into_iter().chain([Control::Settings]) {
                     assert!(controls.iter().any(|c| c.0 == control), "{control:?}");
@@ -820,6 +893,25 @@ mod tests {
         assert_eq!(click(&mut quick, Control::Mute), Some(Action::SetMuted));
         let settings = click(&mut quick, Control::Settings);
         assert_eq!(settings, Some(Action::Settings(Page::Look)));
+    }
+
+    #[test]
+    fn two_clicks_open_the_calendar() {
+        for room in [740.0, 548.0] {
+            let mut quick = with_room(true, true, room);
+            let (x, y) = center(&quick, Control::Clock);
+            assert_eq!(quick.click(x, y), Some(Action::Resize));
+            let today = date(2026, 12, 27);
+            assert_eq!(quick.click(x, y), Some(Action::Calendar(today)));
+            let day = date(2026, 12, 29);
+            let (x, y) = center(&quick, Control::Day(day));
+            assert_eq!(quick.click(x, y), Some(Action::Redraw));
+            assert_eq!(quick.click(x, y), Some(Action::Calendar(day)));
+            assert_eq!(
+                click(&mut quick, Control::Note),
+                Some(Action::Calendar(day))
+            );
+        }
     }
 
     #[test]
@@ -894,7 +986,8 @@ mod tests {
         assert_eq!(seen[0], Control::Screenshot);
         assert_eq!(seen[10], Control::Settings);
         assert_eq!(seen[18], Control::Day(date(2026, 12, 1)));
-        assert_eq!(seen[19], Control::Screenshot);
+        assert_eq!(seen[19], Control::Note);
+        assert_eq!(seen[20], Control::Screenshot);
         assert_eq!(quick.key(Key::Escape), Some(Action::Close));
     }
 }

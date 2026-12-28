@@ -13,6 +13,7 @@
 //! snapping = on
 //! night-light = off
 //! do-not-disturb = off
+//! animations = on
 //! ```
 
 use std::fmt;
@@ -91,6 +92,8 @@ pub struct Appearance {
     pub night_light: bool,
     /// Whether reminders stay silent.
     pub do_not_disturb: bool,
+    /// Whether changes may be shown in several steps.
+    pub animations: bool,
 }
 
 impl Default for Appearance {
@@ -106,6 +109,7 @@ impl Default for Appearance {
             snapping: true,
             night_light: false,
             do_not_disturb: false,
+            animations: true,
         }
     }
 }
@@ -188,7 +192,7 @@ impl Appearance {
                         _ => return Err(error("switcher is workspace or all".to_owned())),
                     };
                 }
-                "snapping" | "night-light" | "do-not-disturb" => {
+                "snapping" | "night-light" | "do-not-disturb" | "animations" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -197,7 +201,8 @@ impl Appearance {
                     match key {
                         "snapping" => appearance.snapping = on,
                         "night-light" => appearance.night_light = on,
-                        _ => appearance.do_not_disturb = on,
+                        "do-not-disturb" => appearance.do_not_disturb = on,
+                        _ => appearance.animations = on,
                     }
                 }
                 _ => return Err(error(format!("unknown setting '{key}'"))),
@@ -270,6 +275,7 @@ impl Appearance {
             ("snapping", self.snapping),
             ("night-light", self.night_light),
             ("do-not-disturb", self.do_not_disturb),
+            ("animations", self.animations),
         ] {
             settings.push((name, if on { "on" } else { "off" }.to_owned()));
         }
@@ -410,6 +416,7 @@ mod tests {
         look.snapping = false;
         look.night_light = true;
         look.do_not_disturb = true;
+        look.animations = false;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

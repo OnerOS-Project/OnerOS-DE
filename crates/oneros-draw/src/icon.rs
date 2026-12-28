@@ -39,6 +39,7 @@ pub enum Icon {
     Palette,
     Picture,
     Pin,
+    Plus,
     Power,
     Quiet,
     Restart,
@@ -98,6 +99,7 @@ impl Icon {
         Self::Palette,
         Self::Picture,
         Self::Pin,
+        Self::Plus,
         Self::Power,
         Self::Quiet,
         Self::Restart,
@@ -126,6 +128,7 @@ impl Icon {
     /// centre and radius.
     fn data(self) -> (&'static str, &'static [Circle]) {
         match self {
+            Self::Plus => ("M12 5v14M5 12h14", &[]),
             Self::Airplane => (
                 "M12 3c1 0 1.5 1 1.5 3v3l7 4v2l-7 -2v4l2.5 2v1.5l-4 -1l-4 1v-1.5l2.5 -2v-4l-7 2v-2l7 -4v-3c0 -2 0.5 -3 1.5 -3z",
                 &[],

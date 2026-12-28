@@ -1,6 +1,7 @@
 //! The start menu: filter, categories, applications, quick launch, account and
 //! power.
 
+use chrono::NaiveDate;
 use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
@@ -76,6 +77,8 @@ pub enum Action {
     /// Switch something of the action center, which knows the new state.
     Switch(Toggle),
     Screenshot,
+    /// Open the calendar at a day.
+    Calendar(NaiveDate),
     /// The surface has another size now.
     Resize,
     Power(Power),

@@ -56,10 +56,18 @@ pub fn month_name(date: NaiveDate) -> &'static str {
     MONTH_NAMES[date.month0() as usize]
 }
 
+pub fn weekday_name(date: NaiveDate) -> &'static str {
+    LONG_DAYS[date.weekday().num_days_from_monday() as usize]
+}
+
+/// A date without the year, such as 29 grudnia.
+pub fn day_month(date: NaiveDate) -> String {
+    format!("{} {}", date.day(), MONTHS[date.month0() as usize])
+}
+
 pub fn long_date(date: NaiveDate) -> String {
-    let day = LONG_DAYS[date.weekday().num_days_from_monday() as usize];
-    let month = MONTHS[date.month0() as usize];
-    format!("{day}, {} {month} {}", date.day(), date.year())
+    let (day, month) = (weekday_name(date), day_month(date));
+    format!("{day}, {month} {}", date.year())
 }
 
 fn text<Tz: TimeZone>(now: &DateTime<Tz>) -> Clock {

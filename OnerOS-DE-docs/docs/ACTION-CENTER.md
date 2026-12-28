@@ -17,11 +17,11 @@ A click on the status icons or the clock opens it, on X11 only:
 | Power saving | The profile `power-saver` of power-profiles-daemon, through `busctl` | The daemon runs |
 | Screen casting | Starts `gnome-network-displays` | It is installed |
 | Rotation | Turns the screen by a quarter through RandR, and back | The driver can |
-| Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for the reminders of a calendar | None |
+| Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for the reminders of the calendar | None |
 | Settings | Opens the settings | None |
 | Volume and mute | `wpctl` (PipeWire) | Its server can be reached |
 | Brightness | `/sys/class/backlight`, changed through logind | A built-in screen |
-| Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today | None |
+| Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today. Days with events have a dot, and a line below names those of the chosen day. A double click on the clock or a day, or a click on that line, opens the [calendar](PANEL-AND-DOCK.md) | None |
 
 - What is missing is shown muted and says so in the line below the title.
 - A session that runs in a window must not change the computer below it. There every switch and slider can be tried, but those of the computer change nothing; the line below the title says that it is a preview.

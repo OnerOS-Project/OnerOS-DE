@@ -46,6 +46,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-038 | Settings | One window of our own with pages, inside the panel's process; it replaces Personalization |
 | D-039 | Start menu | Categories in one row that scrolls; account and power behind two buttons, with a question |
 | D-040 | Content of windows | The server keeps it for all windows but fullscreen ones; no compositing manager |
+| D-041 | Calendar | A window of the shell process; events in an iCalendar file |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -228,6 +229,12 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** Pictures of covered windows were old or missing, and a dragged window had only an outline to show its place.
 **Decision:** `oneros-wm` redirects frames with Composite in automatic mode. The server keeps their content and shows it itself, so D-016 stands.
 **Consequences:** Pictures are current without polling. The server needs memory for every shown window, about 4 MB for one that fills 1280 by 800. Fullscreen windows are left out, so that games and films draw directly. The effect on speed with hardware acceleration has not been measured.
+
+### D-041: Calendar (2026-12-28)
+
+**Context:** The clock leads to a calendar with events, and reminders have to come while no window is open.
+**Decision:** The calendar is a window of `oneros-panel`, like the settings (D-038). Events are kept in one iCalendar file.
+**Consequences:** The timer of the clock, which wakes once a minute anyway, also looks for reminders, so no further process is needed. Other programs can read the events. A fault in the calendar affects the panel, which the session manager restarts. There is no synchronization with other computers.
 
 ## Proposals requiring validation
 

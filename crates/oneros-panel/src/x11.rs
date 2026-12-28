@@ -1,5 +1,6 @@
 //! The panel, dock and start menu as X11 windows.
 
+mod calendar;
 mod desktop;
 mod preferences;
 mod screen;
@@ -31,7 +32,9 @@ use x11rb::wrapper::ConnectionExt as _;
 use xkeysym::Keysym;
 
 use crate::Result;
+use crate::agenda::Agenda;
 use crate::apps::{self, Apps};
+use crate::calendar::{Calendar, Reminder};
 use crate::capture::Capture;
 use crate::clock::MinuteTimer;
 use crate::context::{self, Context, Notice};
@@ -263,6 +266,8 @@ struct Deadlines {
     icons: Option<Instant>,
     /// Show what is being switched.
     switcher: Option<Instant>,
+    /// Show the next step of a changing layout.
+    frame: Option<Instant>,
 }
 
 impl Deadlines {
@@ -273,6 +278,7 @@ impl Deadlines {
             self.screenshot,
             self.icons,
             self.switcher,
+            self.frame,
         ]
         .into_iter()
         .flatten()
@@ -322,6 +328,13 @@ struct Shell {
     previews: Option<(Window, Previews)>,
     switcher: Option<(Window, Switcher)>,
     preferences: Option<(Window, Preferences)>,
+    calendar: Option<(Window, Calendar)>,
+    /// Whether it has to be drawn.
+    calendar_changed: bool,
+    agenda: Rc<Agenda>,
+    reminder: Option<(Window, Reminder)>,
+    /// When events were last looked through for reminders.
+    reminded: Option<chrono::NaiveDateTime>,
     /// Whether the screen has the warm colours of the night light.
     warm: bool,
     /// Last click on the number of the current workspace.
@@ -351,6 +364,7 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     shell.conn.map_window(shell.panel_window)?;
     shell.conn.map_window(shell.dock_window)?;
     shell.read_desktop()?;
+    shell.on_minute()?;
     eprintln!(
         "oneros-panel: ready, font {}, {} applications",
         shell.fonts.family(),
@@ -405,6 +419,7 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
             if matches!(&shell.popup, Some(p) if matches!(p.menu, Content::Quick(_))) {
                 shell.show_menu()?;
             }
+            shell.on_minute()?;
         }
     }
 }
@@ -534,6 +549,11 @@ impl Shell {
             previews: None,
             switcher: None,
             preferences: None,
+            calendar: None,
+            calendar_changed: false,
+            agenda: Rc::new(Agenda::new(oneros_core::settings::calendar())),
+            reminder: None,
+            reminded: None,
             warm: false,
             workspace_click: None,
             deadlines: Deadlines::default(),
@@ -620,6 +640,10 @@ impl Shell {
         if let Some((_, view)) = &mut self.preferences {
             view.appearance = self.appearance.clone();
         }
+        if let Some((_, view)) = &mut self.calendar {
+            view.appearance = self.appearance.clone();
+        }
+        self.show_calendar()?;
         self.show_settings()
     }
 
@@ -705,6 +729,9 @@ impl Shell {
     // Events
 
     fn handle(&mut self, event: &Event, changes: &mut Changes) -> Result<()> {
+        if self.calendar_event(event)? {
+            return Ok(());
+        }
         match event {
             Event::Expose(e) => {
                 let area = Area {
@@ -910,6 +937,12 @@ impl Shell {
         }
         if due(&mut self.deadlines.switcher) {
             self.show_switcher()?;
+        }
+        if self.calendar_changed {
+            self.show_calendar()?;
+        }
+        if due(&mut self.deadlines.frame) {
+            self.show_frame()?;
         }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
@@ -1192,6 +1225,9 @@ impl Shell {
     fn start(&mut self, app: usize) -> Result<()> {
         if self.apps.list[app].entry.id == apps::SETTINGS {
             return self.open_settings(Page::Look);
+        }
+        if self.apps.list[app].entry.id == apps::CALENDAR {
+            return self.open_calendar(Self::today());
         }
         match self.apps.words(&self.apps.list[app].entry) {
             Some(words) => self.launch(words),
@@ -1492,7 +1528,16 @@ impl Shell {
         let look = self.appearance.clone();
         let ((_, room), top) = self.space_below();
         let today = chrono::Local::now().date_naive();
-        let quick = Quick::new(self.scale, room, state, switches, look, today, guest);
+        let agenda = self.agenda.clone();
+        let quick = Quick::new(
+            self.scale,
+            room,
+            state,
+            switches,
+            look,
+            (today, agenda),
+            guest,
+        );
         let Some(quick) = quick else {
             return Ok(());
         };
@@ -1850,6 +1895,7 @@ impl Shell {
                 self.deadlines.screenshot = Some(Instant::now() + SETTLE);
                 Ok(())
             }
+            Action::Calendar(day) => self.open_calendar(day),
             Action::Resize => self.resize_menu(),
             Action::Power(power) => {
                 self.close_menu()?;
@@ -1962,7 +2008,7 @@ impl Shell {
         let mut tasks = Vec::new();
         for window in read(self.root, self.atoms._NET_CLIENT_LIST)? {
             // Our own window tells us more already.
-            if !self.tasks.iter().any(|task| task.window == window) && !self.is_settings(window) {
+            if !self.tasks.iter().any(|task| task.window == window) && !self.is_own(window) {
                 let events = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
                 let watch = ChangeWindowAttributesAux::new().event_mask(events);
                 self.conn

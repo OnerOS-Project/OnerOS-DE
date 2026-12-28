@@ -4,7 +4,9 @@
 //!
 //! Only X11 is supported so far. See `OnerOS-DE-docs/docs/PANEL-AND-DOCK.md`.
 
+mod agenda;
 mod apps;
+mod calendar;
 mod capture;
 mod categories;
 mod clock;

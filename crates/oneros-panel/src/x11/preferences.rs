@@ -20,29 +20,25 @@ impl Shell {
         self.preferences.as_ref().is_some_and(|p| p.0 == window)
     }
 
-    /// Show a page, in the window that is open or in a new one.
-    pub(super) fn open_settings(&mut self, page: Page) -> Result<()> {
-        self.close_menu()?;
-        if let Some((window, view)) = &mut self.preferences {
-            view.show(page);
-            let window = *window;
-            self.show_settings()?;
-            return self.bring(window, x11rb::CURRENT_TIME);
-        }
+    /// The size for a new window, as far as it fits between panel and dock.
+    pub(super) fn window_size(&self, wanted: (f32, f32)) -> (u32, u32) {
         let gaps = 2 * self.pixels(dock::GAP) + self.pixels(TITLE);
         let height = (self.dock_area.y as u32).saturating_sub(self.view.size().1 + gaps);
         let width = self.screen.0.saturating_sub(2 * self.pixels(dock::GAP));
-        let size = (
-            self.pixels(preferences::SIZE.0).min(width).max(1),
-            self.pixels(preferences::SIZE.1).min(height).max(1),
-        );
-        let state = State::read(is_nested() || self.session.is_none());
-        let look = self.appearance.clone();
-        let Some(mut view) = Preferences::new(self.scale, size, page, look, state) else {
-            return Ok(());
-        };
-        view.draw(&mut self.fonts);
+        (
+            self.pixels(wanted.0).min(width).max(1),
+            self.pixels(wanted.1).min(height).max(1),
+        )
+    }
 
+    /// Open a window that the window manager treats like those of applications.
+    pub(super) fn open_window(
+        &self,
+        class: &str,
+        title: &str,
+        area: Area,
+        least: (f32, f32),
+    ) -> Result<Window> {
         let events = EventMask::EXPOSURE
             | EventMask::BUTTON_PRESS
             | EventMask::BUTTON_RELEASE
@@ -53,9 +49,8 @@ impl Shell {
             | EventMask::PROPERTY_CHANGE;
         let conn = &self.conn;
         let window = window(conn, self.root, events, false)?;
-        let area = whole(view.picture());
         self.place(window, area)?;
-        let class = format!("{SETTINGS}\0{SETTINGS}\0");
+        let class = format!("{class}\0{class}\0");
         let (replace, string) = (PropMode::REPLACE, AtomEnum::STRING);
         conn.change_property8(
             replace,
@@ -66,13 +61,13 @@ impl Shell {
         )?;
         let (name, utf8) = (self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING);
         for (property, kind) in [(name, utf8), (AtomEnum::WM_NAME.into(), string.into())] {
-            conn.change_property8(replace, window, property, kind, b"Ustawienia")?;
+            conn.change_property8(replace, window, property, kind, title.as_bytes())?;
         }
         let (protocols, close) = (self.atoms.WM_PROTOCOLS, self.atoms.WM_DELETE_WINDOW);
         conn.change_property32(replace, window, protocols, AtomEnum::ATOM, &[close])?;
         let least = (
-            self.pixels(preferences::LEAST.0).min(size.0),
-            self.pixels(preferences::LEAST.1).min(size.1),
+            self.pixels(least.0).min(area.width),
+            self.pixels(least.1).min(area.height),
         );
         WmSizeHints {
             min_size: Some((least.0 as i32, least.1 as i32)),
@@ -80,6 +75,28 @@ impl Shell {
         }
         .set_normal_hints(conn, window)?;
         conn.map_window(window)?;
+        Ok(window)
+    }
+
+    /// Show a page, in the window that is open or in a new one.
+    pub(super) fn open_settings(&mut self, page: Page) -> Result<()> {
+        self.close_menu()?;
+        if let Some((window, view)) = &mut self.preferences {
+            view.show(page);
+            let window = *window;
+            self.show_settings()?;
+            return self.bring(window, x11rb::CURRENT_TIME);
+        }
+        let size = self.window_size(preferences::SIZE);
+        let state = State::read(is_nested() || self.session.is_none());
+        let look = self.appearance.clone();
+        let Some(mut view) = Preferences::new(self.scale, size, page, look, state) else {
+            return Ok(());
+        };
+        view.draw(&mut self.fonts);
+
+        let area = whole(view.picture());
+        let window = self.open_window(SETTINGS, "Ustawienia", area, preferences::LEAST)?;
         self.preferences = Some((window, view));
         Ok(())
     }

@@ -20,6 +20,7 @@ use crate::pictures::Pictures;
 pub const MAX_PINS: usize = 5;
 /// Our own window with the settings, by this name and class.
 pub const SETTINGS: &str = "oneros-settings";
+pub const CALENDAR: &str = "oneros-calendar";
 const MAX_ENTRY: u64 = 256 * 1024;
 /// Pixels of a picture from an icon theme, enough for a double scale.
 const PICTURE: u32 = 64;
@@ -92,6 +93,7 @@ pub fn icon(entry: &Entry) -> Option<Icon> {
         ("FileManager", Icon::Files),
         ("WebBrowser", Icon::Web),
         ("Email", Icon::Mail),
+        ("Calendar", Icon::Calendar),
         ("TerminalEmulator", Icon::Terminal),
         ("IDE", Icon::Code),
         ("Development", Icon::Code),
@@ -198,7 +200,15 @@ impl Apps {
                 ..Entry::default()
             });
         }
-        // There is no such program: the shell opens the window itself.
+        // There are no such programs: the shell opens the windows itself.
+        found.push(Entry {
+            id: CALENDAR.to_owned(),
+            name: "Kalendarz".to_owned(),
+            comment: "Dni, wydarzenia i przypomnienia".to_owned(),
+            command: vec![CALENDAR.to_owned()],
+            categories: vec!["Office".to_owned(), "Calendar".to_owned()],
+            ..Entry::default()
+        });
         found.push(Entry {
             id: SETTINGS.to_owned(),
             name: "Ustawienia".to_owned(),

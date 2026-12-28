@@ -22,13 +22,23 @@ pub(crate) fn base_directory(variable: &str, default: &str) -> Option<PathBuf> {
     set(variable).or_else(|| Some(set("HOME")?.join(default)))
 }
 
+/// Where programs keep data of the user.
+fn data_home() -> Option<PathBuf> {
+    base_directory("XDG_DATA_HOME", ".local/share")
+}
+
+/// Where our events are kept.
+pub fn calendar() -> Option<PathBuf> {
+    Some(data_home()?.join("oneros/calendar.ics"))
+}
+
 /// Directories with data of applications, such as icons, the most important
 /// first.
 pub fn data_directories() -> Vec<PathBuf> {
     let system = std::env::var_os("XDG_DATA_DIRS")
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    base_directory("XDG_DATA_HOME", ".local/share")
+    data_home()
         .into_iter()
         .chain(std::env::split_paths(&system))
         .filter(|path| path.is_absolute())

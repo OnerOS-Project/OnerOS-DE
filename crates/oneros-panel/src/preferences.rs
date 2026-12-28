@@ -166,6 +166,7 @@ impl Choice {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Switch {
+    Animations,
     Snapping,
     Muted,
     Wifi,
@@ -332,10 +333,15 @@ impl Preferences {
             Page::Look => {
                 let hint = "Zwykły działa szybciej na starszych komputerach.";
                 let style = Row::Cards("Styl", hint, Choice::Style);
+                let animations = Row::Switch(
+                    "Animacje",
+                    "Krótkie, przy zmianie układu.",
+                    Switch::Animations,
+                );
                 let frames = Row::Cards("Ramka", "", Choice::Frames);
                 let glass = Row::Slider("Ilość Glass", Slider::Glass);
                 vec![
-                    group(None, vec![style, glass]),
+                    group(None, vec![style, glass, animations]),
                     group(Some("Motyw"), vec![Row::Accents]),
                     group(Some("Okna"), vec![frames]),
                 ]
@@ -571,6 +577,9 @@ impl Preferences {
                 WALLPAPERS[at].0.clone_into(&mut self.appearance.wallpaper);
             }
             Control::Option(choice, option) => choice.choose(&mut self.appearance, option),
+            Control::Switch(Switch::Animations) => {
+                self.appearance.animations = !self.appearance.animations;
+            }
             Control::Switch(Switch::Snapping) => {
                 self.appearance.snapping = !self.appearance.snapping;
             }
@@ -926,6 +935,7 @@ impl Preferences {
             }
             Control::Switch(switch) => {
                 let on = match switch {
+                    Switch::Animations => self.appearance.animations,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),
