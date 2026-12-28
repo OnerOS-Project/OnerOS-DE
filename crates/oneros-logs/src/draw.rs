@@ -5,7 +5,7 @@ use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, STRONG, TextStyle};
 use oneros_ui::controls::{SMALL, Touch, WARNING as ERROR};
 use oneros_ui::look::{SOFT, TEXT};
-use oneros_ui::parts::{GROUND, Tool, field, side_row, tool};
+use oneros_ui::parts::{Tool, field, side_row, tool};
 use oneros_ui::{Look, Place};
 
 use crate::record::{Level, Record};
@@ -130,12 +130,12 @@ impl Viewer {
     pub fn paint(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, height) = self.size;
         self.spots.clear();
-        painter.fill(0.0, 0.0, width, height, GROUND);
+        painter.clear(0.0, 0.0, width, height);
         self.paint_entries(painter, fonts, look);
         self.paint_columns(painter, fonts, look);
         self.paint_details(painter, fonts, look);
         self.paint_side(painter, fonts, look);
-        painter.fill(0.0, 0.0, width, HEAD, look.solid);
+        look.cover(painter, Place::new(0.0, 0.0, width, HEAD));
         painter.fill(0.0, HEAD - 1.0, width, 1.0, look.line);
         self.paint_tools(painter, fonts, look);
         self.paint_foot(painter, fonts, look);
@@ -167,7 +167,7 @@ impl Viewer {
                 right -= width;
                 spots.push((text, priority, Place::new(right, top, width, height)));
             }
-            painter.rounded(right, top, end - right, height, 8.0, GROUND);
+            painter.rounded(right, top, end - right, height, 8.0, look.well);
             painter.outline(right, top, end - right, height, 8.0, look.line);
             for (text, priority, place) in spots {
                 let control = Control::Priority(priority);
@@ -205,7 +205,7 @@ impl Viewer {
 
     fn paint_side(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (side, bottom) = (self.side(), self.size.1 - FOOT);
-        painter.fill(0.0, HEAD, side, bottom - HEAD, look.solid);
+        look.cover(painter, Place::new(0.0, HEAD, side, bottom - HEAD));
         painter.fill(side - 1.0, HEAD, 1.0, bottom - HEAD, look.line);
         let title = TextStyle::strong(12.0);
         let mut rows = Vec::new();
@@ -251,7 +251,7 @@ impl Viewer {
     fn paint_columns(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let list = self.list();
         let middle = HEAD + COLUMNS / 2.0;
-        painter.fill(list.x, HEAD, list.w, COLUMNS, GROUND);
+        painter.clear(list.x, HEAD, list.w, COLUMNS);
         painter.fill(list.x, HEAD + COLUMNS - 1.0, list.w, 1.0, look.line);
         let (time, source) = self.widths();
         let left = list.x + 34.0;
@@ -315,7 +315,7 @@ impl Viewer {
             painter.fill(x, y, w, h, look.raised);
             painter.fill(x, y, 3.0, h, look.accent);
         } else if self.hover == Some(Control::Entry(at)) {
-            painter.fill(x, y, w, h, look.solid);
+            painter.fill(x, y, w, h, look.side);
         }
         let line = Ink {
             color: TEXT,
@@ -355,7 +355,7 @@ impl Viewer {
         };
         let (list, height) = (self.list(), self.details());
         let (x, y) = (list.x, list.y + list.h);
-        painter.fill(x, y, list.w, height, look.solid);
+        look.cover(painter, Place::new(x, y, list.w, height));
         painter.fill(x, y, list.w, 1.0, look.line);
         let (left, room) = (x + 16.0, list.w - 32.0);
         let title = about(record);
@@ -393,7 +393,7 @@ impl Viewer {
 
     fn paint_foot(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, y) = (self.size.0, self.size.1 - FOOT);
-        painter.fill(0.0, y, width, FOOT, look.solid);
+        look.cover(painter, Place::new(0.0, y, width, FOOT));
         painter.fill(0.0, y, width, 1.0, look.line);
         let middle = y + FOOT / 2.0 + 0.5;
         let mut right = width - 14.0;

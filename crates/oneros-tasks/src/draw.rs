@@ -6,7 +6,7 @@ use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, STRONG, TextStyle};
 use oneros_ui::controls::{SMALL, Touch, button};
 use oneros_ui::look::{SOFT, TEXT};
-use oneros_ui::parts::{GROUND, Tool, field, tool};
+use oneros_ui::parts::{Tool, field, tool};
 use oneros_ui::{Look, Place};
 
 use crate::manager::{Control, Manager};
@@ -217,20 +217,20 @@ impl Manager {
     pub fn paint(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, height) = self.size;
         self.spots.clear();
-        painter.fill(0.0, 0.0, width, height, GROUND);
+        painter.clear(0.0, 0.0, width, height);
         if self.view == View::Resources {
             self.paint_resources(painter, fonts, look);
         } else {
             self.paint_rows(painter, fonts, look);
             // Covers rows that are scrolled half away.
-            painter.fill(0.0, 0.0, width, self.top(), GROUND);
+            painter.clear(0.0, 0.0, width, self.top());
             if self.has_tiles() {
                 self.paint_tiles(painter, fonts, look);
             }
             self.paint_columns(painter, fonts, look);
             self.paint_actions(painter, fonts, look);
         }
-        painter.fill(0.0, 0.0, width, HEAD, look.solid);
+        look.cover(painter, Place::new(0.0, 0.0, width, HEAD));
         painter.fill(0.0, HEAD - 1.0, width, 1.0, look.line);
         self.paint_tools(painter, fonts, look);
         self.paint_foot(painter, fonts, look);
@@ -385,7 +385,7 @@ impl Manager {
             let control = Control::Resource(resource);
             let touch = self.touch(control);
             let Place { x, y, w, h } = place;
-            painter.rounded(x, y, w, h, 10.0, look.solid);
+            painter.rounded(x, y, w, h, 10.0, look.side);
             let line = if touch.hover || touch.focus {
                 look.accent.into()
             } else {
@@ -506,7 +506,7 @@ impl Manager {
         if self.selected == Some(id) {
             painter.fill(x, y, w, h, look.raised);
         } else if matches!(self.hover, Some(Control::Row(at) | Control::Branch(at)) if at == id) {
-            painter.fill(x, y, w, h, look.solid);
+            painter.fill(x, y, w, h, look.side);
         }
         let line = Ink {
             color: TEXT,
@@ -610,7 +610,7 @@ impl Manager {
 
     fn paint_actions(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, y) = (self.size.0, self.size.1 - FOOT - ACTIONS);
-        painter.fill(0.0, y, width, ACTIONS, look.solid);
+        look.cover(painter, Place::new(0.0, y, width, ACTIONS));
         painter.fill(0.0, y, width, 1.0, look.line);
         let middle = y + ACTIONS / 2.0;
         let (mut buttons, mut left) = (Vec::new(), 14.0);
@@ -673,7 +673,7 @@ impl Manager {
 
     fn paint_foot(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, y) = (self.size.0, self.size.1 - FOOT);
-        painter.fill(0.0, y, width, FOOT, look.solid);
+        look.cover(painter, Place::new(0.0, y, width, FOOT));
         painter.fill(0.0, y, width, 1.0, look.line);
         let middle = y + FOOT / 2.0 + 0.5;
         let resources = &self.resources;
@@ -709,7 +709,7 @@ impl Manager {
         let bottom = self.size.1 - FOOT;
         let chart = self.chart();
         let side = chart.x - 24.0;
-        painter.fill(0.0, HEAD, side, bottom - HEAD, look.solid);
+        look.cover(painter, Place::new(0.0, HEAD, side, bottom - HEAD));
         painter.fill(side - 1.0, HEAD, 1.0, bottom - HEAD, look.line);
         for (at, resource) in Resource::ALL.into_iter().enumerate() {
             let control = Control::Resource(resource);
@@ -726,7 +726,7 @@ impl Manager {
                 painter.outline(x, y, w, h, 9.0, look.accent);
             }
             let picture = Place::new(x + 12.0, y + 14.0, 56.0, 32.0);
-            painter.rounded(picture.x, picture.y, picture.w, picture.h, 4.0, GROUND);
+            painter.rounded(picture.x, picture.y, picture.w, picture.h, 4.0, look.well);
             self.plot(painter, look, picture, resource);
             let (left, room) = (x + 80.0, w - 86.0);
             painter.text_within(fonts, resource.name(), left, y + 21.0, STRONG, TEXT, room);
@@ -836,7 +836,7 @@ impl Manager {
         let value = point.value(self.resource);
         let (px, py) = (place(point.at), y + h * (1.0 - (value / top).min(1.0)));
         painter.fill(px.round(), y, 1.0, h, look.line);
-        painter.rounded(px - 5.0, py - 5.0, 10.0, 10.0, 5.0, GROUND);
+        painter.rounded(px - 5.0, py - 5.0, 10.0, 10.0, 5.0, look.well);
         painter.rounded(px - 4.0, py - 4.0, 8.0, 8.0, 4.0, look.accent);
         let (text, age) = (
             self.label(value),

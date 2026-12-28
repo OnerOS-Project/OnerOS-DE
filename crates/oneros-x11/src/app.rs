@@ -1,10 +1,11 @@
 //! Runs an application in a window of its own on X11.
 
 use std::os::fd::AsFd as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, poll};
+use oneros_core::appearance::{Appearance, Style};
 use oneros_core::settings;
 use oneros_draw::{Fonts, Painter};
 use oneros_ui::{App, Button, Held, Input, Look, Request, timeout};
@@ -16,6 +17,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::clipboard::Clipboard;
+use crate::wallpaper::{Wallpaper, WallpaperAtoms};
 use crate::{Area, Result, create_window, place, read_key, upload, whole};
 
 /// Two clicks within this many milliseconds and pixels are one double click.
@@ -55,17 +57,37 @@ pub struct Frame {
     pub least: (f32, f32),
 }
 
+/// How long a window rests until its glass is made anew.
+const REST: Duration = Duration::from_millis(120);
+
+/// What glass needs to know. Without a compositing manager it shows the blurred
+/// wallpaper, so it depends on where the window is.
+#[derive(Default)]
+struct Glass {
+    /// Something to show, if the settings want glass.
+    wallpaper: Option<Wallpaper>,
+    /// Where the background was made for.
+    at: Option<(i32, i32)>,
+    /// When to look where the window is now.
+    look_at: Option<Instant>,
+    /// The background has to be made before anything is drawn.
+    stale: bool,
+}
+
 struct Host<'a, A> {
     conn: RustConnection,
+    root: Window,
     window: Window,
     gc: Gcontext,
     atoms: Atoms,
+    wallpaper_atoms: WallpaperAtoms,
     clipboard: Clipboard,
     app: &'a mut A,
     name: &'static str,
     painter: Painter,
     fonts: Fonts,
     look: Look,
+    glass: Glass,
     title: String,
     last_click: Option<(u32, (f32, f32))>,
     changed: bool,
@@ -98,6 +120,7 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         ),
     );
     let atoms = Atoms::new(&conn)?.reply()?;
+    let wallpaper_atoms = WallpaperAtoms::new(&conn)?.reply()?;
     let size = (
         frame.size.0.min(room.0).max(frame.least.0) as u32,
         frame.size.1.min(room.1).max(frame.least.1) as u32,
@@ -129,9 +152,6 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         ..WmSizeHints::new()
     }
     .set_normal_hints(&conn, window)?;
-    // Changes of the look are announced there.
-    let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
-    conn.change_window_attributes(root, &watch)?;
     let gc = conn.generate_id()?;
     conn.create_gc(gc, window, &CreateGCAux::new().graphics_exposures(0))?;
 
@@ -141,14 +161,17 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
     let mut host = Host {
         clipboard: Clipboard::new(&conn, window)?,
         conn,
+        root,
         window,
         gc,
         atoms,
+        wallpaper_atoms,
         app,
         name: frame.name,
         painter: Painter::new(1.0, size).ok_or("invalid window size")?,
         fonts: Fonts::default(),
-        look: Look::new(&appearance, None),
+        look: Look::for_window(&appearance, None),
+        glass: Glass::default(),
         title: String::new(),
         last_click: None,
         changed: true,
@@ -156,14 +179,79 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         sent: Vec::new(),
         closed: false,
     };
+    host.restyle(&appearance)?;
     host.show()?;
     host.conn.map_window(window)?;
     host.watch()
 }
 
 impl<A: App> Host<'_, A> {
+    /// Take over the settings of the look, or another wallpaper.
+    fn restyle(&mut self, appearance: &Appearance) -> Result<()> {
+        let glass = appearance.style == Style::Glass;
+        // Changes of the look are announced there. Changes of the wallpaper are
+        // told by a property, which costs waking up for others too.
+        let mut events = EventMask::STRUCTURE_NOTIFY;
+        if glass {
+            events |= EventMask::PROPERTY_CHANGE;
+        }
+        let watch = ChangeWindowAttributesAux::new().event_mask(events);
+        self.conn.change_window_attributes(self.root, &watch)?;
+        self.glass.wallpaper = if glass {
+            Wallpaper::read(&self.conn, self.root, &self.wallpaper_atoms)?
+        } else {
+            None
+        };
+        let least = self.glass.wallpaper.map(|w| w.least_opacity);
+        self.look = Look::for_window(appearance, least.map(|least| f64::from(least) / 100.0));
+        self.glass.stale = true;
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Where the window is on the screen.
+    fn position(&self) -> Result<(i32, i32)> {
+        let at = self
+            .conn
+            .translate_coordinates(self.window, self.root, 0, 0)?;
+        let at = at.reply()?;
+        Ok((at.dst_x.into(), at.dst_y.into()))
+    }
+
+    fn prepare(&mut self) -> Result<()> {
+        self.glass.stale = false;
+        let mut below = None;
+        if let Some(wallpaper) = self.glass.wallpaper {
+            let (x, y) = self.position()?;
+            let area = Area {
+                x,
+                y,
+                ..whole(self.painter.pixmap())
+            };
+            let screen = self.conn.get_geometry(self.root)?.reply()?;
+            let screen = (screen.width.into(), screen.height.into());
+            below = wallpaper.blurred(&self.conn, screen, area)?;
+            self.glass.at = Some((x, y));
+        }
+        self.look.ground(&mut self.painter, below.as_ref());
+        Ok(())
+    }
+
+    /// The window may have moved, and its glass with it.
+    fn settle(&mut self) -> Result<()> {
+        self.glass.look_at = None;
+        if self.glass.wallpaper.is_some() && Some(self.position()?) != self.glass.at {
+            self.glass.stale = true;
+            self.changed = true;
+        }
+        Ok(())
+    }
+
     fn show(&mut self) -> Result<()> {
         self.changed = false;
+        if self.glass.stale {
+            self.prepare()?;
+        }
         let title = self.app.title();
         if title != self.title {
             let (window, replace) = (self.window, PropMode::REPLACE);
@@ -219,6 +307,9 @@ impl<A: App> Host<'_, A> {
             if self.app.deadline().is_some_and(|at| at <= Instant::now()) {
                 self.changed |= self.app.wake();
             }
+            if self.glass.look_at.is_some_and(|at| at <= Instant::now()) {
+                self.settle()?;
+            }
             // Drawn once after all events that wait, such as fast typing.
             if self.changed && self.visible && !self.closed {
                 self.show()?;
@@ -238,7 +329,10 @@ impl<A: App> Host<'_, A> {
             for source in self.app.sources() {
                 sources.push(PollFd::new(source, PollFlags::POLLIN));
             }
-            match poll(&mut sources, timeout([self.app.deadline()])) {
+            match poll(
+                &mut sources,
+                timeout([self.app.deadline(), self.glass.look_at]),
+            ) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -322,13 +416,19 @@ impl<A: App> Host<'_, A> {
                     && let Some(painter) = Painter::new(1.0, size)
                 {
                     self.painter = painter;
+                    self.glass.stale = true;
                     self.sent.clear();
                     self.app.resized((size.0 as f32, size.1 as f32));
                     self.changed = true;
+                } else if self.glass.wallpaper.is_some() {
+                    self.glass.look_at = Some(Instant::now() + REST);
                 }
             }
             Event::UnmapNotify(e) if e.window == self.window => self.see(false),
-            Event::MapNotify(e) if e.window == self.window => self.see(true),
+            Event::MapNotify(e) if e.window == self.window => {
+                self.settle()?;
+                self.see(true);
+            }
             // The server cannot tell, because our window manager redirects windows.
             Event::PropertyNotify(e)
                 if e.window == self.window && e.atom == self.atoms._ONEROS_COVERED =>
@@ -339,9 +439,13 @@ impl<A: App> Host<'_, A> {
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
                 let appearance = settings::appearance(self.name, None);
-                self.look = Look::new(&appearance, None);
+                self.restyle(&appearance)?;
                 self.app.styled(&appearance);
-                self.changed = true;
+            }
+            Event::PropertyNotify(e)
+                if e.window == self.root && e.atom == self.wallpaper_atoms._ONEROS_WALLPAPER =>
+            {
+                self.restyle(&settings::appearance(self.name, None))?;
             }
             Event::ClientMessage(e)
                 if e.type_ == self.atoms.WM_PROTOCOLS

@@ -109,24 +109,23 @@ impl Wallpaper {
         }))
     }
 
-    /// What lies below `area` on a screen of this size.
-    pub fn below(
+    /// The colour alone.
+    fn plain(&self, area: Area) -> Option<Pixmap> {
+        let mut picture = Pixmap::new(area.width, area.height)?;
+        let color = [self.color.r, self.color.g, self.color.b, 255];
+        picture.data_mut().as_chunks_mut::<4>().0.fill(color);
+        Some(picture)
+    }
+
+    /// The blurred wallpaper below `area`. Only a small part of a small picture
+    /// has to be fetched for it.
+    pub fn blurred(
         &self,
         conn: &RustConnection,
         screen: (u32, u32),
         area: Area,
-    ) -> Result<Option<Backdrop>> {
-        let plain = || {
-            let mut picture = Pixmap::new(area.width, area.height)?;
-            let color = [self.color.r, self.color.g, self.color.b, 255];
-            picture.data_mut().as_chunks_mut::<4>().0.fill(color);
-            Some(picture)
-        };
-        let sharp = match self.picture {
-            Some(picture) => download(conn, picture, area)?,
-            None => None,
-        };
-        let blurred = match self.glass {
+    ) -> Result<Option<Pixmap>> {
+        let picture = match self.glass {
             Some(glass) => {
                 let size = (u32::from(glass.width), u32::from(glass.height));
                 let part = covering(size, screen, area);
@@ -135,7 +134,22 @@ impl Wallpaper {
             }
             None => None,
         };
-        let (Some(sharp), Some(blurred)) = (sharp.or_else(plain), blurred.or_else(plain)) else {
+        Ok(picture.or_else(|| self.plain(area)))
+    }
+
+    /// What lies below `area` on a screen of this size.
+    pub fn below(
+        &self,
+        conn: &RustConnection,
+        screen: (u32, u32),
+        area: Area,
+    ) -> Result<Option<Backdrop>> {
+        let sharp = match self.picture {
+            Some(picture) => download(conn, picture, area)?,
+            None => None,
+        };
+        let blurred = self.blurred(conn, screen, area)?;
+        let (Some(sharp), Some(blurred)) = (sharp.or_else(|| self.plain(area)), blurred) else {
             return Ok(None);
         };
         Ok(Some(Backdrop {

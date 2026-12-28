@@ -16,7 +16,6 @@ use oneros_ui::look::{Look, Place, SOFT, TEXT};
 
 pub const SIZE: (f32, f32) = (980.0, 584.0);
 pub const LEAST: (f32, f32) = (640.0, 440.0);
-const GROUND: Rgb = Rgb::new(0x18, 0x18, 0x18);
 const EDGE: f32 = 12.0;
 const GAP: f32 = 5.0;
 /// From the top to the days, and to the months or years.
@@ -94,6 +93,7 @@ pub struct Calendar {
     scale: f32,
     size: (f32, f32),
     pub appearance: Appearance,
+    look: Look,
     pub today: NaiveDate,
     view: View,
     /// The first day of the month that is shown.
@@ -162,10 +162,11 @@ impl Calendar {
         today: NaiveDate,
         day: NaiveDate,
     ) -> Option<Self> {
-        Some(Self {
+        let mut view = Self {
             painter: Painter::new(scale, size)?,
             scale,
             size: (size.0 as f32 / scale, size.1 as f32 / scale),
+            look: Look::for_window(&appearance, None),
             appearance,
             today,
             view: View::Days,
@@ -181,7 +182,16 @@ impl Calendar {
             focus: None,
             clicked: None,
             fading: None,
-        })
+        };
+        view.restyle(None, None);
+        Some(view)
+    }
+
+    /// Take over the look. `least_opacity` and `below`, the blurred wallpaper
+    /// under the window, are there if glass has something to show.
+    pub fn restyle(&mut self, least_opacity: Option<f64>, below: Option<&Pixmap>) {
+        self.look = Look::for_window(&self.appearance, least_opacity);
+        self.look.ground(&mut self.painter, below);
     }
 
     /// The window has another size. Returns whether to draw.
@@ -194,6 +204,7 @@ impl Calendar {
             return false;
         };
         self.painter = painter;
+        self.restyle(None, None);
         self.size = (size.0 as f32 / self.scale, size.1 as f32 / self.scale);
         self.fading = None;
         true
@@ -696,10 +707,9 @@ impl Calendar {
     // Drawing
 
     pub fn draw(&mut self, fonts: &mut Fonts, agenda: &Agenda) {
-        // Nothing lies behind an ordinary window, so it is never glass.
-        let look = &Look::new(&self.appearance, None);
+        let look = &self.look.clone();
         let (width, height) = self.size;
-        self.painter.fill(0.0, 0.0, width, height, GROUND);
+        self.painter.clear(0.0, 0.0, width, height);
         // What is below the card for new events does not react.
         let draft = self.draft.take();
         let (hover, focus) = (self.hover, self.focus);
@@ -805,7 +815,7 @@ impl Calendar {
         if selected || hover {
             painter.rounded(x, y, w, h, 8.0, look.raised);
         } else if here {
-            painter.rounded(x, y, w, h, 8.0, look.solid);
+            painter.rounded(x, y, w, h, 8.0, look.side);
         }
         if selected {
             painter.outline(x, y, w, h, 8.0, look.accent);
@@ -871,7 +881,7 @@ impl Calendar {
         let Place { x, y, w, h } = place;
         let control = Some(Control::Month(month));
         let painter = &mut self.painter;
-        painter.rounded(x, y, w, h, 10.0, look.solid);
+        painter.rounded(x, y, w, h, 10.0, look.side);
         if [self.hover, self.focus].contains(&control) {
             painter.outline(x, y, w, h, 10.0, look.accent);
         }
@@ -920,7 +930,7 @@ impl Calendar {
         let Place { x, y, w, h } = place;
         let control = Some(Control::Year(year));
         let painter = &mut self.painter;
-        painter.rounded(x, y, w, h, 10.0, look.solid);
+        painter.rounded(x, y, w, h, 10.0, look.side);
         if year == self.month.year() || [self.hover, self.focus].contains(&control) {
             painter.outline(x, y, w, h, 10.0, look.accent);
         }
@@ -947,7 +957,7 @@ impl Calendar {
         let (x, w) = (left + 16.0, self.side() - 32.0);
         let (hover, focus) = (self.hover, self.focus);
         let painter = &mut self.painter;
-        painter.fill(left, 0.0, self.size.0 - left, self.size.1, look.solid);
+        painter.fill(left, 0.0, self.size.0 - left, self.size.1, look.side);
         painter.fill(left, 0.0, 1.0, self.size.1, look.line);
         let title = TextStyle::strong(16.0);
         painter.text(fonts, &day_month(day), x, 26.0, title, TEXT);
@@ -1002,7 +1012,7 @@ impl Calendar {
                 }
                 Control::Field => {
                     // The button lies in the same field.
-                    painter.rounded(*x, *y, w + 40.0, *h, 8.0, GROUND);
+                    painter.rounded(*x, *y, w + 40.0, *h, 8.0, look.well);
                     let line = if focus { look.accent.into() } else { look.line };
                     painter.outline(*x, *y, w + 40.0, *h, 8.0, line);
                     let left = x + 12.0;
@@ -1067,7 +1077,7 @@ impl Calendar {
             let mut radius = 8.0;
             match control {
                 Control::Name | Control::From | Control::To => {
-                    painter.rounded(x, y, w, h, radius, GROUND);
+                    painter.rounded(x, y, w, h, radius, look.well);
                     let line = if hover { look.muted.into() } else { look.line };
                     painter.outline(x, y, w, h, radius, line);
                     let text = match control {

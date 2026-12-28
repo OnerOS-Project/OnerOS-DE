@@ -113,7 +113,12 @@ impl Shell {
             }
             Event::ConfigureNotify(e) if self.is_calendar(e.window) => {
                 let size = (e.width.into(), e.height.into());
-                self.in_calendar(|view, _| view.resize(size))?;
+                let another = |c: &mut (Window, Calendar)| c.1.resize(size);
+                if self.calendar.as_mut().is_some_and(another) {
+                    self.ground_calendar()?;
+                    self.calendar_changed = true;
+                }
+                self.window_moved();
                 self.resized(e.window, (e.width, e.height))?;
             }
             // With a menu open, a click here only closes that.
@@ -160,6 +165,16 @@ impl Shell {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    pub(super) fn ground_calendar(&mut self) -> Result<()> {
+        if let Some((window, view)) = &self.calendar {
+            let below = self.under(*window, view.picture())?;
+            if let Some((_, view)) = &mut self.calendar {
+                view.restyle(below.as_ref().map(|b| b.0), below.as_ref().map(|b| &b.1));
+            }
+        }
+        Ok(())
     }
 
     fn is_reminder(&self, window: Window) -> bool {

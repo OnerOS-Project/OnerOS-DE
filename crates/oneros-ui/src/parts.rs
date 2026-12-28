@@ -8,7 +8,7 @@ use crate::controls::{SMALL, Touch, WARNING, button, cursor, typed};
 use crate::look::{Look, Place, SOFT, TEXT};
 
 /// Behind the content of an application.
-pub const GROUND: Rgb = Rgb::new(0x18, 0x18, 0x18);
+pub use crate::look::GROUND;
 const LONGEST: usize = 1024;
 
 /// What was typed into a field.
@@ -42,7 +42,7 @@ pub fn field(
 ) {
     let Place { x, y, w, h } = place;
     let middle = y + h / 2.0;
-    painter.rounded(x, y, w, h, 8.0, GROUND);
+    painter.rounded(x, y, w, h, 8.0, look.well);
     let line = if active {
         look.accent.into()
     } else {

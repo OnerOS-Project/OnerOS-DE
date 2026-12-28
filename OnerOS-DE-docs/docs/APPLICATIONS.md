@@ -6,6 +6,8 @@ Each is its own process and is started like any other program: from the start me
 
 An application implements `App` from `oneros-ui`: it takes input and draws, and knows no display server. `oneros-x11` does the rest: window, keys, double clicks, clipboard, changes of the look. Nothing runs while nothing happens.
 
+**Glass:** with this style all our windows, also settings and calendar, show the blurred wallpaper below them. Nothing composites, so windows behind are not seen, and a moved window gets its new background once it has rested for 0.12 s. An idle window costs nothing more. Glass of windows is tinted a little more than that of the panel, which keeps secondary text at a contrast of 4.5 on every wallpaper. Title bars are not glass.
+
 ## File manager: `oneros-files [FOLDER]`
 
 - **Six layouts:** list, details (kind, rights, owner), compact, grid, tiles, large icons. They are offered below their button when the pointer rests on it for a quarter of a second, or after a click.

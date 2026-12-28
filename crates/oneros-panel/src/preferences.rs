@@ -23,7 +23,6 @@ use oneros_ui::look::{Look, Place, SOFT, TEXT};
 /// Largest size, and the least that window managers should allow.
 pub const SIZE: (f32, f32) = (980.0, 648.0);
 pub const LEAST: (f32, f32) = (640.0, 360.0);
-const GROUND: Rgb = Rgb::new(0x18, 0x18, 0x18);
 const HEAD: f32 = 56.0;
 const EDGE: f32 = 8.0;
 const FIELD: f32 = 34.0;
@@ -296,6 +295,7 @@ pub struct Preferences {
     scale: f32,
     size: (f32, f32),
     pub appearance: Appearance,
+    look: Look,
     pub state: State,
     facts: Vec<(&'static str, String)>,
     query: String,
@@ -379,10 +379,11 @@ impl Preferences {
         ];
         facts.extend(crate::system::facts());
         let decode = |(_, _, png): &(_, _, &[u8])| Pixmap::decode_png(png).ok();
-        Some(Self {
+        let mut view = Self {
             painter: Painter::new(scale, size)?,
             scale,
             size: (size.0 as f32 / scale, size.1 as f32 / scale),
+            look: Look::for_window(&appearance, None),
             appearance,
             state,
             facts,
@@ -397,11 +398,20 @@ impl Preferences {
             thumbnails: WALLPAPERS.iter().map(decode).collect(),
             screens: Screens::default(),
             themes: Choices::all(),
-        })
+        };
+        view.restyle(None, None);
+        Some(view)
     }
 
     pub fn picture(&self) -> &Pixmap {
         self.painter.pixmap()
+    }
+
+    /// Take over the look. `least_opacity` and `below`, the blurred wallpaper
+    /// under the window, are there if glass has something to show.
+    pub fn restyle(&mut self, least_opacity: Option<f64>, below: Option<&Pixmap>) {
+        self.look = Look::for_window(&self.appearance, least_opacity);
+        self.look.ground(&mut self.painter, below);
     }
 
     /// The window has another size. Returns whether to draw.
@@ -414,6 +424,7 @@ impl Preferences {
             return false;
         };
         self.painter = painter;
+        self.restyle(None, None);
         self.size = (size.0 as f32 / self.scale, size.1 as f32 / self.scale);
         self.move_to(self.scroll);
         true
@@ -921,17 +932,16 @@ impl Preferences {
     }
 
     pub fn draw(&mut self, fonts: &mut Fonts) {
-        // Nothing lies behind an ordinary window, so it is never glass.
-        let look = &Look::new(&self.appearance, None);
+        let look = &self.look.clone();
         let (width, height) = self.size;
-        self.painter.fill(0.0, 0.0, width, height, GROUND);
+        self.painter.clear(0.0, 0.0, width, height);
         let layout = self.layout();
         let (left, room) = self.content();
         for (title, middle) in &layout.titles {
             self.painter.text(fonts, title, left, *middle, STRONG, TEXT);
         }
         for Place { x, y, w, h } in &layout.groups {
-            self.painter.rounded(*x, *y, *w, *h, 12.0, look.solid);
+            self.painter.rounded(*x, *y, *w, *h, 12.0, look.side);
         }
         for (row, place) in &layout.rows {
             let first = layout.groups.iter().any(|group| group.y == place.y);
@@ -953,9 +963,9 @@ impl Preferences {
         }
 
         // The title and the list cover what is scrolled away.
-        self.painter.fill(0.0, 0.0, width, HEAD, GROUND);
+        self.painter.clear(0.0, 0.0, width, HEAD);
         self.painter
-            .rounded(left, 11.0, 74.0, 34.0, 17.0, look.solid);
+            .rounded(left, 11.0, 74.0, 34.0, 17.0, look.side);
         self.painter
             .outline(left, 11.0, 74.0, 34.0, 17.0, look.line);
         for (control, icon, x, some) in [
@@ -993,8 +1003,8 @@ impl Preferences {
         let pages = self.pages();
         let high = self.page_height();
         let painter = &mut self.painter;
-        painter.fill(0.0, HEAD, EDGE + side, self.size.1, GROUND);
-        painter.rounded(EDGE, EDGE, side, height, 12.0, look.solid);
+        painter.clear(0.0, HEAD, EDGE + side, self.size.1);
+        painter.rounded(EDGE, EDGE, side, height, 12.0, look.side);
         painter.outline(EDGE, EDGE, side, height, 12.0, look.line);
 
         let (x, middle) = (EDGE + 10.0, EDGE + 10.0 + FIELD / 2.0);
@@ -1113,7 +1123,7 @@ impl Preferences {
             }
             Row::Options(..) => {
                 let wide = used + 6.0;
-                painter.rounded(right - wide, middle - 17.0, wide, 34.0, 9.0, GROUND);
+                painter.rounded(right - wide, middle - 17.0, wide, 34.0, 9.0, look.well);
             }
             _ => {}
         }

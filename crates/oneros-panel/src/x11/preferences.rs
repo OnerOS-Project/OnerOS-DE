@@ -1,16 +1,21 @@
 //! The window with the settings. Unlike the other surfaces it is managed by the
 //! window manager.
 
+use oneros_core::appearance::Style;
+use oneros_draw::Pixmap;
 use oneros_x11::{Area, Result, upload};
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Shell, State, is_nested, system, whole, window};
+use super::{Instant, Shell, State, is_nested, system, whole, window};
 use crate::apps::SETTINGS;
 use crate::dock;
 use crate::menu::Action;
 use crate::preferences::{self, Page, Preferences};
+
+/// How long a window rests until its glass is made anew.
+const REST: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// Height of the largest title bar.
 const TITLE: f32 = 34.0;
@@ -108,6 +113,52 @@ impl Shell {
             self.conn.destroy_window(window)?;
         }
         Ok(())
+    }
+
+    /// The blurred wallpaper under one of our windows, and the least opacity of
+    /// glass on it. `None` if there is no glass.
+    pub(super) fn under(&self, window: Window, picture: &Pixmap) -> Result<Option<(f64, Pixmap)>> {
+        let glass = self.appearance.style == Style::Glass;
+        let Some(wallpaper) = self.wallpaper.filter(|_| glass) else {
+            return Ok(None);
+        };
+        let at = self.conn.translate_coordinates(window, self.root, 0, 0)?;
+        let at = at.reply()?;
+        let area = Area {
+            x: at.dst_x.into(),
+            y: at.dst_y.into(),
+            ..whole(picture)
+        };
+        let below = wallpaper.blurred(&self.conn, self.screen, area)?;
+        let least = f64::from(wallpaper.least_opacity) / 100.0;
+        Ok(below.map(|below| (least, below)))
+    }
+
+    /// One of our windows may have moved: look once it rests.
+    pub(super) fn window_moved(&mut self) {
+        if self.appearance.style == Style::Glass {
+            self.deadlines.ground = Some(Instant::now() + REST);
+        }
+    }
+
+    pub(super) fn ground_settings(&mut self) -> Result<()> {
+        if let Some((window, view)) = &self.preferences {
+            let below = self.under(*window, view.picture())?;
+            if let Some((_, view)) = &mut self.preferences {
+                view.restyle(below.as_ref().map(|b| b.0), below.as_ref().map(|b| &b.1));
+            }
+        }
+        Ok(())
+    }
+
+    /// Draw our windows on what lies below them now.
+    pub(super) fn show_ground(&mut self) -> Result<()> {
+        self.ground_settings()?;
+        self.ground_calendar()?;
+        if self.calendar.is_some() {
+            self.show_calendar()?;
+        }
+        self.show_settings()
     }
 
     pub(super) fn show_settings(&mut self) -> Result<()> {

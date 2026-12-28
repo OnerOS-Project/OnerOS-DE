@@ -29,10 +29,18 @@ Tested on x86_64 in nested X11 sessions only.
 
 ## Next steps
 
-Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, and dragging windows to workspaces.
+Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, dragging windows to workspaces, and Glass in our applications.
 
-- **Glass in all our applications.**
 - **Default applications:** ours registered with `xdg-open`, and a page in the settings to choose others.
+- **Displays:** resolutions such as 1920x1080 where monitor and driver allow them, one of your own in a dialog, a scale, rotation where the screen cannot grow.
+- **Session:** "Odśwież sesję" in the menu of the desktop restarts our components and closes nothing; Ctrl+Alt+Shift+End does the same when something hangs.
+- **Search:** our own applications, locking the screen and the power actions in the start menu and Finder.
+- **Icons:** the theme first for applications only; our own applications keep their icons unless the settings say otherwise.
+- **Desktop:** drag icons anywhere, with snapping to a grid as a setting; rename files, also their extension.
+- **File manager:** a cursor in the field with the path that can be placed, a double click selects all of it; ask before deleting.
+- **Animations:** changing pages in the settings, pointing at the dock.
+- **Screensaver** with a button to try it; it goes away when the pointer moves.
+- **Dialog for the administrator's password** when something needs it (a polkit agent).
 
 ## P0 — Foundation requirements
 

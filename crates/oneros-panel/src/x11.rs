@@ -285,6 +285,8 @@ struct Deadlines {
     bars: Option<Instant>,
     /// Move them, or a popup, one step further.
     slide: Option<Instant>,
+    /// See whether our windows still show the glass of their place.
+    ground: Option<Instant>,
 }
 
 impl Deadlines {
@@ -299,6 +301,7 @@ impl Deadlines {
             self.frame,
             self.bars,
             self.slide,
+            self.ground,
         ])
     }
 }
@@ -679,8 +682,7 @@ impl Shell {
         if let Some((_, view)) = &mut self.calendar {
             view.appearance = self.appearance.clone();
         }
-        self.show_calendar()?;
-        self.show_settings()
+        self.show_ground()
     }
 
     fn below(&self, area: Area) -> Result<Option<Backdrop>> {
@@ -812,7 +814,12 @@ impl Shell {
             }
             Event::ConfigureNotify(e) if self.is_settings(e.window) => {
                 let size = (e.width.into(), e.height.into());
-                self.in_settings(|view| view.resize(size).then_some(Action::Redraw))?;
+                let another = |p: &mut (Window, Preferences)| p.1.resize(size);
+                if self.preferences.as_mut().is_some_and(another) {
+                    self.ground_settings()?;
+                    self.show_settings()?;
+                }
+                self.window_moved();
                 self.resized(e.window, (e.width, e.height))?;
             }
             Event::ConfigureNotify(e) if e.window == self.root => {
@@ -1012,6 +1019,9 @@ impl Shell {
         }
         if due(&mut self.deadlines.frame) {
             self.show_frame()?;
+        }
+        if due(&mut self.deadlines.ground) {
+            self.show_ground()?;
         }
         if due(&mut self.deadlines.bars) {
             self.check_bars()?;

@@ -82,6 +82,14 @@ fn ink(entry: &Entry, color: Rgb) -> Rgb {
     }
 }
 
+/// The same picture, half as strong.
+fn faded(picture: &Pixmap) -> Pixmap {
+    let mut picture = picture.clone();
+    // With premultiplied alpha that is all.
+    picture.data_mut().iter_mut().for_each(|value| *value /= 2);
+    picture
+}
+
 impl Browser {
     // Icons
 
@@ -190,14 +198,14 @@ impl Browser {
     pub fn paint(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, height) = self.size;
         self.spots.clear();
-        painter.fill(0.0, 0.0, width, height, GROUND);
+        painter.clear(0.0, 0.0, width, height);
         // The entries first: whatever is around covers those cut in half.
         self.paint_entries(painter, fonts, look);
         self.paint_side(painter, fonts, look);
         if self.has_details() {
             self.paint_details(painter, fonts, look);
         }
-        painter.fill(0.0, 0.0, width, HEAD, look.solid);
+        look.cover(painter, Place::new(0.0, 0.0, width, HEAD));
         painter.fill(0.0, HEAD - 1.0, width, 1.0, look.line);
         self.paint_tabs(painter, fonts, look);
         self.paint_tools(painter, fonts, look);
@@ -396,7 +404,7 @@ impl Browser {
         }
         let Place { x, y, w, h } = place;
         let middle = y + h / 2.0;
-        painter.rounded(x, y, w, h, 8.0, GROUND);
+        painter.rounded(x, y, w, h, 8.0, look.well);
         let active = self.path.is_some() || self.touch(Control::Path).focus;
         let line = if active {
             look.accent.into()
@@ -457,7 +465,7 @@ impl Browser {
         let (side, total) = (bar.w, self.side_total());
         // There may be less than before.
         self.side.by(0.0, bar.h, total);
-        painter.fill(0.0, bar.y, side, bar.h, look.solid);
+        look.cover(painter, Place::new(0.0, bar.y, side, bar.h));
         painter.fill(side - 1.0, bar.y, 1.0, bar.h, look.line);
         let title = |painter: &mut Painter, fonts: &mut Fonts, y: f32, text: &str| {
             let style = TextStyle::strong(12.0);
@@ -672,7 +680,7 @@ impl Browser {
         let list = self.list();
         let [kind, rights, owner, date, size] = self.widths();
         let (y, middle) = (HEAD, HEAD + COLUMNS / 2.0);
-        painter.fill(list.x, y, list.w, COLUMNS, GROUND);
+        painter.clear(list.x, y, list.w, COLUMNS);
         painter.fill(list.x, y + COLUMNS - 1.0, list.w, 1.0, look.line);
         let right = list.x + list.w - TRACK;
         let when = if self.in_trash() {
@@ -753,17 +761,7 @@ impl Browser {
         let chosen = tab.selected.contains(&entry.path);
         let hover = self.hover == Some(Control::Entry(at)) && self.popup.is_none();
         if chosen || hover {
-            painter.fill(
-                x,
-                y,
-                w,
-                h,
-                if chosen {
-                    look.raised
-                } else {
-                    look.solid.into()
-                },
-            );
+            painter.fill(x, y, w, h, if chosen { look.raised } else { look.side });
         }
         if chosen {
             painter.fill(x, y, 3.0, h, look.accent);
@@ -836,18 +834,15 @@ impl Browser {
             );
         } else if let Some(icon) = self.themed(entry, icon_side(sides.1)) {
             let (x, y) = corner(sides.1);
+            let icon = if entry.is_hidden() {
+                faded(&icon).into()
+            } else {
+                icon
+            };
             picture(painter, &icon, x.round(), y.round(), sides.1);
         } else {
             let (x, y) = corner(sides.0);
             painter.icon(entry.kind().0, x, y, sides.0, ink(entry, color));
-            return;
-        }
-        if entry.is_hidden() {
-            let veil = oneros_draw::Ink {
-                color: GROUND,
-                alpha: 0.5,
-            };
-            painter.fill(place.x, place.y, place.w, place.h, veil);
         }
     }
 
@@ -865,7 +860,7 @@ impl Browser {
         if chosen {
             painter.rounded(x, y, w, h, radius, look.raised);
         } else if self.hover == Some(Control::Entry(at)) && self.popup.is_none() {
-            painter.rounded(x, y, w, h, radius, look.solid);
+            painter.rounded(x, y, w, h, radius, look.side);
         }
         chosen
     }
@@ -957,7 +952,7 @@ impl Browser {
 
     fn paint_details(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (x, bottom) = (self.size.0 - DETAILS, self.size.1 - FOOT);
-        painter.fill(x, HEAD, DETAILS, bottom - HEAD, look.solid);
+        look.cover(painter, Place::new(x, HEAD, DETAILS, bottom - HEAD));
         painter.fill(x, HEAD, 1.0, bottom - HEAD, look.line);
         let (left, room) = (x + 18.0, DETAILS - 36.0);
         let mut y = HEAD + 22.0;
@@ -1038,7 +1033,7 @@ impl Browser {
         if let Some((_, lines)) = self.preview.as_ref().filter(|p| !p.1.is_empty()) {
             let height = 16.0 + lines.len() as f32 * 18.0;
             if y + height < bottom - 60.0 {
-                painter.rounded(left, y, room, height, 8.0, GROUND);
+                painter.rounded(left, y, room, height, 8.0, look.well);
                 for (row, line) in lines.iter().enumerate() {
                     let middle = y + 17.0 + row as f32 * 18.0;
                     painter.text_within(fonts, line, left + 10.0, middle, SMALL, SOFT, room - 20.0);
@@ -1062,7 +1057,7 @@ impl Browser {
 
     fn paint_foot(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let (width, y) = (self.size.0, self.size.1 - FOOT);
-        painter.fill(0.0, y, width, FOOT, look.solid);
+        look.cover(painter, Place::new(0.0, y, width, FOOT));
         painter.fill(0.0, y, width, 1.0, look.line);
         let middle = y + FOOT / 2.0 + 0.5;
         let mut right = width - 14.0;
