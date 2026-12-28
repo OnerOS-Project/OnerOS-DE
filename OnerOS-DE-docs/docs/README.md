@@ -15,7 +15,7 @@ This directory contains project-level specifications for the native OnerOS deskt
 9. [Session manager](SESSION.md) — session file, restarts, shutdown and logs.
 10. [X11 window manager](WINDOW-MANAGER.md) — shortcuts, behaviour, and the interface for panels.
 11. [Panel and dock](PANEL-AND-DOCK.md) — design of the layouts, and what `oneros-panel` implements.
-12. [Action center](ACTION-CENTER.md) — quick settings, network, Bluetooth, notifications and the Glass style; only a small first version exists.
+12. [Action center](ACTION-CENTER.md) — quick settings, network, Bluetooth, notifications and the Glass style.
 13. [Wallpapers](WALLPAPERS.md) — supplied pictures, and how `oneros-wallpaper` shows them.
 14. [Look of applications](APPLICATION-LOOK.md) — how GTK and Qt programs get our colours.
 15. [Lock screen](LOCK-SCREEN.md) — design and construction of `oneros-lock`.

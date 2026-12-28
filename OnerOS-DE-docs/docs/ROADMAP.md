@@ -22,7 +22,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Lock screen | Works on X11 | Trying a real account, real sleep and the change to another desktop; turning monitors off |
 | Password dialog | First version | Trying the real polkit |
 | Restart of a hanging shell | First version | Trying games that take the whole screen by themselves |
-| Notifications | Designed | All code |
+| Notifications | Works | Trying it with everyday programs, silence during films and games |
 | Displays | Works on X11 with imitated monitors | Trying real monitors, a scale for each one |
 | Wayland session | Prototype W1 only | The compositor and all components |
 | ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |

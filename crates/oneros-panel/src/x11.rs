@@ -4,6 +4,7 @@ mod calendar;
 mod desktop;
 mod monitors;
 pub mod motion;
+mod notices;
 mod preferences;
 mod screen;
 mod stages;
@@ -56,9 +57,11 @@ use crate::finder::{self, Chosen, Finder};
 use crate::leave::Abilities;
 use crate::menu::{self, Action, Menu};
 use crate::naming::{self, Naming};
+use crate::notices::Notices;
 use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::player::Player;
+use crate::post::Post;
 use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
 use crate::project::{self, Project};
@@ -337,6 +340,8 @@ struct Deadlines {
     hold: Option<Instant>,
     /// Show another second of what plays.
     music: Option<Instant>,
+    /// A notification leaves the screen.
+    notices: Option<Instant>,
     /// See how much the desktop takes, while the settings show it.
     usage: Option<Instant>,
     /// See whether our windows still show the glass of their place.
@@ -361,6 +366,7 @@ impl Deadlines {
             self.usage,
             self.music,
             self.hold,
+            self.notices,
         ])
     }
 }
@@ -438,6 +444,10 @@ struct Shell {
     text_click: Option<(Timestamp, i16, i16)>,
     /// What plays music, while the action center is open.
     player: Option<Player>,
+    /// Notifications: where they come from, all of them, and their window.
+    post: Option<Post>,
+    notices: Notices,
+    notices_window: Option<Window>,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -488,6 +498,7 @@ pub fn run(options: Options) -> Result<()> {
     shell.on_all(|shell| shell.map_bars())?;
     shell.read_desktop()?;
     shell.on_minute()?;
+    shell.listen_for_notices();
     if displays {
         shell.open_settings(Page::Displays)?;
     }
@@ -541,6 +552,12 @@ pub fn run(options: Options) -> Result<()> {
             PollFd::new(shell.search.as_fd(), PollFlags::POLLIN),
             PollFd::new(shell.icons.as_fd(), PollFlags::POLLIN),
         ];
+        // Its place is that of the player if there is none.
+        let post = shell.post.as_ref().map(|post| {
+            sources.push(PollFd::new(post.as_fd(), PollFlags::POLLIN));
+            sources.len() - 1
+        });
+        let music = sources.len();
         if let Some(player) = &shell.player {
             sources.push(PollFd::new(player.as_fd(), PollFlags::POLLIN));
         }
@@ -549,7 +566,11 @@ pub fn run(options: Options) -> Result<()> {
             Err(error) => return Err(error.into()),
         }
         let ready = |at: usize| sources.get(at).is_some_and(|s| s.any() == Some(true));
-        let [clock, search, icons, music] = [1, 2, 3, 4].map(ready);
+        let [clock, search, icons, music] = [1, 2, 3, music].map(ready);
+        let post = post.is_some_and(ready);
+        if post {
+            shell.read_post()?;
+        }
         if music {
             shell.show_player()?;
         }
@@ -681,6 +702,9 @@ impl Shell {
             pasting: None,
             text_click: None,
             player: None,
+            post: None,
+            notices: Notices::default(),
+            notices_window: None,
             session,
         })
     }
@@ -755,6 +779,7 @@ impl Shell {
         if let Some((_, view)) = &mut self.calendar {
             view.appearance = self.appearance.clone();
         }
+        self.show_notices()?;
         self.show_ground()
     }
 
@@ -890,6 +915,9 @@ impl Shell {
 
     fn handle_here(&mut self, event: &Event, changes: &mut Changes) -> Result<()> {
         if self.type_event(event)? {
+            return Ok(());
+        }
+        if self.notices_event(event)? {
             return Ok(());
         }
         if self.calendar_event(event)? {
@@ -1207,6 +1235,9 @@ impl Shell {
         if due(&mut self.deadlines.music) {
             self.play_on()?;
             self.show_menu()?;
+        }
+        if due(&mut self.deadlines.notices) {
+            self.expire_notices()?;
         }
         if due(&mut self.deadlines.usage) {
             self.measure()?;
@@ -1844,9 +1875,10 @@ impl Shell {
             (today, agenda),
             guest,
         );
-        let Some(quick) = quick else {
+        let Some(mut quick) = quick else {
             return Ok(());
         };
+        self.see_notices(&mut quick)?;
         let size = whole(quick.picture());
         let area = self.fit(Area {
             x: self.stage.x + self.stage.width as i32
@@ -2256,6 +2288,9 @@ impl Shell {
                 Ok(())
             }
             Action::Calendar(day) => self.open_calendar(day),
+            Action::OpenNotice(id) => self.open_notice(id),
+            Action::ForgetNotice(id) => self.forget_notice(id),
+            Action::ClearNotices => self.clear_notices(),
             Action::Resize => self.resize_menu(),
             Action::Lock => self.lock(),
             Action::Power(power) => {

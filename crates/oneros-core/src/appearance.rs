@@ -131,6 +131,7 @@ pub const SCALES: [u16; 5] = [100, 125, 150, 175, 200];
 /// No icon theme was chosen.
 const AUTOMATIC: &str = "automatic";
 /// Minutes.
+const NOTICE_TIMES: std::ops::RangeInclusive<u8> = 2..=60;
 /// A larger icon would leave its button.
 pub const MOST_ZOOM: u8 = 60;
 pub const LONGEST_ZOOM: u16 = 1000;
@@ -155,7 +156,9 @@ pub struct Appearance {
     pub desktop_grid: bool,
     /// Warmer colours in the evening.
     pub night_light: bool,
-    /// Whether reminders stay silent.
+    /// Seconds that a notification stays on the screen.
+    notice_time: u8,
+    /// Whether reminders and notifications stay silent.
     pub do_not_disturb: bool,
     /// Whether changes may be shown in several steps.
     pub animations: bool,
@@ -205,6 +208,7 @@ impl Default for Appearance {
             snapping: true,
             desktop_grid: true,
             night_light: false,
+            notice_time: 6,
             do_not_disturb: false,
             animations: true,
             icons: None,
@@ -281,6 +285,16 @@ impl Appearance {
                         .ok()
                         .filter(|percent| (100..=400).contains(percent))
                         .ok_or_else(|| error("scale is a number from 100 to 400".to_owned()))?;
+                }
+                "notice-time" => {
+                    appearance.notice_time = value
+                        .parse()
+                        .ok()
+                        .filter(|time| NOTICE_TIMES.contains(time))
+                        .ok_or_else(|| {
+                            let (least, most) = (NOTICE_TIMES.start(), NOTICE_TIMES.end());
+                            error(format!("{key} is a number from {least} to {most}"))
+                        })?;
                 }
                 "dock-zoom-size" => {
                     appearance.dock_zoom_size = value
@@ -437,6 +451,14 @@ impl Appearance {
         self.glass
     }
 
+    pub fn notice_time(&self) -> u8 {
+        self.notice_time
+    }
+
+    pub fn set_notice_time(&mut self, seconds: u8) {
+        self.notice_time = seconds.clamp(*NOTICE_TIMES.start(), *NOTICE_TIMES.end());
+    }
+
     pub fn dock_zoom_size(&self) -> u8 {
         self.dock_zoom_size
     }
@@ -472,6 +494,7 @@ impl Appearance {
             ),
             ("glass", self.glass.to_string()),
             ("scale", self.scale.to_string()),
+            ("notice-time", self.notice_time.to_string()),
             ("dock-zoom-size", self.dock_zoom_size.to_string()),
             ("dock-zoom-time", self.dock_zoom_time.to_string()),
             ("lock-after", self.lock_after.to_string()),
@@ -602,6 +625,7 @@ mod tests {
             ("frames = 2", 1),
             ("switcher = yes", 1),
             ("snapping = 1", 1),
+            ("notice-time = 1", 1),
             ("dock-zoom-size = 61", 1),
             ("dock-zoom-time = slow", 1),
             ("lock-after = 241", 1),
@@ -690,6 +714,7 @@ mod tests {
         look.dock_all_workspaces = true;
         look.dock_zoom = false;
         look.set_dock_zoom_size(200);
+        look.set_notice_time(0);
         look.set_dock_zoom_time(400);
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);

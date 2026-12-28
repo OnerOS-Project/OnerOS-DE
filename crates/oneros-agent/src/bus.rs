@@ -10,6 +10,7 @@ use std::time::Duration;
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use oneros_core::bus::refusal;
 use oneros_core::lock;
 use oneros_x11::Result;
 use rustbus::connection::Timeout;
@@ -124,38 +125,6 @@ fn understand(call: &MarshalledMessage) -> Option<Request> {
     })
 }
 
-/// An error message without a text. `rustbus` 0.19 leaves out the name, and the
-/// bus closes the connection for that.
-fn refusal(header: &DynamicHeader, name: &str, serial: u32) -> Vec<u8> {
-    fn align(bytes: &mut Vec<u8>) {
-        bytes.resize(bytes.len().next_multiple_of(8), 0);
-    }
-    fn text(bytes: &mut Vec<u8>, code: u8, text: &str) {
-        align(bytes);
-        bytes.extend([code, 1, b's', 0]);
-        bytes.extend((text.len() as u32).to_le_bytes());
-        bytes.extend(text.as_bytes());
-        bytes.push(0);
-    }
-    // Fields: the name, what this answers, and for whom. They begin at a
-    // multiple of eight, as the whole message does.
-    let mut fields = Vec::new();
-    text(&mut fields, 4, name);
-    align(&mut fields);
-    fields.extend([5, 1, b'u', 0]);
-    fields.extend(header.serial.unwrap_or_default().to_le_bytes());
-    if let Some(sender) = &header.sender {
-        text(&mut fields, 6, sender);
-    }
-    // Little endian, an error, nothing to answer, version 1, and no body.
-    let mut bytes = vec![b'l', 3, 1, 1, 0, 0, 0, 0];
-    bytes.extend(serial.to_le_bytes());
-    bytes.extend((fields.len() as u32).to_le_bytes());
-    bytes.extend(fields);
-    align(&mut bytes);
-    bytes
-}
-
 impl Agent {
     fn send(&mut self, message: &mut MarshalledMessage) -> Result<u32> {
         let sent = self.conn.send_message(message)?;
@@ -259,7 +228,9 @@ impl Agent {
             return Ok(());
         };
         let serial = self.conn.alloc_serial();
-        let message = refusal(header, &format!("{POLKIT}.Error.{problem}"), serial);
+        let name = format!("{POLKIT}.Error.{problem}");
+        let to = (header.serial.unwrap_or_default(), header.sender.as_deref());
+        let message = refusal(to, &name, serial);
         // SAFETY: the connection outlives this borrow.
         let bus = unsafe { BorrowedFd::borrow_raw(self.conn.conn().as_raw_fd()) };
         // Everything before it has been sent completely.

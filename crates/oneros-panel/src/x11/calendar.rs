@@ -146,6 +146,7 @@ impl Shell {
                     && let Some((window, reminder)) = self.reminder.take()
                 {
                     self.conn.destroy_window(window)?;
+                    self.show_notices()?;
                     if let Answer::Show(day) = reminder.click(e.event_x, e.event_y) {
                         self.open_calendar(day)?;
                     }
@@ -223,6 +224,7 @@ impl Shell {
         let window = self.show_window(events, area, picture, Reminder::RADIUS)?;
         self.conn.flush()?;
         self.reminder = Some((window, reminder));
-        Ok(())
+        // They come below it.
+        self.show_notices()
     }
 }

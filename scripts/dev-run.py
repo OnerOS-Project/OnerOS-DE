@@ -86,6 +86,15 @@ def self_test(proc, children, how):
     wait_for(panel_space)
     print("PASS  a killed panel is restarted")
 
+    def notifications():
+        name = "org.freedesktop.Notifications"
+        answer = subprocess.run(["dbus-send", "--session", "--print-reply", f"--dest={name}",
+                                 "/org/freedesktop/Notifications", f"{name}.GetServerInformation"],
+                                env=nested.session.env, capture_output=True, text=True).stdout
+        return "OnerOS" in answer
+    wait_for(notifications)
+    print("PASS  the new panel takes notifications")
+
     old_wallpaper = component("oneros-wallpape")  # The kernel keeps 15 characters.
     os.kill(old_wallpaper, signal.SIGKILL)
 

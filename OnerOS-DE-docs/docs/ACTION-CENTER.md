@@ -17,13 +17,14 @@ A click on the status icons or the clock opens it, on X11 only:
 | Power saving | The profile `power-saver` of power-profiles-daemon, through `busctl` | The daemon runs |
 | Screen casting | Starts `gnome-network-displays` | It is installed |
 | Rotation | Turns the screen by a quarter through RandR, and back | The driver can |
-| Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for the reminders of the calendar | None |
+| Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for notifications and the reminders of the calendar | None |
 | Settings | Opens the settings | None |
 | Volume and mute | `wpctl` (PipeWire) | Its server can be reached |
 | Brightness | `/sys/class/backlight`, changed through logind | A built-in screen |
 | Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today. Days with events have a dot, and a line below names those of the chosen day. A double click on the clock or a day, or a click on that line, opens the [calendar](PANEL-AND-DOCK.md) | None |
 
 | Music | Below the clock while there is a player that speaks MPRIS on the D-Bus of the session, such as browsers, VLC or mpv with its plugin: cover, title, artist, position, shuffle, previous, play or pause, next, repeat. A click on the bar goes there. Of several, the one that plays is shown | None. Hidden while the calendar is open if there is no room for both |
+| Notifications | Last, while there are any: up to four at once, the wheel shows the others. A click opens what the program offers, or else shows up to six lines of text; the cross removes one, "Wyczyść" all | Room for them; the calendar and the player come first |
 
 - The player is asked by a thread that exists only while the action center is open, so a slow player never holds up the shell. Its time is drawn once a second while it plays. Covers are read from local files only, never from the Internet. Tried with mpv; not with browsers, VLC or Spotify.
 - The buttons have a faint light from above and a thin bright edge, in both styles.
@@ -35,6 +36,18 @@ A click on the status icons or the clock opens it, on X11 only:
 - The values are read when it opens and do not follow changes from elsewhere.
 - The shell waits for these programs, at most 0.4 s, all at the same time. Following events over D-Bus would avoid that; see the open points.
 - The volume was only tried with a stand-in for `wpctl`. None of the other switches, nor the brightness and the battery, have been tried on a real computer.
+
+## Notifications
+
+`oneros-panel` takes them as `org.freedesktop.Notifications` (version 1.2 of the specification) on the D-Bus of the session, from a thread that sleeps until something comes. If another program has that name already, it keeps it, and the log says so.
+
+- Up to three appear below the search field, above other windows, without taking the keyboard: picture, title, up to three lines of text, up to three buttons and a cross. The pointer on them stops their time.
+- They stay for the time in the settings, "Powiadomienia" (`notice-time`, 2 to 60 seconds, 6 by default), unless the program names another. Critical ones have a line in the accent colour and stay until they are closed.
+- Then they wait in the action center, at most 50 and only until the panel ends. A dot beside the clock says that there are some nobody has seen. Those that a program marks as transient are not kept.
+- "Do not disturb" sends them there at once, except critical ones. On a locked screen none appear, critical ones included.
+- Pictures come from the message, a local file or the icon theme, never from the Internet, and are made small at once. Markup is left out, because we do not offer it.
+- Offered: `actions`, `body`, `icon-static`, `persistence`. Not offered: sounds, links, text fields for an answer.
+- Tried with `gdbus` in a nested session on x86_64; not with browsers, mail programs or a second notification service. They also appear above films and games in fullscreen, which may disturb.
 
 ## Contents
 
@@ -49,8 +62,6 @@ A click on the status icons or the clock opens it, on X11 only:
 A toggle whose hardware or service is missing is muted and says so, so that the places stay the same. Users choose which toggles appear and in what order.
 
 Wi-Fi and Bluetooth open a second surface to the left, with a switch, a list and a link to the settings. Wi-Fi has a search field. Networks show whether they are protected in the list itself.
-
-A notification appears below the search field, with a picture, two lines of text, its age and a close button.
 
 ## Sizes
 

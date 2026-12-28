@@ -87,6 +87,7 @@ pub enum Page {
     Openers,
     Network,
     Sound,
+    Notices,
     Lock,
     Saver,
     Keys,
@@ -94,7 +95,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Look,
         Self::Wallpaper,
         Self::Icons,
@@ -103,6 +104,7 @@ impl Page {
         Self::Openers,
         Self::Network,
         Self::Sound,
+        Self::Notices,
         Self::Lock,
         Self::Saver,
         Self::Keys,
@@ -140,6 +142,11 @@ impl Page {
             ),
             Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
+            Self::Notices => (
+                "Powiadomienia",
+                "nie przeszkadzac cisza dymki czas komunikaty",
+                Icon::Quiet,
+            ),
             Self::Lock => (
                 "Blokada ekranu",
                 "haslo bezczynnosc zablokuj uspienie",
@@ -186,12 +193,14 @@ enum Choice {
     Scale,
     ZoomSize,
     ZoomTime,
+    NoticeTime,
 }
 
 /// Minutes until the screen is locked.
 const LOCK_AFTER: [u8; 4] = [0, 5, 10, 30];
 /// How much icons of the dock grow, in percent, and for how many milliseconds.
 const ZOOM_SIZES: [u8; 4] = [10, 20, 35, 50];
+const NOTICE_TIMES: [u8; 4] = [4, 6, 10, 20];
 const ZOOM_TIMES: [u16; 4] = [80, 160, 250, 400];
 const FRAMES: [Frames; 3] = [Frames::Large, Frames::Small, Frames::None];
 
@@ -208,6 +217,7 @@ impl Choice {
             Self::Scale => &["100%", "125%", "150%", "175%", "200%"],
             Self::AnySaver => &["Zegar", "Czarny ekran", "Programy"],
             Self::ZoomSize => &["10%", "20%", "35%", "50%"],
+            Self::NoticeTime => &["4 s", "6 s", "10 s", "20 s"],
             Self::ZoomTime => &["80 ms", "160 ms", "250 ms", "400 ms"],
         }
     }
@@ -241,6 +251,11 @@ impl Choice {
                 all.position(|size| *size == look.dock_zoom_size())
                     .unwrap_or(ZOOM_SIZES.len())
             }
+            Self::NoticeTime => {
+                let mut all = NOTICE_TIMES.iter();
+                all.position(|time| *time == look.notice_time())
+                    .unwrap_or(NOTICE_TIMES.len())
+            }
             Self::ZoomTime => {
                 let mut all = ZOOM_TIMES.iter();
                 all.position(|time| *time == look.dock_zoom_time())
@@ -264,6 +279,7 @@ impl Choice {
             Self::Frames => look.frames = FRAMES[option],
             Self::Scale => look.set_scale(SCALES[option]),
             Self::ZoomSize => look.set_dock_zoom_size(ZOOM_SIZES[option]),
+            Self::NoticeTime => look.set_notice_time(NOTICE_TIMES[option]),
             Self::ZoomTime => look.set_dock_zoom_time(ZOOM_TIMES[option]),
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
             Self::Panel => look.panel_hiding = Hiding::ALL[option],
@@ -279,9 +295,12 @@ impl Choice {
     fn width(self) -> f32 {
         match self {
             Self::Switcher => 132.0,
-            Self::LockAfter | Self::SaverAfter | Self::Scale | Self::ZoomSize | Self::ZoomTime => {
-                64.0
-            }
+            Self::LockAfter
+            | Self::SaverAfter
+            | Self::Scale
+            | Self::ZoomSize
+            | Self::ZoomTime
+            | Self::NoticeTime => 64.0,
             Self::Saver | Self::AnySaver | Self::Panel | Self::Dock => 104.0,
             _ => 84.0,
         }
@@ -304,6 +323,7 @@ enum Switch {
     DockEverywhere,
     AllWorkspaces,
     DockZoom,
+    Quiet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -837,6 +857,13 @@ impl Preferences {
                 }
                 vec![group(None, rows)]
             }
+            Page::Notices => {
+                let hint = "Tylko ważne pokażą się na ekranie, reszta czeka w centrum akcji.";
+                let quiet = Row::Switch("Nie przeszkadzać", hint, Switch::Quiet);
+                let hint = "Jeśli program nie poda innego czasu.";
+                let time = Row::Options("Pokazuj przez", hint, Choice::NoticeTime);
+                vec![group(None, vec![quiet, time])]
+            }
             Page::Saver => {
                 let kind = if oneros_core::lock::savers().is_empty() {
                     Choice::Saver
@@ -1212,6 +1239,9 @@ impl Preferences {
             }
             Control::Switch(Switch::AllWorkspaces) => {
                 self.appearance.dock_all_workspaces = !self.appearance.dock_all_workspaces;
+            }
+            Control::Switch(Switch::Quiet) => {
+                self.appearance.do_not_disturb = !self.appearance.do_not_disturb;
             }
             Control::Switch(Switch::DockZoom) => {
                 self.appearance.dock_zoom = !self.appearance.dock_zoom;
@@ -1666,6 +1696,7 @@ impl Preferences {
                     Switch::Wifi => self.state.network.wifi == Some(true),
                     Switch::PanelEverywhere => self.appearance.panel_everywhere,
                     Switch::AllWorkspaces => self.appearance.dock_all_workspaces,
+                    Switch::Quiet => self.appearance.do_not_disturb,
                     Switch::DockZoom => self.appearance.dock_zoom,
                     Switch::DockEverywhere => self.appearance.dock_everywhere,
                     Switch::Filling => self.filling == Some(true),
@@ -1977,6 +2008,7 @@ mod tests {
             (Page::Look, Control::Option(Choice::Frames, 2)),
             (Page::Wallpaper, Control::Wallpaper(4)),
             (Page::Wallpaper, Control::Option(Choice::Fit, 1)),
+            (Page::Notices, Control::Option(Choice::NoticeTime, 2)),
             (Page::Windows, Control::Option(Choice::Switcher, 1)),
             (Page::Windows, Control::Option(Choice::Panel, 2)),
             (Page::Windows, Control::Option(Choice::Dock, 1)),

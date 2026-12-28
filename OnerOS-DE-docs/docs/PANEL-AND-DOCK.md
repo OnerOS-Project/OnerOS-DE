@@ -193,6 +193,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     desktop-grid = on
     night-light = off
     do-not-disturb = off
+    notice-time = 6
     animations = on
     icons = automatic
     theme-icons = off

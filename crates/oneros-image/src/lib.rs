@@ -121,6 +121,35 @@ pub fn load(path: &Path, most: u32) -> Result<Image> {
     }
 }
 
+/// A picture that is in memory already: rows of red, green, blue and, with four
+/// channels, alpha. `stride` is the number of bytes from one row to the next.
+pub fn raw(
+    size: (u32, u32),
+    stride: usize,
+    channels: usize,
+    data: &[u8],
+    most: u32,
+) -> Result<Image> {
+    check(size, MOST_PIXELS)?;
+    let wide = size.0 as usize * channels;
+    if size.0 == 0 || size.1 == 0 || !(3..=4).contains(&channels) || stride < wide {
+        return Err("no picture".into());
+    }
+    let mut shrink = Shrink::new(size, most)?;
+    // The last row may end early.
+    let mut rows = data.chunks(stride);
+    for _ in 0..size.1 {
+        let row = rows.next().and_then(|row| row.get(..wide));
+        let row = row.ok_or("the picture ends early")?;
+        let pixel = |p: &[u8]| [p[0], p[1], p[2], p.get(3).copied().unwrap_or(255)];
+        shrink.add(row.chunks_exact(channels).map(pixel));
+    }
+    Ok(Image {
+        small: shrink.small,
+        size,
+    })
+}
+
 fn jpeg(file: impl BufRead, most: u32) -> Result<Image> {
     use jpeg_decoder::{Decoder, PixelFormat};
     let mut decoder = Decoder::new(file);
@@ -396,6 +425,23 @@ mod tests {
         let expected = [&first, &last, &last, &first, &first, &first, &last, &last];
         assert!(all.iter().eq(expected), "{all:?}");
         assert_eq!(turned(picture(), 6).unwrap().height(), 2);
+    }
+
+    #[test]
+    fn pictures_in_memory_are_read() {
+        // Rows of one pixel with two bytes that mean nothing.
+        let data = [9, 8, 7, 0, 0, 6, 5, 4];
+        let image = raw((1, 2), 5, 3, &data, 8).unwrap();
+        assert_eq!(image.small.data(), [9, 8, 7, 255, 6, 5, 4, 255]);
+        for (size, stride, channels) in [
+            ((1, 3), 5, 3),
+            ((0, 1), 5, 3),
+            ((2, 1), 5, 3),
+            ((1, 1), 5, 5),
+            ((60_000, 60_000), 180_000, 3),
+        ] {
+            assert!(raw(size, stride, channels, &data, 8).is_err(), "{size:?}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 pub mod appearance;
 pub mod battery;
+pub mod bus;
 pub mod color;
 pub mod desktop;
 pub mod displays;

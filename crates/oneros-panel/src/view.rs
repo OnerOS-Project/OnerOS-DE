@@ -50,6 +50,8 @@ pub struct View {
     width: f32,
     height: f32,
     workspaces: Workspaces,
+    /// Notifications wait that nobody has looked at.
+    unread: bool,
     clock: Clock,
     typing: Option<Typing>,
 }
@@ -85,6 +87,7 @@ impl View {
             width: pixels.0 as f32 / scale,
             height: pixels.1 as f32 / scale,
             workspaces: Workspaces::default(),
+            unread: false,
             clock: Clock::default(),
             typing: None,
         })
@@ -178,6 +181,7 @@ impl View {
     pub fn follow(&mut self, other: &Self) {
         self.workspaces = other.workspaces.clone();
         self.clock = other.clock.clone();
+        self.unread = other.unread;
     }
 
     pub fn set_workspaces(&mut self, fonts: &mut Fonts, workspaces: Workspaces) -> Option<Span> {
@@ -298,6 +302,11 @@ impl View {
         self.span(MARGIN, width)
     }
 
+    pub fn set_unread(&mut self, fonts: &mut Fonts, unread: bool) -> Option<Span> {
+        let before = std::mem::replace(&mut self.unread, unread);
+        (before != unread).then(|| self.draw_clock(fonts))
+    }
+
     fn draw_clock(&mut self, fonts: &mut Fonts) -> Span {
         let (width, middle) = (self.clock_width(), self.height / 2.0);
         let left = self.width - width;
@@ -306,6 +315,11 @@ impl View {
         let used = self
             .painter
             .text(fonts, &self.clock.time, x, middle, STRONG, TEXT);
+        if self.unread {
+            let color = self.look.accent;
+            let (x, y) = (x + used, middle - 11.0);
+            self.painter.rounded(x, y, 6.0, 6.0, 3.0, color);
+        }
         if self.width > SMALL {
             self.painter.text(
                 fonts,
