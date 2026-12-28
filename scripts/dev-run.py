@@ -6,6 +6,7 @@ Usage: dev-run.py           open a window; logs go to this terminal, Ctrl-C ends
 
 Build first; `make run` and `make test-run` do that.
 """
+import contextlib
 import os
 import pathlib
 import pwd
@@ -43,8 +44,12 @@ def self_test(proc, children, how):
                      if "terminal" in w["class"] and w["x"] > 0), None)
 
     def component(name):
-        return next((int(p) for p in children()
-                     if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == name), None)
+        for p in children():
+            # A child can end between the two steps.
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                if pathlib.Path(f"/proc/{p}/comm").read_text().strip() == name:
+                    return int(p)
+        return None
 
     def window_manager():
         return component("oneros-wm")
