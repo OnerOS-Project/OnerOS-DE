@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use oneros_core::displays::{Display, Mode, Turn, Use};
+use oneros_core::timing::Timing;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::randr::{
     self, ConnectionExt as _, Crtc, ModeFlag, ModeInfo, Output, Rotation,
@@ -136,6 +137,8 @@ fn label(connector: &str) -> String {
 }
 
 fn read_state(conn: &RustConnection, root: Window) -> Result<State> {
+    let range = conn.randr_get_screen_size_range(root)?.reply()?;
+    let limit = (range.max_width.into(), range.max_height.into());
     let resources = conn.randr_get_screen_resources_current(root)?.reply()?;
     let time = resources.config_timestamp;
     let primary = conn.randr_get_output_primary(root)?.reply()?.output;
@@ -227,17 +230,23 @@ fn read_state(conn: &RustConnection, root: Window) -> Result<State> {
                 });
             }
         }
+        let mut display = Display {
+            label: title.unwrap_or_else(|| label(&name)),
+            analogue: ["VGA", "DVI-A", "TV"]
+                .iter()
+                .any(|kind| name.starts_with(kind)),
+            name,
+            id,
+            modes: modes.iter().map(|mode| mode.0).collect(),
+            best,
+            turns,
+            limit,
+            on,
+            primary: output == primary && on.is_some(),
+        };
+        display.add_usual();
         known.push(Known {
-            display: Display {
-                label: title.unwrap_or_else(|| label(&name)),
-                name,
-                id,
-                modes: modes.iter().map(|mode| mode.0).collect(),
-                best,
-                turns,
-                on,
-                primary: output == primary && on.is_some(),
-            },
+            display,
             output,
             crtc: info.crtc,
             crtcs: info.crtcs,
@@ -281,11 +290,11 @@ pub fn apply(conn: &RustConnection, root: Window, wanted: &[Display]) -> Result<
     let before = read(conn, root)?;
     // Nobody sees the steps in between, or changes something meanwhile.
     conn.grab_server()?;
-    let mut result = change(conn, root, wanted);
+    let mut result = teach(conn, root, wanted).and_then(|()| change(conn, root, wanted));
     if result.is_err()
         && let Err(error) = change(conn, root, &before)
     {
-        result = result.map_err(|first| format!("{first}; and back: {error}").into());
+        result = result.map_err(|first| format!("{first}; powrót: {error}").into());
     }
     conn.ungrab_server()?;
     conn.flush()?;
@@ -299,6 +308,65 @@ struct Step {
     mode: randr::Mode,
 }
 
+/// Tell the server about modes that it does not know yet.
+fn teach(conn: &RustConnection, root: Window, wanted: &[Display]) -> Result<()> {
+    let state = read_state(conn, root)?;
+    for display in wanted {
+        let known = state.known.iter().find(|one| one.display.id == display.id);
+        let (Some(used), Some(known)) = (display.on, known) else {
+            continue;
+        };
+        if known.modes.iter().any(|mode| mode.0 == used.mode) {
+            continue;
+        }
+        let timing = Timing::of(used.mode, !display.analogue);
+        let sync = if timing.reduced {
+            ModeFlag::HSYNC_POSITIVE | ModeFlag::VSYNC_NEGATIVE
+        } else {
+            ModeFlag::HSYNC_NEGATIVE | ModeFlag::VSYNC_POSITIVE
+        };
+        let name = format!("{}x{}_{}", timing.width, timing.height, used.mode.rate);
+        let info = ModeInfo {
+            id: 0,
+            width: timing.width as u16,
+            height: timing.height as u16,
+            dot_clock: timing.clock,
+            hsync_start: timing.hsync.0 as u16,
+            hsync_end: timing.hsync.1 as u16,
+            htotal: timing.htotal as u16,
+            hskew: 0,
+            vsync_start: timing.vsync.0 as u16,
+            vsync_end: timing.vsync.1 as u16,
+            vtotal: timing.vtotal as u16,
+            name_len: name.len() as u16,
+            mode_flags: sync,
+        };
+        // Another monitor may have asked for it before.
+        let resources = conn.randr_get_screen_resources_current(root)?.reply()?;
+        let same = |mode: &&ModeInfo| {
+            let numbers = |mode: &ModeInfo| {
+                let sync = (mode.hsync_start, mode.vsync_start, mode.mode_flags);
+                (mode.dot_clock, mode.htotal, mode.vtotal, sync)
+            };
+            (mode.width, mode.height) == (info.width, info.height)
+                && numbers(mode) == numbers(&info)
+        };
+        let mode = match resources.modes.iter().find(same) {
+            Some(mode) => mode.id,
+            None => {
+                let made = conn.randr_create_mode(root, info, name.as_bytes())?;
+                made.reply()
+                    .map_err(|_| "serwer nie przyjmuje nowych rozdzielczości")?
+                    .mode
+            }
+        };
+        conn.randr_add_output_mode(known.output, mode)?
+            .check()
+            .map_err(|_| "sterownik odrzuca tę rozdzielczość")?;
+    }
+    Ok(())
+}
+
 /// Which part of the graphics card drives which monitor. Those that are in use
 /// stay, so that monitors that do not change need not go dark.
 fn plan(state: &State, wanted: &[Display]) -> Result<Vec<Step>> {
@@ -309,9 +377,9 @@ fn plan(state: &State, wanted: &[Display]) -> Result<Vec<Step>> {
             continue;
         };
         let known = state.known.iter().find(|one| one.display.id == display.id);
-        let known = known.ok_or_else(|| format!("{} is not connected", display.name))?;
+        let known = known.ok_or_else(|| format!("{} nie jest podłączony", display.name))?;
         let mode = known.modes.iter().find(|mode| mode.0 == used.mode);
-        let mode = mode.ok_or_else(|| format!("{} has no such mode", display.name))?;
+        let mode = mode.ok_or_else(|| format!("{} nie ma takiej rozdzielczości", display.name))?;
         let step = Step {
             crtc: known.crtc,
             output: known.output,
@@ -329,7 +397,7 @@ fn plan(state: &State, wanted: &[Display]) -> Result<Vec<Step>> {
     for (mut step, known) in open {
         let free = |crtc: &&Crtc| steps.iter().all(|other| other.crtc != **crtc);
         let crtc = known.crtcs.iter().find(free);
-        step.crtc = *crtc.ok_or("the graphics card cannot drive so many monitors")?;
+        step.crtc = *crtc.ok_or("karta graficzna nie obsłuży tylu ekranów naraz")?;
         steps.push(step);
     }
     Ok(steps)
@@ -345,12 +413,15 @@ fn change(conn: &RustConnection, root: Window, wanted: &[Display]) -> Result<()>
         height = height.max(area.bottom());
     }
     if steps.is_empty() {
-        return Err("at least one monitor has to stay on".into());
+        return Err("jeden ekran musi zostać włączony".into());
     }
     let range = conn.randr_get_screen_size_range(root)?.reply()?;
     let (most_wide, most_high) = (i32::from(range.max_width), i32::from(range.max_height));
     if width > most_wide || height > most_high {
-        return Err(format!("larger than {most_wide} by {most_high}").into());
+        return Err(format!(
+            "wszystkie ekrany razem mogą mieć tu najwyżej {most_wide} × {most_high}"
+        )
+        .into());
     }
     width = width.max(range.min_width.into());
     height = height.max(range.min_height.into());
@@ -369,7 +440,7 @@ fn change(conn: &RustConnection, root: Window, wanted: &[Display]) -> Result<()>
         let request = conn.randr_set_crtc_config(crtc, now, time, x, y, mode, turn, &outputs)?;
         match request.reply()?.status {
             randr::SetConfig::SUCCESS => Ok(()),
-            status => Err(format!("the server refuses it: {status:?}").into()),
+            status => Err(format!("serwer odmawia ({status:?})").into()),
         }
     };
     let same = |crtc: Crtc, step: &Step| {
@@ -459,6 +530,8 @@ mod tests {
                 modes: vec![mode],
                 best: mode,
                 turns: vec![Turn::Normal],
+                limit: (16_384, 16_384),
+                analogue: false,
                 on: Some(used),
                 primary: false,
             },

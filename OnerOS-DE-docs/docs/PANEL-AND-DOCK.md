@@ -87,7 +87,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 
 ## Implemented: `oneros-panel`
 
-`oneros-panel [--scale N] [--appearance FILE]` draws the panel, dock and start menu of `oneros-2026` on X11.
+`oneros-panel [--scale N] [--appearance FILE] [--open displays]` draws the panel, dock and start menu of `oneros-2026` on X11.
 
 | | Works | Missing |
 |---|---|---|
@@ -143,7 +143,10 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 - "Taki sam" shows the same on all monitors, in the largest size they share, if possible without exceeding what one of them recommends.
 - A profile stores an arrangement under a name. It can be used while exactly its monitors are connected. They are recognized by maker, product and serial number, not by the connector; monitors that do not tell these are known by their connector.
 - What was kept last with the same monitors returns by itself at the start of a session and when a monitor is connected. A monitor that was never seen is turned on at the right of the others. All of this is in `~/.config/oneros/displays.conf`.
-- Not there yet: a scale for each monitor, own modes, and a choice of the monitor for windows of an application.
+- **Sizes:** besides the modes of the monitor, the usual ones up to its largest are offered, such as 1920 × 1080 on a 4K monitor. "Własna…" takes any size and rate, such as `1920x1080@75`. Their timings follow CVT 1.1 (`oneros-core/src/timing.rs`), with little blanking except on analogue cables, and are given to the server when "Zastosuj" is pressed. The driver may refuse them. A typed size that is larger than all of the monitor's own does not return by itself at the next start.
+- **Rotation** takes the largest size that fits when the server has no room for the present one turned, as in a nested window, and says so.
+- **Scale** of the interface, 100 to 200% (`scale` in `appearance.conf`), for all monitors together. Our applications and window frames follow at once; the panel starts anew in the same process and opens this page again; the lock screen follows when it is shown. GTK gets `Xft/DPI` through XSETTINGS, and Qt and terminals `Xft.dpi` in the X resources; programs that run already may need a restart. Corners of windows do not grow.
+- Not there yet: a scale for each monitor, and a choice of the monitor for windows of an application.
 
 **Out of the way:** panel and dock can each stay visible, avoid windows (`overlap`: they leave while a window reaches into their place), or always hide (`always`). The pointer at their edge of the screen brings them back, and so does a menu that belongs to them; 0.3 seconds after the pointer has left they go again. Windows then get the whole screen. Not above a fullscreen window. The choice is on the page "Okna".
 

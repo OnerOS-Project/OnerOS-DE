@@ -1,6 +1,6 @@
 //! The shell of OnerOS DE: top panel, dock and start menu.
 //!
-//! Usage: oneros-panel [--scale N] [--appearance FILE]
+//! Usage: oneros-panel [--scale N] [--appearance FILE] [--open displays]
 //!
 //! Only X11 is supported so far. See `OnerOS-DE-docs/docs/PANEL-AND-DOCK.md`.
 
@@ -30,33 +30,33 @@ mod windows;
 mod x11;
 mod xsettings;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use nix::unistd::Pid;
 use oneros_core::settings;
 use oneros_x11::Result;
 
-const USAGE: &str = "usage: oneros-panel [--scale N] [--appearance FILE]";
+const USAGE: &str = "usage: oneros-panel [--scale N] [--appearance FILE] [--open displays]";
 
-fn arguments() -> Result<(f32, Option<PathBuf>)> {
-    let (mut scale, mut appearance) = (1.0, None);
+fn arguments() -> Result<x11::Options> {
+    let mut options = x11::Options::default();
     let mut arguments = std::env::args_os().skip(1);
     while let Some(name) = arguments.next() {
         let value = arguments.next().ok_or(USAGE)?;
         match name.to_str() {
             Some("--scale") => {
-                scale = value
-                    .to_str()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|v| (1.0..=4.0).contains(v))
-                    .ok_or("--scale is a number from 1 to 4")?;
+                let scale = value.to_str().and_then(|v| v.parse().ok());
+                let scale = scale.filter(|v| (1.0..=4.0).contains(v));
+                options.scale = Some(scale.ok_or("--scale is a number from 1 to 4")?);
             }
-            Some("--appearance") => appearance = Some(value.into()),
+            Some("--appearance") => options.settings = Some(value.into()),
+            Some("--open") if value == "displays" => options.displays = true,
             _ => return Err(USAGE.into()),
         }
     }
-    Ok((scale, appearance))
+    options.settings = options.settings.or_else(settings::appearance_file);
+    options.session = session();
+    Ok(options)
 }
 
 /// The session manager, if it is our parent. Its process id comes with the
@@ -68,8 +68,7 @@ fn session() -> Option<Pid> {
 }
 
 fn run() -> Result<()> {
-    let (scale, file) = arguments()?;
-    x11::run(scale, file.or_else(settings::appearance_file), session())
+    x11::run(arguments()?)
 }
 
 fn main() -> ExitCode {

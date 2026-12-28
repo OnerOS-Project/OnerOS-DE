@@ -38,6 +38,30 @@ const NONE: Extents = Extents {
     bottom: 0,
 };
 
+/// Which frames, and how large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    frames: Frames,
+    percent: u16,
+}
+
+impl Kind {
+    pub fn new(look: &Appearance) -> Self {
+        Self {
+            frames: look.frames,
+            percent: look.percent(),
+        }
+    }
+
+    fn scale(self) -> f32 {
+        f32::from(self.percent) / 100.0
+    }
+
+    fn pixels(self, logical: i32) -> i32 {
+        logical * i32::from(self.percent) / 100
+    }
+}
+
 /// What we draw around a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decoration {
@@ -47,12 +71,14 @@ pub enum Decoration {
 }
 
 impl Decoration {
-    pub fn extents(self, frames: Frames, maximized: bool) -> Extents {
-        let (border, title) = match frames {
+    pub fn extents(self, kind: Kind, maximized: bool) -> Extents {
+        let (border, title) = match kind.frames {
             Frames::Large => (BORDERS.0, TITLES.0),
             Frames::Small => (BORDERS.1, TITLES.1),
             Frames::None => (0, TITLES.0),
         };
+        // The corners do not grow, and the line has to fit into them.
+        let (border, title) = (kind.pixels(border).min(4), kind.pixels(title));
         // Maximized windows need no edges to grab.
         let border = if maximized { 0 } else { border };
         let top = match self {
@@ -84,7 +110,7 @@ const BUTTONS: [Part; 3] = [Part::Close, Part::Maximize, Part::Minimize];
 
 /// Whether there is a title bar, and not only the line.
 fn has_title(extents: Extents) -> bool {
-    extents.top > BORDERS.0
+    extents.top > RADIUS
 }
 
 /// Size of the square buttons.
@@ -132,7 +158,7 @@ pub fn part_at((x, y): (i32, i32), (width, height): (i32, i32), extents: Extents
 pub struct Painter {
     /// Background of the active window's frame.
     pub accent: Rgb,
-    pub frames: Frames,
+    pub kind: Kind,
     gc: Gcontext,
     fonts: Fonts,
     /// Whether the server can cut the corners off.
@@ -206,7 +232,7 @@ impl Painter {
         conn.close_font(cursor_font)?;
         Ok(Self {
             accent: look.accent(),
-            frames: look.frames,
+            kind: Kind::new(look),
             gc,
             fonts: Fonts::default(),
             rounded: conn
@@ -453,7 +479,13 @@ impl Painter {
     fn title_bar(&mut self, width: i32, look: &Look, line: Rgb) -> Option<Canvas> {
         let (border, title_height) = (look.extents.left, look.extents.top);
         let button_size = button_size(look.extents);
-        let style = TextStyle::medium(if title_height == TITLES.0 { 14.0 } else { 12.0 });
+        let scale = self.kind.scale();
+        let size = if self.kind.frames == Frames::Small {
+            12.0
+        } else {
+            14.0
+        };
+        let style = TextStyle::medium(size * scale);
         let mut canvas = Canvas::new(1.0, (u32::try_from(width).ok()?, title_height as u32))?;
         let whole = width as f32;
         canvas.fill(0.0, 0.0, whole, title_height as f32, BAR);
@@ -477,21 +509,28 @@ impl Painter {
         }
 
         for (index, button) in (1..=count).zip(BUTTONS) {
-            // Icons are 10 pixels wide in the middle of a button.
-            let x = (width - MARGIN - index * button_size + (button_size - 10) / 2) as f32;
-            let y = (title_height / 2 - 5) as f32;
+            // Icons are 10 logical pixels wide in the middle of a button.
+            let wide = (10.0 * scale).round();
+            let line = scale.floor();
+            let x = (width - MARGIN - index * button_size) as f32;
+            let x = x + ((button_size as f32 - wide) / 2.0).floor();
+            let y = (title_height / 2) as f32 - (wide / 2.0).floor();
             match button {
-                Part::Close => canvas.icon(Icon::Close, x - 3.0, y - 3.0, 16.0, color),
+                Part::Close => {
+                    let edge = 3.0 * scale;
+                    canvas.icon(Icon::Close, x - edge, y - edge, 16.0 * scale, color);
+                }
                 Part::Maximize if look.maximized => {
-                    canvas.fill(x + 3.0, y, 7.0, 1.0, color);
-                    canvas.fill(x + 9.0, y, 1.0, 7.0, color);
-                    canvas.outline(x, y + 3.0, 7.0, 7.0, 1.0, color);
+                    let (back, side) = ((3.0 * scale).round(), (7.0 * scale).round());
+                    canvas.fill(x + back, y, side, line, color);
+                    canvas.fill(x + wide - line, y, line, side, color);
+                    canvas.outline(x, y + back, side, side, line, color);
                 }
                 Part::Maximize => {
-                    canvas.outline(x, y, 10.0, 10.0, 1.0, color);
-                    canvas.fill(x, y + 2.0, 10.0, 1.0, color);
+                    canvas.outline(x, y, wide, wide, line, color);
+                    canvas.fill(x, y + 2.0 * line, wide, line, color);
                 }
-                _ => canvas.fill(x, y + 5.0, 10.0, 1.0, color),
+                _ => canvas.fill(x, y + (wide / 2.0).floor(), wide, line, color),
             }
         }
 
@@ -573,15 +612,22 @@ pub struct Around([Corner; 4]);
 mod tests {
     use super::*;
 
+    fn kind(frames: Frames) -> Kind {
+        Kind {
+            frames,
+            percent: 100,
+        }
+    }
+
     const SIZE: (i32, i32) = (300, 200);
     const BORDER: i32 = BORDERS.0;
 
     fn normal() -> Extents {
-        Decoration::Full.extents(Frames::Large, false)
+        Decoration::Full.extents(kind(Frames::Large), false)
     }
 
     fn maximized() -> Extents {
-        Decoration::Full.extents(Frames::Large, true)
+        Decoration::Full.extents(kind(Frames::Large), true)
     }
 
     fn edge(left: bool, right: bool, top: bool, bottom: bool) -> Part {
@@ -625,7 +671,7 @@ mod tests {
 
     #[test]
     fn small_frames_have_the_same_parts() {
-        let small = Decoration::Full.extents(Frames::Small, false);
+        let small = Decoration::Full.extents(kind(Frames::Small), false);
         assert!(small.top < normal().top && small.left == 1);
         assert_eq!(part_at((299 - MARGIN - 5, 12), SIZE, small), Part::Close);
         assert_eq!(
@@ -639,15 +685,15 @@ mod tests {
             edge(true, false, false, false)
         );
         // Without the line, the title bar stays.
-        let bare = Decoration::Full.extents(Frames::None, false);
+        let bare = Decoration::Full.extents(kind(Frames::None), false);
         assert_eq!((bare.top, bare.left, bare.bottom), (normal().top, 0, 0));
         assert_eq!(part_at((0, 10), SIZE, bare), Part::Title);
-        assert_eq!(Decoration::Line.extents(Frames::None, false), NONE);
+        assert_eq!(Decoration::Line.extents(kind(Frames::None), false), NONE);
     }
 
     #[test]
     fn a_line_alone_is_only_an_edge() {
-        let extents = Decoration::Line.extents(Frames::Large, false);
+        let extents = Decoration::Line.extents(kind(Frames::Large), false);
         assert_eq!(
             part_at((100, 1), SIZE, extents),
             edge(false, false, true, false)
@@ -657,7 +703,7 @@ mod tests {
             part_at((299, 199), SIZE, extents),
             edge(false, true, false, true)
         );
-        assert_eq!(Decoration::Line.extents(Frames::Large, true), NONE);
+        assert_eq!(Decoration::Line.extents(kind(Frames::Large), true), NONE);
     }
 
     #[test]

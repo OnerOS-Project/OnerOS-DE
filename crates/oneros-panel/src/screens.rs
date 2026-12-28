@@ -4,11 +4,12 @@
 use oneros_core::color::Rgb;
 use oneros_core::displays::{self, Display, Mode, Profiles, Turn};
 use oneros_core::geometry::Rect;
+use oneros_core::timing::{self, Timing};
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, STRONG, TextStyle};
 use oneros_ui::Key;
 use oneros_ui::controls::{SMALL, Touch, WARNING, button};
 use oneros_ui::look::{Look, Place, TEXT};
-use oneros_ui::parts::{Text, field};
+use oneros_ui::parts::{Question, Text, field};
 
 use crate::menu::Action;
 
@@ -53,6 +54,8 @@ pub enum Hit {
     Mirror(bool),
     Size(u32, u32),
     MoreSizes,
+    /// Type a size.
+    Custom,
     Rate(u32),
     Turn(usize),
     Use(usize),
@@ -117,6 +120,8 @@ pub struct Screens {
     all_sizes: bool,
     drag: Option<Drag>,
     naming: Option<Text>,
+    /// Lies over the whole window.
+    pub asking: Option<Question<()>>,
 }
 
 /// Buttons side by side, up to the right edge.
@@ -279,16 +284,19 @@ impl Screens {
         let mut sizes = self.sizes();
         let more = sizes.len() > FEW + 1;
         if more && !self.all_sizes {
-            let size = self
-                .current()
-                .and_then(|d| d.on)
-                .map(|used| used.mode.size());
-            let at = sizes.iter().position(|one| Some(*one) == size);
-            // The one in use is always among them.
-            if let Some(at) = at.filter(|at| *at >= FEW) {
-                sizes.swap(FEW - 1, at);
-            }
+            let current = self.current();
+            let used = current.and_then(|d| d.on).map(|used| used.mode.size());
+            let best = current.map(|display| display.best.size());
+            // The one in use and the best one, then those that people know.
+            let rank = |size: &(u32, u32)| {
+                let size = Some(*size);
+                let known = timing::USUAL.iter().any(|one| Some(*one) == size);
+                (size != used, size != best, !known)
+            };
+            let all = sizes.clone();
+            sizes.sort_by_key(rank);
             sizes.truncate(FEW);
+            sizes.sort_by_key(|size| all.iter().position(|one| one == size));
         }
         (sizes, more)
     }
@@ -309,7 +317,9 @@ impl Screens {
             Row::Sizes => {
                 let (sizes, more) = self.offered();
                 let sizes = sizes.into_iter().map(|(w, h)| Hit::Size(w, h));
-                sizes.chain(more.then_some(Hit::MoreSizes)).collect()
+                let own = !displays::is_mirrored(&self.plan);
+                let sizes = sizes.chain(more.then_some(Hit::MoreSizes));
+                sizes.chain(own.then_some(Hit::Custom)).collect()
             }
             Row::Rates => {
                 let rates = self.rates().into_iter();
@@ -527,6 +537,57 @@ impl Screens {
         })
     }
 
+    fn no_room(&self) -> String {
+        let (width, height) = self.plan.first().map_or((0, 0), |display| display.limit);
+        format!("Za dużo: ten serwer ekranu mieści razem {width} × {height}.")
+    }
+
+    fn check_room(&mut self) {
+        if !displays::has_room(&self.plan) {
+            self.problem = Some(self.no_room());
+        }
+    }
+
+    /// The question about a size was answered with yes.
+    pub fn agree(&mut self) {
+        let Some(question) = &mut self.asking else {
+            return;
+        };
+        let typed = question
+            .text
+            .as_ref()
+            .and_then(|text| timing::parse(&text.0));
+        let Some((size, rate)) = typed else {
+            question.problem = Some("Wpisz szerokość x wysokość, najmniej 320x200.".to_owned());
+            return;
+        };
+        let at = self.chosen;
+        let Some(display) = self.plan.get_mut(at) else {
+            return;
+        };
+        if size.0 > display.limit.0 || size.1 > display.limit.1 {
+            let (width, height) = display.limit;
+            question.problem = Some(format!("Najwięcej na tym serwerze to {width} × {height}."));
+            return;
+        }
+        self.asking = None;
+        // One of the monitor's own is better, if it is as good as the same.
+        let own = display.rates(size).into_iter();
+        let own = own.min_by_key(|mode| mode.rate.abs_diff(rate * 1000));
+        let own = own.filter(|mode| mode.rate.abs_diff(rate * 1000) < 1000);
+        let mode = own.unwrap_or_else(|| Timing::new(size, rate, !display.analogue).mode());
+        display.add(mode);
+        if let Some(used) = &mut display.on {
+            used.mode = mode;
+        }
+        // Being able to is no change yet.
+        if let Some(now) = self.now.get_mut(at) {
+            now.add(mode);
+        }
+        displays::tidy(&mut self.plan, None);
+        self.check_room();
+    }
+
     pub fn activate(&mut self, hit: Hit) -> Option<Action> {
         self.problem = None;
         let at = self.chosen;
@@ -565,6 +626,14 @@ impl Screens {
                 let mode = rates.min_by_key(|mode| mode.rate.abs_diff(wanted))?;
                 display.on.as_mut()?.mode = mode;
                 displays::tidy(&mut self.plan, None);
+                self.check_room();
+            }
+            Hit::Custom => {
+                let title = "Własna rozdzielczość".to_owned();
+                let detail = "Na przykład 1920x1080 albo 1920x1080@75".to_owned();
+                let size = self.current()?.on?.mode.size();
+                let question = Question::new(title, detail, "Użyj", ());
+                self.asking = Some(question.with_text(format!("{}x{}", size.0, size.1)));
             }
             Hit::MoreSizes => self.all_sizes = !self.all_sizes,
             Hit::Rate(rate) => {
@@ -572,9 +641,14 @@ impl Screens {
                 self.plan.get_mut(at)?.on.as_mut()?.mode = mode;
             }
             Hit::Turn(turn) => {
-                let display = self.plan.get_mut(at)?;
-                display.on.as_mut()?.turn = *display.turns.get(turn)?;
-                displays::tidy(&mut self.plan, None);
+                let display = self.plan.get(at)?;
+                let (old, turn) = (display.on?.mode, *display.turns.get(turn)?);
+                if !displays::rotate(&mut self.plan, at, turn) {
+                    self.problem = Some(self.no_room());
+                } else if self.plan[at].on.is_some_and(|used| used.mode != old) {
+                    self.problem =
+                        Some("Po obrocie mieści się tu tylko mniejsza rozdzielczość.".to_owned());
+                }
             }
             Hit::Use(profile) => {
                 let profile = self.profiles.named().nth(profile)?;
@@ -724,6 +798,7 @@ impl Screens {
             Hit::Size(width, height) => format!("{width} × {height}"),
             Hit::MoreSizes if self.all_sizes => "Mniej".to_owned(),
             Hit::MoreSizes => format!("Wszystkie ({})", self.sizes().len()),
+            Hit::Custom => "Własna…".to_owned(),
             Hit::Rate(one) => {
                 let mode = self.rates().into_iter().find(|mode| mode.rate == one);
                 mode.map(rate).unwrap_or_default()
@@ -925,6 +1000,8 @@ pub mod tests {
             best: modes[1],
             modes: modes.clone(),
             turns: Turn::ALL.to_vec(),
+            limit: (16_384, 16_384),
+            analogue: false,
             on: None,
             primary: false,
         };
@@ -940,6 +1017,28 @@ pub mod tests {
     fn places(screens: &Screens) -> Vec<(i32, i32)> {
         let used = screens.plan.iter().filter_map(|display| display.on);
         used.map(|used| used.at).collect()
+    }
+
+    #[test]
+    fn an_own_size_can_be_typed() {
+        let mut screens = screens();
+        let mut answer = |text: &str| {
+            screens.activate(Hit::Custom);
+            if let Some(question) = &mut screens.asking {
+                question.text = Some(Text(text.to_owned()));
+            }
+            screens.agree();
+            let open = screens.asking.take().is_some();
+            (open, screens.plan[0].on.unwrap().mode)
+        };
+        let before = answer("nonsense");
+        assert!(before.0);
+        assert_eq!(answer("20000x100"), before);
+        let (open, mode) = answer("1504x846@50");
+        assert!(!open && mode.size() == (1504, 846));
+        assert!(mode.rate.abs_diff(50_000) < 500);
+        assert!(screens.plan[0].modes.contains(&mode));
+        assert!(screens.problem.is_none());
     }
 
     #[test]

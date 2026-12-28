@@ -131,7 +131,6 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 
 ## Known gaps
 
-- Frames do not follow the scale of the shell.
 - No tiling. A window is offered for a free half, not for quarters. Shortcuts cannot be changed.
 - Any new window takes the focus, even while the user is typing.
 - When the whole machine is overloaded, a very fast drag can stop short. Seen in 0.3 % of runs with 27 test sessions at once; the cause is unknown.

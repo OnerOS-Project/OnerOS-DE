@@ -10,7 +10,9 @@ mod windows;
 
 use std::collections::HashMap;
 use std::os::fd::AsFd as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -318,6 +320,8 @@ struct Shell {
     connected: Vec<String>,
     question: Option<Question>,
     scale: f32,
+    /// The scale does not follow the settings.
+    fixed: bool,
     gc: Gcontext,
     atoms: Atoms,
     wallpaper_atoms: WallpaperAtoms,
@@ -376,10 +380,35 @@ struct Changes {
     monitors: bool,
 }
 
+/// How the panel was started.
+#[derive(Default)]
+pub struct Options {
+    /// Device pixels for each logical one, in place of the settings.
+    pub scale: Option<f32>,
+    pub settings: Option<PathBuf>,
+    pub session: Option<Pid>,
+    /// Begin with the settings of the monitors.
+    pub displays: bool,
+}
+
+/// Start anew in the same process, for another scale. The session manager does
+/// not notice, and no window that is not ours is touched.
+fn start_anew() -> std::io::Error {
+    let mut arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if !arguments.iter().any(|argument| argument == "--open") {
+        arguments.extend(["--open".into(), "displays".into()]);
+    }
+    match std::env::current_exe() {
+        Ok(program) => Command::new(program).args(arguments).exec(),
+        Err(error) => error,
+    }
+}
+
 /// Show the shell until the display goes away.
-pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Result<()> {
+pub fn run(options: Options) -> Result<()> {
     let timer = MinuteTimer::new()?;
-    let mut shell = Shell::new(scale, settings, session)?;
+    let displays = options.displays;
+    let mut shell = Shell::new(options)?;
     shell.view.set_clock(&mut shell.fonts, timer.next()?);
     shell.restore_screens()?;
     shell.read_windows()?;
@@ -393,6 +422,9 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     shell.conn.map_window(shell.dock_window)?;
     shell.read_desktop()?;
     shell.on_minute()?;
+    if displays {
+        shell.open_settings(Page::Displays)?;
+    }
     eprintln!(
         "oneros-panel: ready, font {}, {} applications",
         shell.fonts.family(),
@@ -472,8 +504,10 @@ fn window(conn: &RustConnection, root: Window, events: EventMask, popup: bool) -
 }
 
 impl Shell {
-    fn new(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Result<Self> {
+    fn new(options: Options) -> Result<Self> {
+        let (settings, session) = (options.settings, options.session);
         let appearance = settings::appearance("oneros-panel", settings.as_deref());
+        let scale = options.scale.unwrap_or(appearance.scale());
         let (conn, screen) = x11rb::connect(None)?;
         let number = screen;
         let screen = &conn.setup().roots[screen];
@@ -551,6 +585,7 @@ impl Shell {
             connected: Vec::new(),
             question: None,
             scale,
+            fixed: options.scale.is_some(),
             gc,
             atoms,
             wallpaper_atoms,
@@ -615,7 +650,11 @@ impl Shell {
             return Ok(());
         }
         if let Some(settings) = &mut toolkits.settings {
-            settings.publish(&self.conn, accent, font, icons.as_deref())?;
+            let percent = self.appearance.percent();
+            settings.publish(&self.conn, accent, font, icons.as_deref(), percent)?;
+            if percent != 100 {
+                crate::xsettings::write_resources(&self.conn, self.root, percent)?;
+            }
         }
         Ok(())
     }
@@ -1789,6 +1828,13 @@ impl Shell {
                     // The window manager listens for the first, others for the second.
                     let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::STRUCTURE_NOTIFY;
                     self.conn.send_event(false, self.root, mask, message)?;
+                    if !self.fixed && self.appearance.scale() != self.scale {
+                        let percent = self.appearance.percent();
+                        crate::xsettings::write_resources(&self.conn, self.root, percent)?;
+                        // Arrives before the connection is closed.
+                        self.conn.get_input_focus()?.reply()?;
+                        eprintln!("oneros-panel: cannot start anew: {}", start_anew());
+                    }
                 }
                 Err(error) => eprintln!("oneros-panel: {}: {error}", path.display()),
             }

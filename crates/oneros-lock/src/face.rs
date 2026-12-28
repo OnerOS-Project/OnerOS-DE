@@ -140,7 +140,7 @@ fn view(
     facts.saver = settings.saver;
     let look = Look::new(&settings, least);
     let stage = stage(conn, root, size);
-    let view = View::new(1.0, size, stage, look, backdrop, facts);
+    let view = View::new(settings.scale(), size, stage, look, backdrop, facts);
     Ok((view.ok_or("invalid screen size")?, stage))
 }
 

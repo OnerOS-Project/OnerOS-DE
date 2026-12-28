@@ -14,6 +14,7 @@ pub mod lock;
 pub mod programs;
 pub mod settings;
 pub mod snap;
+pub mod timing;
 pub mod toolkit;
 
 /// Another program of ours, which is installed beside the running one.

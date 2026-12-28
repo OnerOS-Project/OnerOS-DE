@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, Saver, Style};
+use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, SCALES, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
 use oneros_core::settings::data_directories;
@@ -19,6 +19,7 @@ use oneros_icons::Pictures;
 use oneros_ui::Key;
 use oneros_ui::controls::Touch;
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
+use oneros_ui::parts::Answer;
 
 /// Largest size, and the least that window managers should allow.
 pub const SIZE: (f32, f32) = (980.0, 648.0);
@@ -159,6 +160,7 @@ enum Choice {
     Saver,
     /// The same, with programs installed.
     AnySaver,
+    Scale,
 }
 
 /// Minutes until the screen is locked.
@@ -175,6 +177,7 @@ impl Choice {
             Self::Switcher => &["Ten obszar", "Wszystkie obszary"],
             Self::LockAfter | Self::SaverAfter => &["Nigdy", "5 min", "10 min", "30 min"],
             Self::Saver => &["Zegar", "Czarny ekran"],
+            Self::Scale => &["100%", "125%", "150%", "175%", "200%"],
             Self::AnySaver => &["Zegar", "Czarny ekran", "Programy"],
         }
     }
@@ -187,6 +190,11 @@ impl Choice {
             Self::Panel => look.panel_hiding as usize,
             Self::Dock => look.dock_hiding as usize,
             Self::Switcher => usize::from(look.switch_everywhere),
+            Self::Scale => {
+                let mut all = SCALES.iter();
+                all.position(|percent| *percent == look.percent())
+                    .unwrap_or(SCALES.len())
+            }
             // Another number can only come from the file. None is then marked.
             Self::LockAfter | Self::SaverAfter => {
                 let chosen = if self == Self::LockAfter {
@@ -209,6 +217,7 @@ impl Choice {
         match self {
             Self::Style => look.style = [Style::Opaque, Style::Glass][option],
             Self::Frames => look.frames = FRAMES[option],
+            Self::Scale => look.set_scale(SCALES[option]),
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
             Self::Panel => look.panel_hiding = Hiding::ALL[option],
             Self::Dock => look.dock_hiding = Hiding::ALL[option],
@@ -223,7 +232,7 @@ impl Choice {
     fn width(self) -> f32 {
         match self {
             Self::Switcher => 132.0,
-            Self::LockAfter | Self::SaverAfter => 64.0,
+            Self::LockAfter | Self::SaverAfter | Self::Scale => 64.0,
             Self::Saver | Self::AnySaver | Self::Panel | Self::Dock => 104.0,
             _ => 84.0,
         }
@@ -526,15 +535,19 @@ impl Preferences {
             }
             Page::Displays => {
                 let groups = self.screens.groups();
+                let hint = "Tekst, przyciski i okna na wszystkich ekranach.";
+                let scale = Row::Options("Skala", hint, Choice::Scale);
+                let scale = group(Some("Rozmiar interfejsu"), vec![scale]);
                 if groups.is_empty() {
-                    return vec![group(None, vec![fact("Ekrany", "Serwer ich nie podaje")])];
+                    let none = fact("Ekrany", "Serwer ich nie podaje");
+                    return vec![group(None, vec![none]), scale];
                 }
                 let rows = |rows: Vec<_>| rows.into_iter().map(Row::Screens).collect();
                 let groups = groups.into_iter().map(|(title, all)| Group {
                     title: title.map(Cow::Owned),
                     rows: rows(all),
                 });
-                groups.collect()
+                groups.chain([scale]).collect()
             }
             Page::Network => {
                 let network = self.state.network;
@@ -720,6 +733,9 @@ impl Preferences {
     /// The pointer moved, or left the window. Returns whether to draw.
     pub fn point(&mut self, at: Option<(i16, i16)>) -> bool {
         let at = at.map(|(x, y)| (f32::from(x) / self.scale, f32::from(y) / self.scale));
+        if let Some(question) = &mut self.screens.asking {
+            return at.is_some_and(|at| question.point(at, self.size));
+        }
         if self.screens.is_dragging() {
             return at.is_some_and(|at| self.screens.drag(at));
         }
@@ -774,6 +790,10 @@ impl Preferences {
 
     pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
         let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
+        if let Some(question) = &self.screens.asking {
+            let answer = question.press((x, y), self.size);
+            return Some(self.answered(answer));
+        }
         self.focus = None;
         let control = self.at(x, y)?.0;
         if let Control::Slider(slider) = control {
@@ -789,6 +809,15 @@ impl Preferences {
             return Some(Action::Redraw);
         }
         self.activate(control)
+    }
+
+    fn answered(&mut self, answer: Answer) -> Action {
+        match answer {
+            Answer::Yes => self.screens.agree(),
+            Answer::No => self.screens.asking = None,
+            Answer::Open => {}
+        }
+        Action::Redraw
     }
 
     fn activate(&mut self, control: Control) -> Option<Action> {
@@ -867,6 +896,10 @@ impl Preferences {
     }
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
+        if let Some(question) = &mut self.screens.asking {
+            let answer = question.key(key);
+            return Some(self.answered(answer));
+        }
         if self.page == Page::Displays
             && let Some(action) = self.screens.key(key)
         {
@@ -996,6 +1029,9 @@ impl Preferences {
             }
         }
         self.draw_side(fonts, look);
+        if let Some(question) = &self.screens.asking {
+            question.draw(&mut self.painter, fonts, look, self.size);
+        }
     }
 
     fn draw_side(&mut self, fonts: &mut Fonts, look: &Look) {

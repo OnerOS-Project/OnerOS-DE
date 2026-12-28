@@ -32,7 +32,8 @@ Tested on x86_64 in nested X11 sessions only.
 Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, dragging windows to workspaces, Glass in our applications, refreshing the session, and actions in Finder.
 
 - **Default applications:** ours registered with `xdg-open`, a page in the settings to choose others, and "Otwórz w innej aplikacji" in the menu of files and folders where there are others.
-- **Displays:** resolutions such as 1920x1080 where monitor and driver allow them, one of your own in a dialog, a scale, rotation where the screen cannot grow.
+- **Displays:** Win+P and the settings choose between only the first screen, the same, extended and only the second; saved arrangements are easier to load.
+- **Shortcuts as on Windows:** show the desktop, minimise all, maximise, restore. Ctrl+Alt+Shift+End also minimises applications that fill the screen.
 - **Icons:** the theme first for applications only; our own applications keep their icons unless the settings say otherwise.
 - **Desktop:** drag icons anywhere, with snapping to a grid as a setting; rename files, also their extension.
 - **File manager:** a cursor in the field with the path that can be placed, a double click selects all of it; ask before deleting.

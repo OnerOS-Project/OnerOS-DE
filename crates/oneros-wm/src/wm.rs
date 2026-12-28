@@ -22,7 +22,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::Result;
 use crate::cutout::Cutouts;
-use crate::frame::{self, Around, Decoration, Look, Painter, Part};
+use crate::frame::{self, Around, Decoration, Kind, Look, Painter, Part};
 use crate::idle::Idle;
 use crate::keys::{Action, Keys, Step};
 use crate::launch::Launcher;
@@ -530,7 +530,7 @@ impl Wm {
         } else {
             props.decoration(window)?
         };
-        let extents = decoration.extents(self.painter.frames, false);
+        let extents = decoration.extents(self.painter.kind, false);
 
         let parent = props.transient_for(window)?.filter(|&p| p != window);
         let content = Rect::new(
@@ -1031,7 +1031,7 @@ impl Wm {
             let decoration = self.props().decoration(window)?;
             let client = &mut self.clients[index];
             if decoration != client.decoration {
-                let frames = self.painter.frames;
+                let frames = self.painter.kind;
                 let old = client.decoration.extents(frames, false);
                 let new = decoration.extents(frames, false);
                 client.decoration = decoration;
@@ -1069,7 +1069,7 @@ impl Wm {
         if dragging || model.maximized || model.snapped.is_some() || model.fullscreen {
             return Ok(());
         }
-        let extents = client.decoration.extents(self.painter.frames, false);
+        let extents = client.decoration.extents(self.painter.kind, false);
         let mut content = extents.inner(model.floating);
         if e.value_mask.contains(ConfigWindow::WIDTH) {
             content.width = e.width.into();
@@ -1105,7 +1105,8 @@ impl Wm {
     fn client_message(&mut self, window: Window, kind: Atom, data: [u32; 5]) -> Result<()> {
         if kind == self.atoms._ONEROS_APPEARANCE_CHANGED {
             let look = appearance(self.settings.as_deref());
-            let old = std::mem::replace(&mut self.painter.frames, look.frames);
+            let kind = Kind::new(&look);
+            let old = std::mem::replace(&mut self.painter.kind, kind);
             self.painter.accent = look.accent();
             self.switch_everywhere = look.switch_everywhere;
             self.snapping = look.snapping;
@@ -1114,12 +1115,12 @@ impl Wm {
             for client in &mut self.clients {
                 // Drawn again at the next synchronisation.
                 client.look = None;
-                if old != look.frames
+                if old != kind
                     && let Some(model) = self.desktop.window(client.window)
                 {
                     // The content keeps its place unless the title would be lost.
                     let old = client.decoration.extents(old, false);
-                    let new = client.decoration.extents(look.frames, false);
+                    let new = client.decoration.extents(kind, false);
                     let mut rect = new.outer(old.inner(model.floating));
                     rect.y = rect.y.max(self.desktop.monitor(rect).work.y);
                     self.desktop.set_floating(client.window, rect);
@@ -1143,7 +1144,7 @@ impl Wm {
         } else if kind == self.atoms._NET_REQUEST_FRAME_EXTENTS {
             // Asked before the window is shown, to plan its size.
             let decoration = self.props().decoration(window)?;
-            let extents = decoration.extents(self.painter.frames, false);
+            let extents = decoration.extents(self.painter.kind, false);
             self.write_extents(window, extents)?;
         }
         if !self.clients.iter().any(|c| c.window == window) {
@@ -1828,11 +1829,11 @@ impl Wm {
             self.scene.keep(&self.conn, client.frame, client.kept)?;
         }
         let extents = if model.fullscreen {
-            Decoration::None.extents(self.painter.frames, false)
+            Decoration::None.extents(self.painter.kind, false)
         } else {
             client
                 .decoration
-                .extents(self.painter.frames, model.maximized)
+                .extents(self.painter.kind, model.maximized)
         };
         let rect = sane(rect);
 

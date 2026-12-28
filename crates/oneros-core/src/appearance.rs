@@ -16,6 +16,7 @@
 //! animations = on
 //! icons = Papirus-Dark
 //! theme-icons = off
+//! scale = 100
 //! panel-hiding = never
 //! dock-hiding = overlap
 //! ```
@@ -124,6 +125,9 @@ impl Saver {
     }
 }
 
+/// Sizes of the interface in percent that the settings offer.
+pub const SCALES: [u16; 5] = [100, 125, 150, 175, 200];
+
 /// No icon theme was chosen.
 const AUTOMATIC: &str = "automatic";
 /// Minutes.
@@ -155,6 +159,8 @@ pub struct Appearance {
     pub icons: Option<String>,
     /// Whether icons of the theme come before our own symbols.
     pub theme_icons: bool,
+    /// Size of the interface in percent, 100 to 400.
+    scale: u16,
     pub panel_hiding: Hiding,
     pub dock_hiding: Hiding,
     /// Minutes without input until the screen is locked. Zero for never.
@@ -181,6 +187,7 @@ impl Default for Appearance {
             animations: true,
             icons: None,
             theme_icons: false,
+            scale: 100,
             panel_hiding: Hiding::Never,
             dock_hiding: Hiding::Never,
             lock_after: 10,
@@ -237,6 +244,13 @@ impl Appearance {
                         .ok()
                         .filter(|percent| *percent <= 100)
                         .ok_or_else(|| error("glass is a number from 0 to 100".to_owned()))?;
+                }
+                "scale" => {
+                    appearance.scale = value
+                        .parse()
+                        .ok()
+                        .filter(|percent| (100..=400).contains(percent))
+                        .ok_or_else(|| error("scale is a number from 100 to 400".to_owned()))?;
                 }
                 "wallpaper" => {
                     let name = value
@@ -340,6 +354,20 @@ impl Appearance {
         self.chosen_accent = accent;
     }
 
+    /// Size of the interface in percent.
+    pub fn percent(&self) -> u16 {
+        self.scale
+    }
+
+    /// Device pixels for each logical one.
+    pub fn scale(&self) -> f32 {
+        f32::from(self.scale) / 100.0
+    }
+
+    pub fn set_scale(&mut self, percent: u16) {
+        self.scale = percent.clamp(100, 400);
+    }
+
     /// Amount of glass in percent.
     pub fn glass(&self) -> u8 {
         self.glass
@@ -363,6 +391,7 @@ impl Appearance {
                 .to_owned(),
             ),
             ("glass", self.glass.to_string()),
+            ("scale", self.scale.to_string()),
             ("lock-after", self.lock_after.to_string()),
             ("saver-after", self.saver_after.to_string()),
             ("saver", self.saver.name().to_owned()),
@@ -560,6 +589,7 @@ mod tests {
         look.animations = false;
         look.icons = Some("Papirus".to_owned());
         look.theme_icons = true;
+        look.set_scale(150);
         look.panel_hiding = Hiding::Always;
         look.dock_hiding = Hiding::Overlap;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";

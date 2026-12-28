@@ -51,6 +51,7 @@ impl Settings {
         accent: Rgb,
         font: &str,
         icons: Option<&str>,
+        percent: u16,
     ) -> Result<()> {
         self.serial += 1;
         let (font, theme) = (
@@ -70,6 +71,12 @@ impl Settings {
             ("Xft/HintStyle", Value::Text("hintslight")),
             ("Xft/RGBA", Value::Text("none")),
         ];
+        // At the normal size the resolution of the server or the user counts.
+        if percent != 100 {
+            settings.push(("Xft/DPI", Value::Number(dpi(percent) * 1024)));
+            let cursor = 24 * i32::from(percent) / 100;
+            settings.push(("Gtk/CursorThemeSize", Value::Number(cursor)));
+        }
         // Otherwise GTK decides.
         if let Some(icons) = icons {
             settings.push(("Net/IconThemeName", Value::Text(icons)));
@@ -79,6 +86,38 @@ impl Settings {
         conn.change_property8(PropMode::REPLACE, window, kind, kind, &data)?;
         Ok(())
     }
+}
+
+fn dpi(percent: u16) -> i32 {
+    96 * i32::from(percent) / 100
+}
+
+/// Tell Qt, terminals and others that read the X resources. What the user has
+/// there besides stays.
+pub fn write_resources(conn: &RustConnection, root: Window, percent: u16) -> Result<()> {
+    let (kind, name) = (AtomEnum::STRING, AtomEnum::RESOURCE_MANAGER);
+    let old = conn.get_property(false, root, name, kind, 0, 1 << 18)?;
+    let new = resources(&old.reply()?.value, percent);
+    conn.change_property8(PropMode::REPLACE, root, name, kind, &new)?;
+    Ok(())
+}
+
+fn resources(old: &[u8], percent: u16) -> Vec<u8> {
+    let ours: [(&[u8], i32); 2] = [
+        (b"Xft.dpi:", dpi(percent)),
+        (b"Xcursor.size:", 24 * i32::from(percent) / 100),
+    ];
+    let lines = old.split_inclusive(|byte| *byte == b'\n');
+    let is_other = |line: &&[u8]| !ours.iter().any(|(name, _)| line.starts_with(name));
+    let mut new = lines.filter(is_other).collect::<Vec<_>>().concat();
+    if new.last().is_some_and(|byte| *byte != b'\n') {
+        new.push(b'\n');
+    }
+    for (name, value) in ours {
+        new.extend(name);
+        new.extend(format!("\t{value}\n").bytes());
+    }
+    new
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +153,14 @@ fn encode(serial: u32, settings: &[(&str, Value)]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_resources_stay() {
+        let once = resources(b"XTerm*font:\tfixed\nXft.dpi:\t96\nlast: 1", 150);
+        let text = "XTerm*font:\tfixed\nlast: 1\nXft.dpi:\t144\nXcursor.size:\t36\n";
+        assert_eq!(once, text.as_bytes());
+        assert_eq!(resources(&once, 150), once);
+    }
 
     #[test]
     fn follows_the_specification() {

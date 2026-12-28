@@ -85,6 +85,9 @@ struct Host<'a, A> {
     app: &'a mut A,
     name: &'static str,
     painter: Painter,
+    /// Device pixels for each logical one.
+    scale: f32,
+    least: (f32, f32),
     fonts: Fonts,
     look: Look,
     glass: Glass,
@@ -108,22 +111,35 @@ fn held(state: KeyButMask) -> Held {
     }
 }
 
+/// Tell the window manager the least size.
+fn hint(conn: &RustConnection, window: Window, least: (f32, f32), scale: f32) -> Result<()> {
+    let least = ((least.0 * scale) as i32, (least.1 * scale) as i32);
+    let hints = WmSizeHints {
+        min_size: Some(least),
+        ..WmSizeHints::new()
+    };
+    hints.set_normal_hints(conn, window)?;
+    Ok(())
+}
+
 /// Returns when the window is closed.
 pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
     let (conn, number) = x11rb::connect(None)?;
+    let appearance = settings::appearance(frame.name, None);
+    let scale = appearance.scale();
     let screen = &conn.setup().roots[number];
     let (root, room) = (
         screen.root,
         (
-            f32::from(screen.width_in_pixels) - 32.0,
-            f32::from(screen.height_in_pixels) - 160.0,
+            f32::from(screen.width_in_pixels) / scale - 32.0,
+            f32::from(screen.height_in_pixels) / scale - 160.0,
         ),
     );
     let atoms = Atoms::new(&conn)?.reply()?;
     let wallpaper_atoms = WallpaperAtoms::new(&conn)?.reply()?;
     let size = (
-        frame.size.0.min(room.0).max(frame.least.0) as u32,
-        frame.size.1.min(room.1).max(frame.least.1) as u32,
+        (frame.size.0.min(room.0).max(frame.least.0) * scale) as u32,
+        (frame.size.1.min(room.1).max(frame.least.1) * scale) as u32,
     );
     let events = EventMask::EXPOSURE
         | EventMask::KEY_PRESS
@@ -147,16 +163,11 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
     let pid = [std::process::id()];
     let number = AtomEnum::CARDINAL;
     conn.change_property32(replace, window, atoms._NET_WM_PID, number, &pid)?;
-    WmSizeHints {
-        min_size: Some((frame.least.0 as i32, frame.least.1 as i32)),
-        ..WmSizeHints::new()
-    }
-    .set_normal_hints(&conn, window)?;
+    hint(&conn, window, frame.least, scale)?;
     let gc = conn.generate_id()?;
     conn.create_gc(gc, window, &CreateGCAux::new().graphics_exposures(0))?;
 
-    app.resized((size.0 as f32, size.1 as f32));
-    let appearance = settings::appearance(frame.name, None);
+    app.resized((size.0 as f32 / scale, size.1 as f32 / scale));
     app.styled(&appearance);
     let mut host = Host {
         clipboard: Clipboard::new(&conn, window)?,
@@ -168,7 +179,9 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         wallpaper_atoms,
         app,
         name: frame.name,
-        painter: Painter::new(1.0, size).ok_or("invalid window size")?,
+        painter: Painter::new(scale, size).ok_or("invalid window size")?,
+        scale,
+        least: frame.least,
         fonts: Fonts::default(),
         look: Look::for_window(&appearance, None),
         glass: Glass::default(),
@@ -207,6 +220,39 @@ impl<A: App> Host<'_, A> {
         self.glass.stale = true;
         self.changed = true;
         Ok(())
+    }
+
+    /// Take over another scale. The window grows with it.
+    fn rescale(&mut self, scale: f32) -> Result<()> {
+        let old = std::mem::replace(&mut self.scale, scale);
+        if old == scale {
+            return Ok(());
+        }
+        hint(&self.conn, self.window, self.least, scale)?;
+        let picture = self.painter.pixmap();
+        let grown = |side: u32| (side as f32 / old * scale).round() as u32;
+        let size = (grown(picture.width()), grown(picture.height()));
+        self.resize((picture.width(), picture.height()));
+        let aux = ConfigureWindowAux::new().width(size.0).height(size.1);
+        self.conn.configure_window(self.window, &aux)?;
+        Ok(())
+    }
+
+    fn resize(&mut self, size: (u32, u32)) {
+        let Some(painter) = Painter::new(self.scale, size) else {
+            return;
+        };
+        self.painter = painter;
+        self.glass.stale = true;
+        self.sent.clear();
+        let logical = |side: u32| side as f32 / self.scale;
+        self.app.resized((logical(size.0), logical(size.1)));
+        self.changed = true;
+    }
+
+    /// From device pixels of an event.
+    fn at(&self, x: i16, y: i16) -> (f32, f32) {
+        (f32::from(x) / self.scale, f32::from(y) / self.scale)
     }
 
     /// Where the window is on the screen.
@@ -367,7 +413,7 @@ impl<A: App> Host<'_, A> {
     }
 
     fn press(&mut self, e: &ButtonPressEvent) -> Result<()> {
-        let at = (f32::from(e.event_x), f32::from(e.event_y));
+        let at = self.at(e.event_x, e.event_y);
         let button = match e.detail {
             1 => Button::Main,
             3 => Button::Menu,
@@ -412,14 +458,8 @@ impl<A: App> Host<'_, A> {
             Event::ConfigureNotify(e) if e.window == self.window => {
                 let size = (u32::from(e.width), u32::from(e.height));
                 let picture = self.painter.pixmap();
-                if (picture.width(), picture.height()) != size
-                    && let Some(painter) = Painter::new(1.0, size)
-                {
-                    self.painter = painter;
-                    self.glass.stale = true;
-                    self.sent.clear();
-                    self.app.resized((size.0 as f32, size.1 as f32));
-                    self.changed = true;
+                if (picture.width(), picture.height()) != size {
+                    self.resize(size);
                 } else if self.glass.wallpaper.is_some() {
                     self.glass.look_at = Some(Instant::now() + REST);
                 }
@@ -439,6 +479,7 @@ impl<A: App> Host<'_, A> {
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
                 let appearance = settings::appearance(self.name, None);
+                self.rescale(appearance.scale())?;
                 self.restyle(&appearance)?;
                 self.app.styled(&appearance);
             }
@@ -461,7 +502,7 @@ impl<A: App> Host<'_, A> {
             Event::ButtonPress(e) => self.press(e)?,
             Event::ButtonRelease(e) if e.detail == 1 => self.input(Input::Release)?,
             Event::MotionNotify(e) => {
-                let at = (f32::from(e.event_x), f32::from(e.event_y));
+                let at = self.at(e.event_x, e.event_y);
                 self.input(Input::Point(Some(at)))?;
             }
             Event::LeaveNotify(_) => self.input(Input::Point(None))?,

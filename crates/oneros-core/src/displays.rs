@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::geometry::Rect;
 use crate::settings;
+use crate::timing::{self, Timing, USUAL};
 
 /// Edges closer than this part of a monitor's side meet when it is moved.
 const NEAR: i32 = 12;
@@ -81,12 +82,42 @@ pub struct Display {
     /// What the monitor prefers.
     pub best: Mode,
     pub turns: Vec<Turn>,
+    /// The most that all monitors together may take on this server.
+    pub limit: (u32, u32),
+    /// Connected without a digital cable.
+    pub analogue: bool,
     /// `None` while it is off.
     pub on: Option<Use>,
     pub primary: bool,
 }
 
 impl Display {
+    /// Add a mode, unless there is one with this size and rate.
+    pub fn add(&mut self, mode: Mode) {
+        if !self.modes.contains(&mode) {
+            self.modes.push(mode);
+            let order = |mode: &Mode| (mode.width * mode.height, mode.width, mode.rate);
+            self.modes
+                .sort_by_key(|mode| std::cmp::Reverse(order(mode)));
+        }
+    }
+
+    /// Whether one of its own sizes is as large.
+    fn shows(&self, size: (u32, u32)) -> bool {
+        let mut own = self.modes.iter();
+        own.any(|own| size.0 <= own.width && size.1 <= own.height)
+    }
+
+    /// Offer the usual sizes that the monitor can surely show but does not list.
+    pub fn add_usual(&mut self) {
+        for size in USUAL {
+            let fits = size.0 <= self.limit.0 && size.1 <= self.limit.1;
+            if self.shows(size) && fits && !self.sizes().contains(&size) {
+                self.add(Timing::new(size, 60, !self.analogue).mode());
+            }
+        }
+    }
+
     /// Every size once, the largest first.
     pub fn sizes(&self) -> Vec<(u32, u32)> {
         let mut sizes: Vec<_> = self.modes.iter().map(|mode| mode.size()).collect();
@@ -235,6 +266,34 @@ pub fn tidy(displays: &mut [Display], moved: Option<usize>) {
     }
 }
 
+/// Whether the server has room for all of this.
+pub fn has_room(displays: &[Display]) -> bool {
+    let areas = || displays.iter().filter_map(area);
+    let right = areas().map(Rect::right).max().unwrap_or(0);
+    let bottom = areas().map(Rect::bottom).max().unwrap_or(0);
+    let limit = displays.first().map_or((0, 0), |display| display.limit);
+    right <= limit.0 as i32 && bottom <= limit.1 as i32
+}
+
+/// Turn the picture of a monitor. If that needs more room than there is, it
+/// gets the largest size that fits. Returns whether there is one.
+pub fn rotate(displays: &mut [Display], at: usize, turn: Turn) -> bool {
+    let before = displays.to_vec();
+    let Some(used) = displays[at].on else {
+        return false;
+    };
+    let others = displays[at].modes.clone();
+    for mode in [used.mode].into_iter().chain(others) {
+        displays[at].on = Some(Use { mode, turn, ..used });
+        tidy(displays, None);
+        if has_room(displays) {
+            return true;
+        }
+        displays.clone_from_slice(&before);
+    }
+    false
+}
+
 /// Turn a monitor on, at the right of the others.
 pub fn turn_on(displays: &mut [Display], at: usize) {
     let right = displays.iter().filter_map(area).map(Rect::right).max();
@@ -368,6 +427,15 @@ impl Profile {
                 return false;
             };
             display.primary = entry.primary && entry.on.is_some();
+            // A size that somebody typed is not known to a new server. Only one
+            // that the monitor can surely show comes back without a question.
+            if let Some(used) = entry.on
+                && !display.sizes().contains(&used.mode.size())
+                && display.shows(used.mode.size())
+                && timing::is_sensible(used.mode.size(), (used.mode.rate + 500) / 1000)
+            {
+                display.add(Timing::of(used.mode, !display.analogue).mode());
+            }
             display.on = entry.on.map(|used| Use {
                 // Another cable may not allow it any more.
                 mode: display
@@ -575,9 +643,61 @@ mod tests {
             best: modes[0],
             modes,
             turns: Turn::ALL.to_vec(),
+            limit: (16_384, 16_384),
+            analogue: false,
             on: None,
             primary: false,
         }
+    }
+
+    #[test]
+    fn turning_takes_a_smaller_size_where_there_is_no_room() {
+        let mut one = vec![display("A", &[(1600, 1200), (1024, 768)])];
+        one[0].limit = (1600, 1200);
+        extend(&mut one);
+        assert!(rotate(&mut one, 0, Turn::Right));
+        let used = one[0].on.unwrap();
+        assert_eq!((used.turn, used.mode.size()), (Turn::Right, (1024, 768)));
+        assert!(has_room(&one));
+        // Nothing fits: all stays as it was.
+        let mut one = vec![display("A", &[(1600, 1200)])];
+        one[0].limit = (1600, 1200);
+        extend(&mut one);
+        let before = one.clone();
+        assert!(!rotate(&mut one, 0, Turn::Left));
+        assert_eq!(one, before);
+    }
+
+    #[test]
+    fn a_typed_size_comes_back() {
+        let mut one = vec![display("A", &[(1920, 1080)])];
+        let own = Timing::new((1504, 846), 50, true).mode();
+        one[0].add(own);
+        extend(&mut one);
+        one[0].on.as_mut().unwrap().mode = own;
+        let profile = Profile::new("", &one);
+        // The server was started again.
+        let mut new = vec![display("A", &[(1920, 1080)])];
+        assert!(profile.apply(&mut new));
+        assert_eq!(new[0].on.unwrap().mode, own);
+        // A smaller monitor could stay black.
+        let mut new = vec![display("A", &[(1280, 720)])];
+        assert!(profile.apply(&mut new));
+        assert_eq!(new[0].on.unwrap().mode.size(), (1280, 720));
+    }
+
+    #[test]
+    fn usual_sizes_are_offered_up_to_the_best_one() {
+        let mut one = display("A", &[(2560, 1440), (640, 480)]);
+        one.add_usual();
+        assert!(one.sizes().contains(&(1920, 1080)));
+        assert!(!one.sizes().contains(&(3840, 2160)));
+        assert_eq!(one.sizes()[0], (2560, 1440));
+        one.limit = (1600, 1200);
+        one.modes.truncate(1);
+        one.add_usual();
+        assert!(!one.sizes().contains(&(1920, 1080)));
+        assert!(one.sizes().contains(&(1280, 720)));
     }
 
     fn three() -> Vec<Display> {
