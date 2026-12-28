@@ -62,3 +62,5 @@ Logs can hold private data. Ctrl+C copies one entry; nothing is sent anywhere.
 Thumbnails, x86_64, release build: a folder with 40 photos of 12 megapixels took 2.4 seconds of processor time in all, the first page was there 0.25 seconds after the start, and later starts took 0.05 seconds. The window then used 10 to 20 MB (PSS).
 
 x86_64, debug builds under Xvfb at 1280 by 800, idle: file manager 13.7 MB (PSS), log viewer 14.0 MB plus `journalctl` or `tail` while it follows. No CPU time is used while idle, over 10 seconds in the file manager and 6 in the log viewer.
+
+The task manager, x86_64, release build, open at 1280 by 800 with about 640 processes in the system: 2.1 % of one core over 30 seconds, because it reads all processes again and again, and 12.3 MB (PSS). It costs nothing while it is closed.
