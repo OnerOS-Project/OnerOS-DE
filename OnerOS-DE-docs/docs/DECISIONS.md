@@ -96,7 +96,7 @@ This file records currently agreed project direction. Update it when a decision 
 - Searching files without an index, in a thread of the panel that lives only during a search ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a prototype, open to change.
 - Quick actions in the process of the panel, using `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version, open to change.
 - Three sizes of window frames, and the `_ONEROS_LAUNCH` request that makes applications children of the window manager ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented, open to change.
-- Desktop icons in the process of the panel, and which `.desktop` files may start programs ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a first version, open to change.
+- Desktop icons in the process of the panel, with `resvg` for SVG files, and which `.desktop` files may start programs ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a first version, open to change.
 - The look of GTK and Qt applications as described in [APPLICATION-LOOK.md](APPLICATION-LOOK.md). Implemented, open to change.
 - A `make` command interface for build, test, run and cross-build targets.
 

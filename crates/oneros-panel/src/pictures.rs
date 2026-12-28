@@ -1,16 +1,20 @@
 //! The icons of applications, as named by `Icon=` in their entries.
 //!
-//! A simplified lookup: PNG files at sensible sizes in every installed theme.
-//! `index.theme` is not read, and SVG files are not supported.
+//! A simplified lookup: PNG and SVG files in every installed theme.
+//! `index.theme` is not read.
 
 use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use oneros_draw::Pixmap;
+use resvg::tiny_skia::Transform;
+use resvg::usvg::{ImageHrefResolver, Options, Resolvers, Tree};
 
-/// Sizes to look for, the best for a large icon first.
-const SIZES: [u32; 9] = [48, 64, 96, 128, 256, 72, 512, 32, 24];
+/// Directories of sizes to look in, the best for a large icon first.
+const SIZES: [&str; 10] = [
+    "48", "64", "96", "128", "scalable", "256", "72", "512", "32", "24",
+];
 const GROUPS: [&str; 6] = [
     "apps",
     "categories",
@@ -62,7 +66,12 @@ impl Pictures {
 
     /// The picture for an `Icon=` value, no more than twice as large as `side`.
     pub fn load(&self, name: &str, side: u32) -> Option<Pixmap> {
-        let mut picture = read(&self.find(name)?)?;
+        let path = self.find(name)?;
+        let data = read(&path)?;
+        if path.extension().is_some_and(|extension| extension == "svg") {
+            return draw(&data, side.max(1));
+        }
+        let mut picture = decode(&data)?;
         while picture.width().min(picture.height()) >= 2 * side.max(1) {
             picture = halved(&picture)?;
         }
@@ -78,43 +87,79 @@ impl Pictures {
             return None;
         }
         // Some entries wrongly name the file.
-        let file = format!("{}.png", name.strip_suffix(".png").unwrap_or(name));
+        let name = [".png", ".svg"]
+            .into_iter()
+            .find_map(|end| name.strip_suffix(end))
+            .unwrap_or(name);
+        let files = [format!("{name}.png"), format!("{name}.svg")];
         self.themes
             .iter()
-            .find_map(|theme| in_theme(theme, &file))
+            .find_map(|theme| in_theme(theme, &files))
             .or_else(|| {
-                let mut plain = self.plain.iter().map(|directory| directory.join(&file));
-                plain.find(|path| path.is_file())
+                self.plain
+                    .iter()
+                    .find_map(|plain| in_directory(plain, &files))
             })
     }
 }
 
-fn in_theme(theme: &Path, file: &str) -> Option<PathBuf> {
+fn in_theme(theme: &Path, files: &[String]) -> Option<PathBuf> {
     SIZES.into_iter().find_map(|size| {
-        let square = theme.join(format!("{size}x{size}"));
+        let square = match size {
+            "scalable" => theme.join(size),
+            _ => theme.join(format!("{size}x{size}")),
+        };
+        // Both layouts are common.
         GROUPS.into_iter().find_map(|group| {
-            // Both layouts are common.
-            [
-                square.join(group).join(file),
-                theme.join(group).join(size.to_string()).join(file),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
+            in_directory(&square.join(group), files)
+                .or_else(|| in_directory(&theme.join(group).join(size), files))
         })
     })
 }
 
-fn read(path: &Path) -> Option<Pixmap> {
+fn in_directory(directory: &Path, files: &[String]) -> Option<PathBuf> {
+    files
+        .iter()
+        .map(|file| directory.join(file))
+        .find(|path| path.is_file())
+}
+
+fn read(path: &Path) -> Option<Vec<u8>> {
     let mut data = Vec::new();
     let file = std::fs::File::open(path).ok()?;
     file.take(MAX_FILE).read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+fn decode(png: &[u8]) -> Option<Pixmap> {
     // The size stands at a fixed place; a huge picture is never decoded.
-    let side = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+    let side = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
     let sizes = 1..=MAX_SIDE;
     if !sizes.contains(&side(16)?) || !sizes.contains(&side(20)?) {
         return None;
     }
-    Pixmap::decode_png(&data).ok()
+    Pixmap::decode_png(png).ok()
+}
+
+/// Draw an SVG file in the middle of a square.
+fn draw(svg: &[u8], side: u32) -> Option<Pixmap> {
+    // An icon has no reason to load other files, which is allowed by default.
+    let resolvers = Resolvers {
+        image_href: ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = Tree::from_data(svg, &Options::default(), &resolvers).ok()?;
+    let (size, side_length) = (tree.size(), side as f32);
+    let scale = side_length / size.width().max(size.height());
+    let transform = Transform::from_scale(scale, scale).post_translate(
+        (side_length - size.width() * scale) / 2.0,
+        (side_length - size.height() * scale) / 2.0,
+    );
+    let mut picture = Pixmap::new(side, side)?;
+    resvg::render(&tree, transform, &mut picture.as_mut());
+    Some(picture)
 }
 
 /// Half as large, each pixel the average of four.
@@ -160,6 +205,9 @@ mod tests {
         write("icons/Other/categories/48/tools.png", 48);
         write("icons/HighContrast/48x48/apps/tools.png", 32);
         write("pixmaps/old.png", 40);
+        std::fs::create_dir_all(root.join("icons/hicolor/scalable/apps")).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>"#;
+        std::fs::write(root.join("icons/hicolor/scalable/apps/drawn.svg"), svg).unwrap();
         std::fs::write(root.join("pixmaps/bad.png"), "no picture").unwrap();
         let data = [root.clone()];
         let side = |chosen: Option<&str>, name: &str| {
@@ -173,6 +221,7 @@ mod tests {
             side(Some("other"), "app"),
             side(None, "tools"),
             side(None, "old"),
+            side(None, "drawn"),
             side(None, absolute.to_str().unwrap()),
             side(None, "bad"),
             side(None, "missing"),
@@ -180,9 +229,9 @@ mod tests {
         ];
         std::fs::remove_dir_all(&root).unwrap();
         // 256 is halved to 64, which is less than twice the size.
-        let expected = [64, 64, 48, 48, 40, 40].map(Some);
-        assert_eq!(results[..6], expected);
-        assert_eq!(results[6..], [None; 3]);
+        let expected = [64, 64, 48, 48, 40, 48, 40].map(Some);
+        assert_eq!(results[..7], expected);
+        assert_eq!(results[7..], [None; 3]);
     }
 
     #[test]
@@ -190,5 +239,18 @@ mod tests {
         let mut picture = Pixmap::new(2, 2).unwrap();
         picture.data_mut()[..8].fill(200);
         assert_eq!(halved(&picture).unwrap().data(), [100; 4]);
+    }
+
+    #[test]
+    fn svg_files_are_scaled_and_centred_without_loading_others() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">
+            <rect width="20" height="10" fill="#ff0000"/>
+            <image width="20" height="10" href="/etc/passwd"/></svg>"##;
+        let picture = draw(svg.as_bytes(), 40).unwrap();
+        let pixel = |x: usize, y: usize| picture.data()[(y * 40 + x) * 4..][..4].to_vec();
+        assert_eq!(pixel(20, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(1, 11), [255, 0, 0, 255]);
+        assert_eq!(pixel(20, 5), [0; 4]);
+        assert!(draw(b"<svg", 40).is_none());
     }
 }
