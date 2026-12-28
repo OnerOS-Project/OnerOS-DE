@@ -96,7 +96,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | Search | All four scopes, preview with the first lines of text files, the default application for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
-| All | Opaque and Glass, accent, scale, change of resolution | Other layouts, panel and dock on every monitor, Wayland |
+| All | Opaque and Glass, accent, scale, change of resolution | Other layouts, Wayland |
 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
 
@@ -161,7 +161,7 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 
 **Icons:** our own line symbols come first, then the icon of the theme, then a letter. "Najpierw ikony z paczki" (`theme-icons = on`) puts the theme first for programs that are not ours: in the dock, the menus, Finder and the task manager. Our own applications, and the folders and files they show, keep our symbols until "Także aplikacje OnerOS" (`theme-own-icons = on`). The page "Ikony" lists the installed themes with some of their icons; GTK and Qt applications get the same theme. `icons = automatic` takes the theme chosen for GTK, or else Papirus-Dark. A theme is searched together with those it names in `Inherits`, then hicolor, then all others. Lookup and drawing are in `oneros-icons`.
 
-**Several monitors:** panel, dock, desktop icons, menus and the overview are on the main one. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
+**Several monitors:** panel and dock are on the main one. "Także na pozostałych ekranach" on the page "Ekrany" adds either of them, or both, to all others (`panel-everywhere`, `dock-everywhere`, off by default). They show the same everywhere. Menus open where they are clicked; Win+S and the overview open where the pointer is, if there is a panel. Desktop icons stay on the main monitor. Monitors that show the same picture count as one. Tried with two virtual monitors in Xvfb. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
 

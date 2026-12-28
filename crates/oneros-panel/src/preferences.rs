@@ -273,6 +273,8 @@ enum Switch {
     Muted,
     Wifi,
     Filling,
+    PanelEverywhere,
+    DockEverywhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -674,6 +676,11 @@ impl Preferences {
                 let hint = "Tekst, przyciski i okna na wszystkich ekranach.";
                 let scale = Row::Options("Skala", hint, Choice::Scale);
                 let scale = group(Some("Rozmiar interfejsu"), vec![scale]);
+                let hint = "Obszary robocze, wyszukiwarka i zegar.";
+                let panel = Row::Switch("Panel", hint, Switch::PanelEverywhere);
+                let hint = "Menu otwiera się na ekranie, na którym je klikniesz.";
+                let dock = Row::Switch("Dok", hint, Switch::DockEverywhere);
+                let others = group(Some("Także na pozostałych ekranach"), vec![panel, dock]);
                 let hint = "Wszystkie klawisze trafiają tutaj. Wyjście: Ctrl+Alt+Shift+F11.";
                 let filling = Row::Switch("Pełny ekran", hint, Switch::Filling);
                 let nested = self
@@ -689,7 +696,10 @@ impl Preferences {
                     title: title.map(Cow::Owned),
                     rows: rows(all),
                 });
-                nested.into_iter().chain(groups).chain([scale]).collect()
+                {
+                    let first = nested.into_iter().chain(groups);
+                    first.chain([others, scale]).collect()
+                }
             }
             Page::Openers => {
                 let rows = (0..USES.len()).map(Row::Opener).collect();
@@ -1102,6 +1112,12 @@ impl Preferences {
             }
             Control::Switch(Switch::DesktopGrid) => {
                 self.appearance.desktop_grid = !self.appearance.desktop_grid;
+            }
+            Control::Switch(Switch::PanelEverywhere) => {
+                self.appearance.panel_everywhere = !self.appearance.panel_everywhere;
+            }
+            Control::Switch(Switch::DockEverywhere) => {
+                self.appearance.dock_everywhere = !self.appearance.dock_everywhere;
             }
             Control::Switch(Switch::Filling) => {
                 let filling = self.filling.as_mut()?;
@@ -1536,6 +1552,8 @@ impl Preferences {
                     Switch::DesktopGrid => self.appearance.desktop_grid,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),
+                    Switch::PanelEverywhere => self.appearance.panel_everywhere,
+                    Switch::DockEverywhere => self.appearance.dock_everywhere,
                     Switch::Filling => self.filling == Some(true),
                 };
                 let back = if on { look.accent.into() } else { look.line };

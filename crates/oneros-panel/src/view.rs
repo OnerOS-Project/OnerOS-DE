@@ -173,6 +173,12 @@ impl View {
     }
 
     /// Returns what changed, if anything did.
+    /// Show the same as the panel of another monitor. Nothing is drawn yet.
+    pub fn follow(&mut self, other: &Self) {
+        self.workspaces = other.workspaces.clone();
+        self.clock = other.clock.clone();
+    }
+
     pub fn set_workspaces(&mut self, fonts: &mut Fonts, workspaces: Workspaces) -> Option<Span> {
         if workspaces == self.workspaces {
             return None;

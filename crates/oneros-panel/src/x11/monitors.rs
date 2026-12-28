@@ -31,8 +31,8 @@ impl Shell {
         self.follow_connections()?;
         let monitors = displays::monitors(&self.conn, self.root)?;
         let changed = monitors != self.monitors;
-        self.stage = monitors[0];
         self.monitors = monitors;
+        self.arrange_stages()?;
         if changed && self.warm {
             // One that was just turned on has the usual colours.
             self.warm = false;

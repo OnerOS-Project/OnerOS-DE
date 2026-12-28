@@ -190,11 +190,12 @@ impl Shell {
     /// Put every icon in its place and draw it, also after the wallpaper, the
     /// look or the resolution changed.
     pub(super) fn arrange_icons(&mut self) -> Result<()> {
+        let (stage, dock) = self.home();
         let logical = |pixels: u32| pixels as f32 / self.scale;
         let space = Space {
-            width: logical(self.stage.width),
+            width: logical(stage.width),
             top: logical(self.view.size().1),
-            bottom: logical((self.dock_area.y - self.stage.y).max(0) as u32),
+            bottom: logical((dock.y - stage.y).max(0) as u32),
         };
         let names = self.icons.names();
         let grid = self.appearance.desktop_grid;
@@ -206,8 +207,8 @@ impl Shell {
                 continue;
             };
             let area = Area {
-                x: self.stage.x + self.pixels(*x) as i32,
-                y: self.stage.y + self.pixels(*y) as i32,
+                x: stage.x + self.pixels(*x) as i32,
+                y: stage.y + self.pixels(*y) as i32,
                 width: self.pixels(TILE.0),
                 height: self.pixels(TILE.1),
             };
@@ -361,19 +362,20 @@ impl Shell {
         let Some(index) = self.icons.index(icon).filter(|_| moved) else {
             return Ok(());
         };
+        let (stage, _) = self.home();
         let logical = |root: i16, grip: i16, start: i32| {
             (i32::from(root) - i32::from(grip) - start) as f32 / self.scale
         };
         let at = (
-            logical(e.root_x, grip.0, self.stage.x),
-            logical(e.root_y, grip.1, self.stage.y),
+            logical(e.root_x, grip.0, stage.x),
+            logical(e.root_y, grip.1, stage.y),
         );
         // All of them, so that no other one moves into the place that is free now.
         let names = self.icons.names();
         for (name, tile) in names.iter().zip(&self.icons.tiles) {
             let place = (
-                (tile.area.x - self.stage.x) as f32 / self.scale,
-                (tile.area.y - self.stage.y) as f32 / self.scale,
+                (tile.area.x - stage.x) as f32 / self.scale,
+                (tile.area.y - stage.y) as f32 / self.scale,
             );
             self.icons.spots.put(name, place);
         }
@@ -384,8 +386,8 @@ impl Shell {
         // Remember the cell and not where the pointer was.
         let tile = &self.icons.tiles[index];
         let place = (
-            (tile.area.x - self.stage.x) as f32 / self.scale,
-            (tile.area.y - self.stage.y) as f32 / self.scale,
+            (tile.area.x - stage.x) as f32 / self.scale,
+            (tile.area.y - stage.y) as f32 / self.scale,
         );
         self.icons.spots.put(&names[index], place);
         self.save_spots();

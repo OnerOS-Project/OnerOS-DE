@@ -168,6 +168,9 @@ pub struct Appearance {
     scale: u16,
     pub panel_hiding: Hiding,
     pub dock_hiding: Hiding,
+    /// Also on the monitors beside the first one.
+    pub panel_everywhere: bool,
+    pub dock_everywhere: bool,
     /// Minutes without input until the screen is locked. Zero for never.
     pub lock_after: u8,
     pub lock_on_sleep: bool,
@@ -197,6 +200,8 @@ impl Default for Appearance {
             scale: 100,
             panel_hiding: Hiding::Never,
             dock_hiding: Hiding::Never,
+            panel_everywhere: false,
+            dock_everywhere: false,
             lock_after: 10,
             lock_on_sleep: true,
             saver_after: 5,
@@ -331,7 +336,8 @@ impl Appearance {
                     }
                 }
                 "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations"
-                | "theme-icons" | "theme-own-icons" | "desktop-grid" => {
+                | "theme-icons" | "theme-own-icons" | "desktop-grid" | "panel-everywhere"
+                | "dock-everywhere" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -343,6 +349,8 @@ impl Appearance {
                         "desktop-grid" => appearance.desktop_grid = on,
                         "night-light" => appearance.night_light = on,
                         "do-not-disturb" => appearance.do_not_disturb = on,
+                        "panel-everywhere" => appearance.panel_everywhere = on,
+                        "dock-everywhere" => appearance.dock_everywhere = on,
                         "theme-icons" => appearance.theme_icons = on,
                         "theme-own-icons" => appearance.theme_own_icons = on,
                         _ => appearance.animations = on,
@@ -445,6 +453,8 @@ impl Appearance {
             ("night-light", self.night_light),
             ("do-not-disturb", self.do_not_disturb),
             ("animations", self.animations),
+            ("panel-everywhere", self.panel_everywhere),
+            ("dock-everywhere", self.dock_everywhere),
             ("theme-icons", self.theme_icons),
             ("theme-own-icons", self.theme_own_icons),
         ] {
@@ -605,6 +615,7 @@ mod tests {
         look.set_scale(150);
         look.panel_hiding = Hiding::Always;
         look.dock_hiding = Hiding::Overlap;
+        look.dock_everywhere = true;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

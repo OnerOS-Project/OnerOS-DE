@@ -156,10 +156,12 @@ impl Shell {
         Ok(())
     }
 
-    /// Space that windows leave free, or none if the bar goes out of the way.
+    /// Space that windows leave free, or none if the bar goes out of the way or
+    /// is not on this monitor.
     pub(super) fn reserve_bar(&self, side: Side, strut: [u32; 12]) -> Result<()> {
         let (window, _) = self.bar_place(side);
         let strut = match self.hiding(side) {
+            _ if !self.shown[side as usize] => [0; 12],
             Hiding::Never => strut,
             Hiding::Overlap | Hiding::Always => [0; 12],
         };
@@ -184,6 +186,11 @@ impl Shell {
     /// Hide or show the bars as things are now.
     pub(super) fn check_bars(&mut self) -> Result<()> {
         let busy = self.popup.is_some() || self.previews.is_some() || self.press.is_some();
+        let front = self.dock_window;
+        self.on_all(|shell| shell.check_these(busy && shell.dock_window == front))
+    }
+
+    fn check_these(&mut self, busy: bool) -> Result<()> {
         for side in SIDES {
             let wanted = match self.hiding(side) {
                 Hiding::Never => false,
@@ -253,10 +260,14 @@ impl Shell {
     /// One step of the icons of the dock, below the pointer or no longer.
     pub(super) fn lift_icons(&mut self) -> Result<()> {
         let share = FRAME.as_secs_f32() / LENGTH.as_secs_f32();
-        if self.dock.raise(share) {
-            self.deadlines.lift = Some(Instant::now() + FRAME);
-        }
-        self.show_dock()
+        self.on_all(|shell| {
+            // Another dock may still have icons that sink.
+            let moving = shell.dock.hover.is_some() || !shell.dock.raised.is_empty();
+            if shell.dock.raise(share) {
+                shell.deadlines.lift = Some(Instant::now() + FRAME);
+            }
+            if moving { shell.show_dock() } else { Ok(()) }
+        })
     }
 
     /// One step from one page of the settings to another.
@@ -289,18 +300,11 @@ impl Shell {
     /// The next step of everything that moves. Afterwards nothing runs.
     pub(super) fn move_on(&mut self) -> Result<()> {
         let now = Instant::now();
-        for side in SIDES {
-            let bar = &mut self.bars[side as usize];
-            let Some((since, from)) = bar.moving else {
-                continue;
-            };
-            let (goal, way) = (f32::from(u8::from(bar.hidden)), ease(since, now));
-            bar.at = from + (goal - from) * way;
-            if way >= 1.0 {
-                (bar.at, bar.moving) = (goal, None);
-            }
-            self.place_bar(side)?;
-        }
+        let mut moving = false;
+        self.on_all(|shell| {
+            moving |= shell.move_bars(now)?;
+            Ok(())
+        })?;
         if let Some(slide) = &self.slide {
             // It may have been closed or have another size meanwhile.
             let same = |p: &Popup| p.window == slide.window && p.area == slide.area;
@@ -315,9 +319,26 @@ impl Shell {
                 self.slide = None;
             }
         }
-        let moving = self.slide.is_some() || self.bars.iter().any(|bar| bar.moving.is_some());
+        moving |= self.slide.is_some();
         self.deadlines.slide = moving.then(|| now + FRAME);
         Ok(())
+    }
+
+    /// Returns whether a bar of this monitor still moves.
+    fn move_bars(&mut self, now: Instant) -> Result<bool> {
+        for side in SIDES {
+            let bar = &mut self.bars[side as usize];
+            let Some((since, from)) = bar.moving else {
+                continue;
+            };
+            let (goal, way) = (f32::from(u8::from(bar.hidden)), ease(since, now));
+            bar.at = from + (goal - from) * way;
+            if way >= 1.0 {
+                (bar.at, bar.moving) = (goal, None);
+            }
+            self.place_bar(side)?;
+        }
+        Ok(self.bars.iter().any(|bar| bar.moving.is_some()))
     }
 }
 

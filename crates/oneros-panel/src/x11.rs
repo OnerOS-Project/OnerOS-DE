@@ -6,6 +6,7 @@ mod monitors;
 pub mod motion;
 mod preferences;
 mod screen;
+mod stages;
 mod windows;
 
 use std::collections::HashMap;
@@ -67,6 +68,7 @@ use crate::xsettings::Settings;
 use desktop::Icons;
 use monitors::Question;
 use motion::{Bar, Side, Slide};
+use stages::{Route, Stage};
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
@@ -350,8 +352,14 @@ struct Shell {
     /// Everything together, and the monitors in use, the primary one first.
     screen: (u32, u32),
     monitors: Vec<Area>,
-    /// The primary monitor, which has panel, dock and popups.
+    /// The monitor whose panel and dock are in use. Popups open there.
     stage: Area,
+    /// Whether that is the primary one.
+    primary: bool,
+    /// Whether it has a panel and a dock.
+    shown: [bool; 2],
+    /// Panels and docks of the other monitors.
+    others: Vec<Stage>,
     /// Connected monitors, and the question whether to keep a new arrangement.
     connected: Vec<String>,
     question: Option<Question>,
@@ -445,17 +453,12 @@ pub fn run(options: Options) -> Result<()> {
     let timer = MinuteTimer::new()?;
     let displays = options.displays;
     let mut shell = Shell::new(options)?;
-    shell.view.set_clock(&mut shell.fonts, timer.next()?);
+    shell.set_clock(timer.next()?)?;
     shell.restore_screens()?;
     shell.read_windows()?;
     shell.refresh()?;
-    // Below them, so that they keep the clicks at the edge.
-    for bar in &shell.bars {
-        shell.conn.map_window(bar.edge)?;
-    }
     // Drawn before they are shown; the first expose events send the pictures.
-    shell.conn.map_window(shell.panel_window)?;
-    shell.conn.map_window(shell.dock_window)?;
+    shell.on_all(|shell| shell.map_bars())?;
     shell.read_desktop()?;
     shell.on_minute()?;
     if displays {
@@ -524,9 +527,7 @@ pub fn run(options: Options) -> Result<()> {
         }
         if clock {
             shell.apps.reap();
-            if let Some(span) = shell.view.set_clock(&mut shell.fonts, timer.next()?) {
-                shell.show_panel(span)?;
-            }
+            shell.set_clock(timer.next()?)?;
             if matches!(&shell.popup, Some(p) if matches!(p.menu, Content::Quick(_))) {
                 shell.show_menu()?;
             }
@@ -570,27 +571,7 @@ impl Shell {
             oneros_core::note!("oneros-panel: another program handles clicks on the desktop");
         }
 
-        let clicks = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
-        let hover = EventMask::POINTER_MOTION
-            | EventMask::BUTTON_RELEASE
-            | EventMask::ENTER_WINDOW
-            | EventMask::LEAVE_WINDOW;
-        let crossing = EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW;
-        let told = EventMask::PROPERTY_CHANGE;
-        let panel_window = window(&conn, root, clicks | crossing | told, false)?;
-        let dock_window = window(&conn, root, clicks | hover | told, false)?;
-        let mut bars = [Bar::default(), Bar::default()];
-        for bar in &mut bars {
-            bar.edge = conn.generate_id()?;
-            let aux = CreateWindowAux::new().event_mask(crossing);
-            let kind = WindowClass::INPUT_ONLY;
-            conn.create_window(0, bar.edge, root, 0, 0, 1, 1, 0, kind, 0, &aux)?;
-        }
-        for window in [panel_window, dock_window, bars[0].edge, bars[1].edge] {
-            let kind = atoms._NET_WM_WINDOW_TYPE;
-            let dock = [atoms._NET_WM_WINDOW_TYPE_DOCK];
-            conn.change_property32(PropMode::REPLACE, window, kind, AtomEnum::ATOM, &dock)?;
-        }
+        let (panel_window, dock_window, bars) = stages::windows(&conn, root, &atoms)?;
         displays::watch(&conn, root)?;
         let monitors = displays::monitors(&conn, root)?;
         let stage = monitors[0];
@@ -618,6 +599,9 @@ impl Shell {
             screen: size,
             monitors,
             stage,
+            primary: true,
+            shown: [true; 2],
+            others: Vec::new(),
             connected: Vec::new(),
             question: None,
             scale,
@@ -697,6 +681,7 @@ impl Shell {
 
     fn refresh(&mut self) -> Result<()> {
         self.update_toolkits()?;
+        self.arrange_stages()?;
         if self.apps.style(&self.appearance) {
             self.forget_tiles()?;
             self.deadlines.icons = Some(Instant::now());
@@ -712,6 +697,29 @@ impl Shell {
         let least = self.wallpaper.map(|w| f64::from(w.least_opacity) / 100.0);
         self.look = Look::new(&self.appearance, least);
 
+        self.on_all(Self::refresh_panel)?;
+        self.update_dock(true)?;
+        self.arrange_icons()?;
+        if let Some(mut popup) = self.popup.take() {
+            // The resolution may have changed.
+            popup.area = self.fit(popup.area);
+            self.place(popup.window, popup.area)?;
+            let backdrop = self.below(popup.area)?;
+            popup.menu.prepare(&self.look, backdrop.as_ref());
+            self.popup = Some(popup);
+            self.show_menu()?;
+        }
+        if let Some((_, view)) = &mut self.preferences {
+            view.appearance = self.appearance.clone();
+        }
+        if let Some((_, view)) = &mut self.calendar {
+            view.appearance = self.appearance.clone();
+        }
+        self.show_ground()
+    }
+
+    /// Draw the panel of this monitor again.
+    fn refresh_panel(&mut self) -> Result<()> {
         let panel = Area {
             height: View::height(self.stage.width, self.scale).min(self.stage.height),
             ..self.stage
@@ -739,25 +747,7 @@ impl Shell {
         (strut[8], strut[9]) = (left, left + width - 1);
         self.reserve_bar(Side::Panel, strut)?;
         self.announce_bar(Side::Panel)?;
-        self.show_panel(span)?;
-        self.update_dock(true)?;
-        self.arrange_icons()?;
-        if let Some(mut popup) = self.popup.take() {
-            // The resolution may have changed.
-            popup.area = self.fit(popup.area);
-            self.place(popup.window, popup.area)?;
-            let backdrop = self.below(popup.area)?;
-            popup.menu.prepare(&self.look, backdrop.as_ref());
-            self.popup = Some(popup);
-            self.show_menu()?;
-        }
-        if let Some((_, view)) = &mut self.preferences {
-            view.appearance = self.appearance.clone();
-        }
-        if let Some((_, view)) = &mut self.calendar {
-            view.appearance = self.appearance.clone();
-        }
-        self.show_ground()
+        self.show_panel(span)
     }
 
     fn below(&self, area: Area) -> Result<Option<Backdrop>> {
@@ -792,9 +782,13 @@ impl Shell {
         upload(&self.conn, self.dock_window, self.gc, picture, area)
     }
 
-    /// Show the current windows in the dock. `background` tells that what lies
+    /// Show the current windows in every dock. `background` tells that what lies
     /// below may have changed.
     fn update_dock(&mut self, background: bool) -> Result<()> {
+        self.on_all(|shell| shell.update_this_dock(background))
+    }
+
+    fn update_this_dock(&mut self, background: bool) -> Result<()> {
         let items = dock::items(&self.apps.list, &self.apps.docked, &self.tasks);
         let Area { width, height, .. } = self.stage;
         let screen = (width as f32 / self.scale, height as f32 / self.scale);
@@ -841,6 +835,14 @@ impl Shell {
     // Events
 
     fn handle(&mut self, event: &Event, changes: &mut Changes) -> Result<()> {
+        match self.route(event)? {
+            Route::Here => self.handle_here(event, changes),
+            Route::There(at) => self.on(at, |shell| shell.handle_here(event, changes)),
+            Route::Nowhere => Ok(()),
+        }
+    }
+
+    fn handle_here(&mut self, event: &Event, changes: &mut Changes) -> Result<()> {
         if self.calendar_event(event)? {
             return Ok(());
         }
@@ -879,9 +881,11 @@ impl Shell {
                 }
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
+                self.go_to_pointer()?;
                 self.open_overview()?;
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_FINDER => {
+                self.go_to_pointer()?;
                 self.open_finder()?;
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_PROJECT => {
@@ -2284,9 +2288,13 @@ impl Shell {
                 self.pictures.insert(window, Rc::new(picture));
             }
         }
-        if let Some(span) = self.view.set_workspaces(&mut self.fonts, workspaces) {
-            self.show_panel(span)?;
-        }
+        self.on_all(|shell| {
+            let new = workspaces.clone();
+            match shell.view.set_workspaces(&mut shell.fonts, new) {
+                Some(span) => shell.show_panel(span),
+                None => Ok(()),
+            }
+        })?;
         if tasks != self.tasks {
             self.tasks = tasks;
             self.update_dock(false)?;
