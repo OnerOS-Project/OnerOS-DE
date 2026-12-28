@@ -99,6 +99,8 @@ pub enum Action {
     Screenshot,
     /// Open the calendar at a day.
     Calendar(NaiveDate),
+    /// Show the screensaver until somebody moves.
+    TrySaver,
     /// Lock the screen.
     Lock,
     /// The surface has another size now.

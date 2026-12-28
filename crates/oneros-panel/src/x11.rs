@@ -2124,6 +2124,7 @@ impl Shell {
             Action::Project(show) => self.project(show),
             // Only the settings offer these, and handle them there.
             Action::ArrangeScreens
+            | Action::TrySaver
             | Action::KeepScreens
             | Action::RestoreScreens
             | Action::StoreProfiles => Ok(()),

@@ -21,7 +21,7 @@ use crate::screens::{self, Hit, Screens};
 use crate::system::State;
 use oneros_icons::Pictures;
 use oneros_ui::Key;
-use oneros_ui::controls::Touch;
+use oneros_ui::controls::{Touch, button};
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
 use oneros_ui::parts::{Answer, Popup};
 
@@ -287,6 +287,8 @@ enum Row {
     Theme(usize),
     /// What opens one of [`USES`]; the terminal comes after them.
     Opener(usize),
+    /// Start the screensaver now.
+    TrySaver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,6 +304,7 @@ enum Control {
     Screens(Hit),
     Theme(usize),
     Opener(usize),
+    TrySaver,
 }
 
 /// Rows with one background, and the title above them.
@@ -710,6 +713,7 @@ impl Preferences {
                 let saver = vec![
                     Row::Options("Włącz po", hint, Choice::SaverAfter),
                     Row::Options("Pokazuje", "", kind),
+                    Row::TrySaver,
                 ];
                 vec![
                     group(Some("Blokada"), rows),
@@ -1034,6 +1038,7 @@ impl Preferences {
             Control::Switch(Switch::ThemeIcons) => {
                 self.appearance.theme_icons = !self.appearance.theme_icons;
             }
+            Control::TrySaver => return Some(Action::TrySaver),
             Control::Opener(at) => {
                 self.offer(at);
                 return Some(Action::Redraw);
@@ -1332,6 +1337,7 @@ impl Preferences {
             Row::Wallpapers => return,
             Row::Theme(at) => return self.draw_theme(fonts, look, *at, place),
             Row::Opener(at) => return self.draw_opener(fonts, look, *at, place),
+            Row::TrySaver => ("Sprawdź wygaszacz", "Ruch myszą albo klawisz go kończy."),
             Row::Screens(row) => {
                 let painter = &mut self.painter;
                 return self.screens.draw_row(painter, fonts, look, row, place);
@@ -1508,6 +1514,18 @@ impl Preferences {
                 let spot = (hit, place);
                 self.screens.draw_control(painter, fonts, look, spot, touch);
             }
+            Control::TrySaver => {
+                let touch = Touch { hover, focus };
+                button(
+                    &mut self.painter,
+                    fonts,
+                    look,
+                    "Testuj",
+                    place,
+                    false,
+                    touch,
+                );
+            }
             Control::Theme(_) | Control::Opener(_) => {
                 if focus {
                     let (x, w) = (x + 4.0, w - 8.0);
@@ -1679,6 +1697,11 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
         }
         Row::Theme(at) => controls.push((Control::Theme(*at), place)),
         Row::Opener(at) => controls.push((Control::Opener(*at), place)),
+        Row::TrySaver => {
+            let Place { x, y, w, h } = place;
+            let place = Place::new(x + w - 114.0, y + (h - 32.0) / 2.0, 100.0, 32.0);
+            controls.push((Control::TrySaver, place));
+        }
         Row::Fact(..) | Row::Keys(..) | Row::Screens(_) => {}
     }
 }

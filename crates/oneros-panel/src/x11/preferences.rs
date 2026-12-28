@@ -191,6 +191,12 @@ impl Shell {
                 // Draws the settings again too.
                 return self.apply_look(look);
             }
+            (Action::TrySaver, ..) => {
+                return match oneros_core::lock::saver_command() {
+                    Ok(words) => self.launch(words),
+                    Err(problem) => self.notify("Nie ma wygaszacza".to_owned(), problem, None),
+                };
+            }
             (Action::ArrangeScreens, ..) => return self.arrange_screens(),
             (Action::KeepScreens, ..) => return self.keep_screens(),
             (Action::RestoreScreens, ..) => return self.bring_back_screens(),
