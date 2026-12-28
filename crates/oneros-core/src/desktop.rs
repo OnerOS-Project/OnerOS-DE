@@ -216,6 +216,12 @@ impl<I: Copy + Eq> Desktop<I> {
         keyed.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// Whether a visible window reaches into `area`.
+    pub fn is_needed(&self, area: Rect) -> bool {
+        let mut windows = self.windows.iter().filter(|w| self.visible(w.id));
+        windows.any(|w| self.geometry(w.id).is_some_and(|r| r.intersects(area)))
+    }
+
     /// Visible windows that lie completely behind another one, so that nothing
     /// of them can be seen. `solid` tells which windows hide what is behind.
     pub fn covered(&self, solid: impl Fn(I) -> bool) -> Vec<I> {
@@ -786,6 +792,16 @@ mod tests {
         assert_eq!(d.highlighted(), Some(2));
         d.end_switching(true);
         assert_eq!((d.workspace(), d.active()), (1, Some(2)));
+    }
+
+    #[test]
+    fn visible_windows_need_a_place() {
+        let mut d = desktop(1);
+        let place = Rect::new(FLOATING.right() - 1, FLOATING.y, 50, 5);
+        assert!(d.is_needed(place));
+        assert!(!d.is_needed(Rect::new(FLOATING.right(), FLOATING.y, 50, 5)));
+        d.minimize(1);
+        assert!(!d.is_needed(place));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use oneros_core::appearance::{Appearance, Fit, Frames, Saver, Style};
+use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
@@ -98,13 +98,13 @@ impl Page {
         match self {
             Self::Look => (
                 "Wygląd",
-                "personalizacja akcent kolor styl glass motyw ramki okien",
+                "personalizacja akcent kolor styl glass motyw ramki okien animacje",
                 Icon::Look,
             ),
             Self::Wallpaper => ("Tapeta", "tlo obraz pulpit dopasowanie", Icon::Picture),
             Self::Windows => (
                 "Okna",
-                "przyciaganie krawedzie przelaczanie alt tab obszary",
+                "przyciaganie krawedzie przelaczanie alt tab obszary panel dok pasek ukrywanie",
                 Icon::Windows,
             ),
             Self::Displays => (
@@ -145,6 +145,8 @@ enum Choice {
     Frames,
     Fit,
     Switcher,
+    Panel,
+    Dock,
     LockAfter,
     SaverAfter,
     Saver,
@@ -162,6 +164,7 @@ impl Choice {
             Self::Style => &["Zwykły", "Glass"],
             Self::Frames => &["Duża", "Mała", "Brak"],
             Self::Fit => &["Wypełnij", "Zmieść"],
+            Self::Panel | Self::Dock => &["Widoczny", "Unika okien", "Ukrywa się"],
             Self::Switcher => &["Ten obszar", "Wszystkie obszary"],
             Self::LockAfter | Self::SaverAfter => &["Nigdy", "5 min", "10 min", "30 min"],
             Self::Saver => &["Zegar", "Czarny ekran"],
@@ -174,6 +177,8 @@ impl Choice {
             Self::Style => usize::from(look.style == Style::Glass),
             Self::Frames => FRAMES.iter().position(|f| *f == look.frames).unwrap_or(0),
             Self::Fit => usize::from(look.fit == Fit::Fit),
+            Self::Panel => look.panel_hiding as usize,
+            Self::Dock => look.dock_hiding as usize,
             Self::Switcher => usize::from(look.switch_everywhere),
             // Another number can only come from the file. None is then marked.
             Self::LockAfter | Self::SaverAfter => {
@@ -198,6 +203,8 @@ impl Choice {
             Self::Style => look.style = [Style::Opaque, Style::Glass][option],
             Self::Frames => look.frames = FRAMES[option],
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
+            Self::Panel => look.panel_hiding = Hiding::ALL[option],
+            Self::Dock => look.dock_hiding = Hiding::ALL[option],
             Self::Switcher => look.switch_everywhere = option == 1,
             Self::LockAfter => look.lock_after = LOCK_AFTER[option],
             Self::SaverAfter => look.saver_after = LOCK_AFTER[option],
@@ -210,7 +217,7 @@ impl Choice {
         match self {
             Self::Switcher => 132.0,
             Self::LockAfter | Self::SaverAfter => 64.0,
-            Self::Saver | Self::AnySaver => 104.0,
+            Self::Saver | Self::AnySaver | Self::Panel | Self::Dock => 104.0,
             _ => 84.0,
         }
     }
@@ -410,7 +417,7 @@ impl Preferences {
                 let style = Row::Cards("Styl", hint, Choice::Style);
                 let animations = Row::Switch(
                     "Animacje",
-                    "Krótkie, przy zmianie układu.",
+                    "Krótkie: menu, panel, dok i kalendarz.",
                     Switch::Animations,
                 );
                 let frames = Row::Cards("Ramka", "", Choice::Frames);
@@ -428,10 +435,14 @@ impl Preferences {
             Page::Windows => {
                 let hint = "Do krawędzi i rogów ekranu, także klawiszem Win i strzałkami.";
                 let snap = Row::Switch("Przyciągaj okna", hint, Switch::Snapping);
+                let hint = "Wraca po dotknięciu krawędzi ekranu.";
+                let panel = Row::Options("Panel", hint, Choice::Panel);
+                let dock = Row::Options("Dok", hint, Choice::Dock);
                 let tab = Row::Options("Alt i Tab pokazuje", "", Choice::Switcher);
                 vec![
                     group(Some("Przyciąganie"), vec![snap]),
                     group(Some("Przełączanie"), vec![tab]),
+                    group(Some("Panel i dok"), vec![panel, dock]),
                 ]
             }
             Page::Displays => {
@@ -1304,6 +1315,8 @@ mod tests {
             (Page::Wallpaper, Control::Wallpaper(4)),
             (Page::Wallpaper, Control::Option(Choice::Fit, 1)),
             (Page::Windows, Control::Option(Choice::Switcher, 1)),
+            (Page::Windows, Control::Option(Choice::Panel, 2)),
+            (Page::Windows, Control::Option(Choice::Dock, 1)),
         ] {
             click(&mut window, Control::Page(page));
             let first = click(&mut window, control);
@@ -1317,6 +1330,8 @@ mod tests {
         assert_eq!((look.wallpaper.as_str(), look.fit), ("hills", Fit::Fit));
         assert_eq!(look.chosen_accent(), ACCENTS[3]);
         assert!(look.switch_everywhere && !look.snapping);
+        let hiding = (look.panel_hiding, look.dock_hiding);
+        assert_eq!(hiding, (Hiding::Always, Hiding::Overlap));
     }
 
     #[test]

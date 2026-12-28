@@ -3,6 +3,7 @@
 mod calendar;
 mod desktop;
 mod monitors;
+mod motion;
 mod preferences;
 mod screen;
 mod windows;
@@ -59,6 +60,7 @@ use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
 use desktop::Icons;
 use monitors::Question;
+use motion::{Bar, Side, Slide};
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
@@ -98,6 +100,8 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DESKTOP,
         _NET_WM_WINDOW_TYPE_DOCK,
         _ONEROS_APPEARANCE_CHANGED,
+        _ONEROS_BAR_AREA,
+        _ONEROS_BAR_TOUCHED,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
         _ONEROS_SNAP,
@@ -274,6 +278,10 @@ struct Deadlines {
     question: Option<Instant>,
     /// Show the next step of a changing layout.
     frame: Option<Instant>,
+    /// See whether panel and dock go out of the way.
+    bars: Option<Instant>,
+    /// Move them, or a popup, one step further.
+    slide: Option<Instant>,
 }
 
 impl Deadlines {
@@ -286,6 +294,8 @@ impl Deadlines {
             self.switcher,
             self.question,
             self.frame,
+            self.bars,
+            self.slide,
         ])
     }
 }
@@ -320,6 +330,10 @@ struct Shell {
     dock_window: Window,
     dock_area: Area,
     popup: Option<Popup>,
+    /// The popup on its way to its place.
+    slide: Option<Slide>,
+    /// How panel and dock go out of the way, in this order.
+    bars: [Bar; 2],
     /// The start menu, while the menu of an application lies above it.
     under: Option<Popup>,
     press: Option<Press>,
@@ -364,6 +378,10 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     shell.restore_screens()?;
     shell.read_windows()?;
     shell.refresh()?;
+    // Below them, so that they keep the clicks at the edge.
+    for bar in &shell.bars {
+        shell.conn.map_window(bar.edge)?;
+    }
     // Drawn before they are shown; the first expose events send the pictures.
     shell.conn.map_window(shell.panel_window)?;
     shell.conn.map_window(shell.dock_window)?;
@@ -481,9 +499,18 @@ impl Shell {
             | EventMask::BUTTON_RELEASE
             | EventMask::ENTER_WINDOW
             | EventMask::LEAVE_WINDOW;
-        let panel_window = window(&conn, root, clicks, false)?;
-        let dock_window = window(&conn, root, clicks | hover, false)?;
-        for window in [panel_window, dock_window] {
+        let crossing = EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW;
+        let told = EventMask::PROPERTY_CHANGE;
+        let panel_window = window(&conn, root, clicks | crossing | told, false)?;
+        let dock_window = window(&conn, root, clicks | hover | told, false)?;
+        let mut bars = [Bar::default(), Bar::default()];
+        for bar in &mut bars {
+            bar.edge = conn.generate_id()?;
+            let aux = CreateWindowAux::new().event_mask(crossing);
+            let kind = WindowClass::INPUT_ONLY;
+            conn.create_window(0, bar.edge, root, 0, 0, 1, 1, 0, kind, 0, &aux)?;
+        }
+        for window in [panel_window, dock_window, bars[0].edge, bars[1].edge] {
             let kind = atoms._NET_WM_WINDOW_TYPE;
             let dock = [atoms._NET_WM_WINDOW_TYPE_DOCK];
             conn.change_property32(PropMode::REPLACE, window, kind, AtomEnum::ATOM, &dock)?;
@@ -534,6 +561,8 @@ impl Shell {
             dock,
             dock_window,
             popup: None,
+            slide: None,
+            bars,
             under: None,
             press: None,
             toolkits,
@@ -616,19 +645,13 @@ impl Shell {
             )
             .ok_or("invalid screen size")?;
         let (width, height) = self.view.size();
-        self.place(
-            self.panel_window,
-            Area {
-                width,
-                height,
-                ..panel
-            },
-        )?;
+        self.place_bar(Side::Panel)?;
         let (left, top) = (self.stage.x as u32, self.stage.y as u32);
         let mut strut = [0; 12];
         strut[2] = top + height;
         (strut[8], strut[9]) = (left, left + width - 1);
-        self.reserve(self.panel_window, &strut)?;
+        self.reserve_bar(Side::Panel, strut)?;
+        self.announce_bar(Side::Panel)?;
         self.show_panel(span)?;
         self.update_dock(true)?;
         self.arrange_icons()?;
@@ -706,16 +729,20 @@ impl Shell {
         let backdrop = self.below(area)?;
         dock.prepare(&self.look, backdrop.as_ref());
         self.dock = dock;
-        if area != self.dock_area {
+        let moved = area != self.dock_area;
+        if moved {
             // The menu hangs on the dock's edge; the pointer may be elsewhere now.
             self.dock.hover = None;
             self.dock_area = area;
-            self.place(self.dock_window, area)?;
+            self.place_bar(Side::Dock)?;
             self.round(self.dock_window, area, dock::RADIUS)?;
+        }
+        if moved || background {
             let mut strut = [0; 12];
             strut[3] = self.screen.1.saturating_sub(area.y as u32);
             (strut[10], strut[11]) = (area.x as u32, area.x as u32 + area.width - 1);
-            self.reserve(self.dock_window, &strut)?;
+            self.reserve_bar(Side::Dock, strut)?;
+            self.announce_bar(Side::Dock)?;
         }
         self.show_dock()
     }
@@ -791,6 +818,21 @@ impl Shell {
                 changes.monitors = true;
             }
             Event::ConfigureNotify(e) => self.resized(e.window, (e.width, e.height))?,
+            Event::PropertyNotify(e) if e.atom == self.atoms._ONEROS_BAR_TOUCHED => {
+                if let Some(side) = self.bar_side(e.window) {
+                    self.read_touched(side)?;
+                }
+            }
+            Event::EnterNotify(e) if self.bars.iter().any(|bar| bar.edge == e.event) => {
+                if let Some(side) = self.bar_side(e.event) {
+                    self.hide_bar(side, false)?;
+                }
+            }
+            Event::LeaveNotify(e)
+                if e.event != self.dock_window && self.bar_side(e.event).is_some() =>
+            {
+                self.leave_bars();
+            }
             Event::PropertyNotify(e) => {
                 changes.wallpaper |=
                     e.window == self.root && e.atom == self.wallpaper_atoms._ONEROS_WALLPAPER;
@@ -861,7 +903,10 @@ impl Shell {
             Event::EnterNotify(e) if e.event == self.dock_window => {
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
-            Event::LeaveNotify(e) if e.event == self.dock_window => self.hover_dock(None)?,
+            Event::LeaveNotify(e) if e.event == self.dock_window => {
+                self.leave_bars();
+                self.hover_dock(None)?;
+            }
             Event::EnterNotify(e) if self.icons.has(e.event) => self.hover_icon(Some(e.event))?,
             Event::LeaveNotify(e) if self.icons.has(e.event) => self.hover_icon(None)?,
             Event::EnterNotify(e) if self.is_preview(e.event) => {
@@ -949,6 +994,12 @@ impl Shell {
         if due(&mut self.deadlines.frame) {
             self.show_frame()?;
         }
+        if due(&mut self.deadlines.bars) {
+            self.check_bars()?;
+        }
+        if due(&mut self.deadlines.slide) {
+            self.move_on()?;
+        }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
         }
@@ -1030,6 +1081,7 @@ impl Shell {
         self.deadlines.hide = None;
         if let Some((window, _)) = self.previews.take() {
             self.conn.destroy_window(window)?;
+            self.leave_bars();
         }
         Ok(())
     }
@@ -1737,8 +1789,12 @@ impl Shell {
             return self.ungrab();
         }
         menu.draw(&mut self.fonts, &self.look, &self.apps);
-        let window = self.show_window(events, area, menu.picture(), menu.radius())?;
-        self.popup = Some(Popup { window, area, menu });
+        self.show_bar_for(&menu)?;
+        let start = self.slide_from(&menu, area);
+        let window = self.show_window(events, start, menu.picture(), menu.radius())?;
+        let popup = Popup { window, area, menu };
+        self.slide(&popup, start);
+        self.popup = Some(popup);
         self.show_dock()
     }
 
@@ -1811,6 +1867,7 @@ impl Shell {
                 self.conn.destroy_window(under.window)?;
             }
             self.dock.menu_open = false;
+            self.leave_bars();
             self.show_dock()?;
             self.show_typing()?;
         }

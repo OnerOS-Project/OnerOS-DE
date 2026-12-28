@@ -66,6 +66,10 @@ Once a window fills a half and the other one is free, the panel shows there whic
 
 `snapping = off` in `appearance.conf` turns both off. Super+Up and Super+Down then maximize and minimize. Windows of a fixed size do not snap. After a crash the next window manager finds snapped windows in the fifth number of `_ONEROS_FLOATING`.
 
+## Panels that go out of the way
+
+A panel that hides from windows reserves no space and has the property `_ONEROS_BAR_AREA` (32-bit numbers): x, y, width and height of its place while it is shown. The window manager answers with `_ONEROS_BAR_TOUCHED` on the same window: 1 while a visible window reaches into that place, otherwise 0.
+
 ## Covered windows
 
 Every window has the property `_ONEROS_COVERED` (one 32-bit number): 1 while it lies completely behind one other window, otherwise 0. The applications of OnerOS then stop drawing. The visibility events of the X server cannot tell this, because the window manager redirects windows to have their pictures. Windows without our frame may have holes or shadows, so they cover nothing.

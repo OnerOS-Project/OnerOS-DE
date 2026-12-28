@@ -145,6 +145,10 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 - What was kept last with the same monitors returns by itself at the start of a session and when a monitor is connected. A monitor that was never seen is turned on at the right of the others. All of this is in `~/.config/oneros/displays.conf`.
 - Not there yet: a scale for each monitor, own modes, and a choice of the monitor for windows of an application.
 
+**Out of the way:** panel and dock can each stay visible, avoid windows (`overlap`: they leave while a window reaches into their place), or always hide (`always`). The pointer at their edge of the screen brings them back, and so does a menu that belongs to them; 0.3 seconds after the pointer has left they go again. Windows then get the whole screen. Not above a fullscreen window. The choice is on the page "Okna".
+
+**Animations:** panel and dock slide for 160 ms, the start menu, search, action center and notices for as long, the calendar fades. Only the window moves, its content is not drawn again. Afterwards nothing runs. `animations = off` turns all of it off. Closing, context menus, the overview and windows are not animated.
+
 **Several monitors:** panel, dock, desktop icons, menus and the overview are on the main one. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
@@ -154,7 +158,7 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 - At the right are the events of the chosen day. Typing `18:00 kino` and Enter adds one that lasts an hour, with a reminder 10 minutes before; without a time it lasts the whole day. A double click on a day, or Enter without text, opens a card with name, day, hours and reminder.
 - Events are kept in `~/.local/share/oneros/calendar.ics` in the format iCalendar. What we do not understand in that file stays as it is, and a file that cannot be read is not overwritten. Of a series only the first event is shown, and it cannot be removed here. Named time zones are taken for the local one. Events cannot be edited yet, only removed and added again.
 - A reminder appears below the panel, above other windows, without taking the keyboard. A click opens the day, the cross closes it. "Do not disturb" in the action center holds reminders back. After the shell restarts, reminders of events that have not begun yet appear again. For events without a time, the day begins at 8:00.
-- A new layout fades in for 150 ms, then nothing is drawn. `animations = off`, also in the settings, turns that off.
+- A new layout fades in for 150 ms, then nothing is drawn.
 
 **Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of dock and menus are cut off with the SHAPE extension, so whatever lies behind shows there.
 
@@ -175,6 +179,8 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     night-light = off
     do-not-disturb = off
     animations = on
+    panel-hiding = never
+    dock-hiding = never
     lock-after = 10
     lock-on-sleep = on
     saver-after = 5

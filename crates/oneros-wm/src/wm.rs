@@ -89,6 +89,10 @@ struct Fixture {
     window: Window,
     background: bool,
     struts: Vec<Strut>,
+    /// Place of a panel that goes out of the way of windows.
+    bar: Option<Rect>,
+    /// Whether a window needs it, as last told.
+    touched: Option<bool>,
 }
 
 enum DragKind {
@@ -786,9 +790,24 @@ impl Wm {
             window,
             background,
             struts,
+            bar: self.read_bar(window)?,
+            touched: None,
         });
         self.conn.map_window(window)?;
         self.update_monitors()
+    }
+
+    fn read_bar(&self, window: Window) -> Result<Option<Rect>> {
+        let area = self
+            .props()
+            .read32(window, self.atoms._ONEROS_BAR_AREA, 4)?;
+        Ok(match area[..] {
+            [x, y, width, height] => {
+                let [x, y, width, height] = [x, y, width, height].map(u32::cast_signed);
+                Some(Rect::new(x, y, width, height))
+            }
+            _ => None,
+        })
     }
 
     fn remove_fixture(&mut self, window: Window) -> Result<()> {
@@ -978,6 +997,10 @@ impl Wm {
             if [self.atoms._NET_WM_STRUT, self.atoms._NET_WM_STRUT_PARTIAL].contains(&property) {
                 self.fixtures[index].struts = self.props().struts(window)?;
                 self.update_monitors()?;
+            } else if property == self.atoms._ONEROS_BAR_AREA {
+                let bar = self.read_bar(window)?;
+                let fixture = &mut self.fixtures[index];
+                (fixture.bar, fixture.touched) = (bar, None);
             }
             return Ok(());
         }
@@ -2080,6 +2103,15 @@ impl Wm {
             ),
         ] {
             publish(&props, &mut self.written, self.root, property, kind, values)?;
+        }
+        for fixture in &mut self.fixtures {
+            let Some(bar) = fixture.bar else { continue };
+            let touched = self.desktop.is_needed(bar);
+            if fixture.touched != Some(touched) {
+                fixture.touched = Some(touched);
+                let (property, kind) = (self.atoms._ONEROS_BAR_TOUCHED, AtomEnum::CARDINAL);
+                props.write32(fixture.window, property, kind, &[touched.into()])?;
+            }
         }
         // Our own applications rest while nobody can see them. Windows without
         // our frame may have holes or a shadow, so they hide nothing.

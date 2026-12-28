@@ -29,14 +29,13 @@ Tested on x86_64 in nested X11 sessions only.
 
 ## Next steps
 
-Asked for on 2026-12-28, in no agreed order. Nothing of this is started.
+Asked for on 2026-12-28, in no agreed order. Panel and dock that hide are done.
 
 - **Icons:** choose the icon theme in the settings; icons from it for files, folders and applications, also in our own applications and the task manager.
 - **Overview:** drag windows to other workspaces, and a shortcut for that.
 - **File manager:** more views (list, grid, tiles, details and others) offered below the button when the pointer rests on it; Glass; pinned places; drives that are not mounted, with a way to mount them; hidden files paler.
 - **Glass in all our applications.**
 - **Default applications:** ours registered with `xdg-open`, and a page in the settings to choose others.
-- **Panel and dock:** hide automatically, always or only when a window comes near.
 
 ## P0 — Foundation requirements
 

@@ -14,6 +14,8 @@
 //! night-light = off
 //! do-not-disturb = off
 //! animations = on
+//! panel-hiding = never
+//! dock-hiding = overlap
 //! ```
 
 use std::fmt;
@@ -73,6 +75,30 @@ pub enum Frames {
     None,
 }
 
+/// When the panel or the dock goes out of the way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hiding {
+    /// Windows leave its place free.
+    #[default]
+    Never,
+    /// While a window needs its place.
+    Overlap,
+    /// Until the pointer comes to its edge of the screen.
+    Always,
+}
+
+impl Hiding {
+    pub const ALL: [Self; 3] = [Self::Never, Self::Overlap, Self::Always];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Never => "never",
+            Self::Overlap => "overlap",
+            Self::Always => "always",
+        }
+    }
+}
+
 /// What the screensaver shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Saver {
@@ -120,6 +146,8 @@ pub struct Appearance {
     pub do_not_disturb: bool,
     /// Whether changes may be shown in several steps.
     pub animations: bool,
+    pub panel_hiding: Hiding,
+    pub dock_hiding: Hiding,
     /// Minutes without input until the screen is locked. Zero for never.
     pub lock_after: u8,
     pub lock_on_sleep: bool,
@@ -142,6 +170,8 @@ impl Default for Appearance {
             night_light: false,
             do_not_disturb: false,
             animations: true,
+            panel_hiding: Hiding::Never,
+            dock_hiding: Hiding::Never,
             lock_after: 10,
             lock_on_sleep: true,
             saver_after: 5,
@@ -249,6 +279,17 @@ impl Appearance {
                             .find(|saver| saver.name() == value)
                             .ok_or_else(|| error("saver is clock, black or programs".to_owned()))?;
                 }
+                "panel-hiding" | "dock-hiding" => {
+                    let hiding = Hiding::ALL
+                        .into_iter()
+                        .find(|hiding| hiding.name() == value)
+                        .ok_or_else(|| error(format!("{key} is never, overlap or always")))?;
+                    if key == "panel-hiding" {
+                        appearance.panel_hiding = hiding;
+                    } else {
+                        appearance.dock_hiding = hiding;
+                    }
+                }
                 "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations" => {
                     let on = match value {
                         "on" => true,
@@ -304,6 +345,8 @@ impl Appearance {
             ("lock-after", self.lock_after.to_string()),
             ("saver-after", self.saver_after.to_string()),
             ("saver", self.saver.name().to_owned()),
+            ("panel-hiding", self.panel_hiding.name().to_owned()),
+            ("dock-hiding", self.dock_hiding.name().to_owned()),
             ("wallpaper", self.wallpaper.clone()),
             (
                 "fit",
@@ -419,6 +462,7 @@ mod tests {
             ("lock-after = never", 1),
             ("saver-after = 241", 1),
             ("saver = fish", 1),
+            ("dock-hiding = on", 1),
             ("lock-on-sleep = 1", 1),
             ("night-light = yes", 1),
             ("glass = 101", 1),
@@ -487,6 +531,8 @@ mod tests {
         look.night_light = true;
         look.do_not_disturb = true;
         look.animations = false;
+        look.panel_hiding = Hiding::Always;
+        look.dock_hiding = Hiding::Overlap;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(
