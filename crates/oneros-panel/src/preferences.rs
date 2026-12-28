@@ -1,14 +1,18 @@
 //! The settings: pages at the left, their rows at the right. Every choice
 //! applies at once. This is an ordinary window with a frame.
 
+use std::borrow::Cow;
+
 use oneros_core::appearance::{Appearance, Fit, Frames, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
 use crate::menu::Action;
+use crate::screens::{self, Hit, Screens};
 use crate::system::State;
 use oneros_ui::Key;
+use oneros_ui::controls::Touch;
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
 
 /// Largest size, and the least that window managers should allow.
@@ -68,6 +72,7 @@ pub enum Page {
     Look,
     Wallpaper,
     Windows,
+    Displays,
     Network,
     Sound,
     Lock,
@@ -76,10 +81,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Look,
         Self::Wallpaper,
         Self::Windows,
+        Self::Displays,
         Self::Network,
         Self::Sound,
         Self::Lock,
@@ -100,6 +106,11 @@ impl Page {
                 "Okna",
                 "przyciaganie krawedzie przelaczanie alt tab obszary",
                 Icon::Windows,
+            ),
+            Self::Displays => (
+                "Ekrany",
+                "monitor wyswietlacz rozdzielczosc obrot odswiezanie profil uklad xrandr",
+                Icon::Monitors,
             ),
             Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
@@ -220,6 +231,7 @@ enum Slider {
     Volume,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 enum Row {
     Cards(&'static str, &'static str, Choice),
     Options(&'static str, &'static str, Choice),
@@ -229,6 +241,7 @@ enum Row {
     Slider(&'static str, Slider),
     Fact(&'static str, String),
     Keys(&'static str, &'static [&'static str]),
+    Screens(screens::Row),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,17 +254,18 @@ enum Control {
     Option(Choice, usize),
     Switch(Switch),
     Slider(Slider),
+    Screens(Hit),
 }
 
 /// Rows with one background, and the title above them.
 struct Group {
-    title: Option<&'static str>,
+    title: Option<Cow<'static, str>>,
     rows: Vec<Row>,
 }
 
 /// Where everything of a page is, with the scrolling taken off.
 struct Layout {
-    titles: Vec<(&'static str, f32)>,
+    titles: Vec<(Cow<'static, str>, f32)>,
     groups: Vec<Place>,
     rows: Vec<(Row, Place)>,
     controls: Vec<(Control, Place)>,
@@ -275,6 +289,7 @@ pub struct Preferences {
     focus: Option<Control>,
     holding: Option<Slider>,
     thumbnails: Vec<Option<Pixmap>>,
+    pub screens: Screens,
 }
 
 impl Preferences {
@@ -312,6 +327,7 @@ impl Preferences {
             focus: None,
             holding: None,
             thumbnails: WALLPAPERS.iter().map(decode).collect(),
+            screens: Screens::default(),
         })
     }
 
@@ -361,6 +377,20 @@ impl Preferences {
         if self.size.0 < 900.0 { 196.0 } else { 232.0 }
     }
 
+    /// In a very low window the pages move closer together.
+    fn page_height(&self) -> f32 {
+        let room = self.size.1 - PAGES - 2.0 * EDGE;
+        PAGE.min(room / Page::ALL.len() as f32).max(3.0)
+    }
+
+    /// Room beside the title, for buttons of the page.
+    fn bar(&self) -> Option<Place> {
+        let (left, width) = self.content();
+        let title = 172.0;
+        let place = Place::new(left + title, 0.0, (width - title).max(1.0), HEAD);
+        (self.page == Page::Displays).then_some(place)
+    }
+
     /// Left edge and width of the rows.
     fn content(&self) -> (f32, f32) {
         let margin = if self.size.0 < 900.0 { 14.0 } else { 24.0 };
@@ -369,7 +399,10 @@ impl Preferences {
     }
 
     fn groups(&self) -> Vec<Group> {
-        let group = |title, rows| Group { title, rows };
+        let group = |title: Option<&'static str>, rows| Group {
+            title: title.map(Cow::Borrowed),
+            rows,
+        };
         let fact = |name, text: &str| Row::Fact(name, text.to_owned());
         match self.page {
             Page::Look => {
@@ -400,6 +433,18 @@ impl Preferences {
                     group(Some("Przyciąganie"), vec![snap]),
                     group(Some("Przełączanie"), vec![tab]),
                 ]
+            }
+            Page::Displays => {
+                let groups = self.screens.groups();
+                if groups.is_empty() {
+                    return vec![group(None, vec![fact("Ekrany", "Serwer ich nie podaje")])];
+                }
+                let rows = |rows: Vec<_>| rows.into_iter().map(Row::Screens).collect();
+                let groups = groups.into_iter().map(|(title, all)| Group {
+                    title: title.map(Cow::Owned),
+                    rows: rows(all),
+                });
+                groups.collect()
             }
             Page::Network => {
                 let network = self.state.network;
@@ -504,12 +549,18 @@ impl Preferences {
             }
             let start = y;
             for row in group.rows {
-                let height = match row {
+                let height = match &row {
+                    Row::Screens(row) => self.screens.height(row, width),
                     Row::Cards(..) => CARDS,
                     Row::Wallpapers => 2.0 * (picture(width).1 + 32.0) + 12.0,
                     _ => ROW,
                 };
                 let place = Place::new(left, y, width, height);
+                if let Row::Screens(row) = &row {
+                    let hits = self.screens.controls(row, place).into_iter();
+                    let hits = hits.map(|(hit, place)| (Control::Screens(hit), place));
+                    layout.controls.extend(hits);
+                }
                 row_controls(&row, place, &mut layout.controls);
                 layout.rows.push((row, place));
                 y += height;
@@ -525,9 +576,10 @@ impl Preferences {
     /// Everything that can be used, in the order of the keyboard.
     fn controls(&self) -> Vec<(Control, Place)> {
         let mut list = Vec::new();
+        let high = self.page_height();
         for (row, page) in self.pages().into_iter().enumerate() {
-            let y = PAGES + row as f32 * PAGE;
-            let place = Place::new(EDGE + 8.0, y, self.side() - 16.0, PAGE - 2.0);
+            let y = PAGES + row as f32 * high;
+            let place = Place::new(EDGE + 8.0, y, self.side() - 16.0, high - 2.0);
             list.push((Control::Page(page), place));
         }
         let left = self.content().0;
@@ -539,8 +591,15 @@ impl Preferences {
                 list.push((control, Place::new(x, 12.0, 36.0, 32.0)));
             }
         }
+        if let Some(bar) = self.bar() {
+            let hits = self.screens.bar(bar).into_iter();
+            list.extend(hits.map(|(hit, place)| (Control::Screens(hit), place)));
+        }
         list.extend(self.layout().controls);
-        list.retain(|(control, _)| self.is_usable(*control));
+        list.retain(|(control, _)| match control {
+            Control::Screens(hit) => self.screens.is_usable(*hit),
+            control => self.is_usable(*control),
+        });
         list
     }
 
@@ -551,7 +610,13 @@ impl Preferences {
     fn at(&self, x: f32, y: f32) -> Option<(Control, Place)> {
         self.controls().into_iter().find(|(control, place)| {
             // Rows that are scrolled away lie below the title.
-            let fixed = matches!(control, Control::Page(_) | Control::Back | Control::Forward);
+            let fixed = matches!(
+                control,
+                Control::Page(_)
+                    | Control::Back
+                    | Control::Forward
+                    | Control::Screens(Hit::Discard | Hit::Apply | Hit::Restore | Hit::Keep)
+            );
             (fixed || y >= HEAD) && place.has(x, y)
         })
     }
@@ -565,6 +630,9 @@ impl Preferences {
     /// The pointer moved, or left the window. Returns whether to draw.
     pub fn point(&mut self, at: Option<(i16, i16)>) -> bool {
         let at = at.map(|(x, y)| (f32::from(x) / self.scale, f32::from(y) / self.scale));
+        if self.screens.is_dragging() {
+            return at.is_some_and(|at| self.screens.drag(at));
+        }
         if let (Some(slider), Some((x, _))) = (self.holding, at) {
             return self.slide(slider, x);
         }
@@ -608,6 +676,9 @@ impl Preferences {
 
     /// The button was released: use the value chosen last.
     pub fn release(&mut self) -> Option<Action> {
+        if self.screens.is_dragging() {
+            return self.screens.drop();
+        }
         self.holding.take().map(Self::apply)
     }
 
@@ -618,6 +689,13 @@ impl Preferences {
         if let Control::Slider(slider) = control {
             self.holding = Some(slider);
             self.slide(slider, x);
+            return Some(Action::Redraw);
+        }
+        if let Control::Screens(Hit::Monitor(at)) = control {
+            let map = Row::Screens(screens::Row::Map);
+            let rows = self.layout().rows;
+            let (_, place) = rows.into_iter().find(|(row, _)| *row == map)?;
+            self.screens.grab(at, (x, y), place);
             return Some(Action::Redraw);
         }
         self.activate(control)
@@ -666,6 +744,11 @@ impl Preferences {
                 *wifi = !*wifi;
                 return Some(Action::SetWifi);
             }
+            Control::Screens(hit) => {
+                let action = self.screens.activate(hit);
+                self.move_to(self.scroll);
+                return action;
+            }
             Control::Slider(_) => return None,
         }
         (self.appearance != old).then_some(Action::ApplyLook)
@@ -690,6 +773,16 @@ impl Preferences {
     }
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
+        if self.page == Page::Displays
+            && let Some(action) = self.screens.key(key)
+        {
+            return action;
+        }
+        if let Some(Control::Screens(Hit::Monitor(at))) = self.focus
+            && self.screens.push(at, key)
+        {
+            return Some(Action::Redraw);
+        }
         let list = self.controls();
         let at = list.iter().position(|(c, _)| Some(*c) == self.focus);
         let last = list.len().checked_sub(1);
@@ -803,12 +896,19 @@ impl Preferences {
         let name = self.page.about().0;
         self.painter
             .text_within(fonts, name, left + 88.0, 28.0, title, TEXT, room - 88.0);
+        if let Some(bar) = self.bar() {
+            self.screens.draw_bar(&mut self.painter, fonts, bar);
+            for (hit, place) in self.screens.bar(bar) {
+                self.draw_control(fonts, look, Control::Screens(hit), place);
+            }
+        }
         self.draw_side(fonts, look);
     }
 
     fn draw_side(&mut self, fonts: &mut Fonts, look: &Look) {
         let (side, height) = (self.side(), self.size.1 - 2.0 * EDGE);
         let pages = self.pages();
+        let high = self.page_height();
         let painter = &mut self.painter;
         painter.fill(0.0, HEAD, EDGE + side, self.size.1, GROUND);
         painter.rounded(EDGE, EDGE, side, height, 12.0, look.solid);
@@ -838,8 +938,8 @@ impl Preferences {
         }
         for (row, page) in pages.into_iter().enumerate() {
             let (name, _, icon) = page.about();
-            let y = PAGES + row as f32 * PAGE;
-            let (x, w, h) = (EDGE + 8.0, side - 16.0, PAGE - 2.0);
+            let y = PAGES + row as f32 * high;
+            let (x, w, h) = (EDGE + 8.0, side - 16.0, high - 2.0);
             let chosen = page == self.page;
             let is = |control: Option<Control>| control == Some(Control::Page(page));
             let (tile, color) = if chosen {
@@ -875,6 +975,10 @@ impl Preferences {
             Row::Slider(name, _) | Row::Fact(name, _) | Row::Keys(name, _) => (*name, ""),
             Row::Accents => ("Kolor akcentu", ""),
             Row::Wallpapers => return,
+            Row::Screens(row) => {
+                let painter = &mut self.painter;
+                return self.screens.draw_row(painter, fonts, look, row, place);
+            }
         };
         let painter = &mut self.painter;
         let used = match row {
@@ -1038,6 +1142,12 @@ impl Preferences {
                     painter.outline(x, y, 22.0, 22.0, 11.0, look.accent);
                 }
             }
+            Control::Screens(hit) => {
+                let touch = Touch { hover, focus };
+                let painter = &mut self.painter;
+                let spot = (hit, place);
+                self.screens.draw_control(painter, fonts, look, spot, touch);
+            }
             Control::Page(_) | Control::Back | Control::Forward => {}
         }
     }
@@ -1151,7 +1261,7 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
             let place = Place::new(x, middle - 14.0, SLIDER, 28.0);
             controls.push((Control::Slider(*slider), place));
         }
-        Row::Fact(..) | Row::Keys(..) => {}
+        Row::Fact(..) | Row::Keys(..) | Row::Screens(_) => {}
     }
 }
 
@@ -1172,7 +1282,10 @@ mod tests {
             },
             ..State::default()
         };
-        Preferences::new(1.0, size, page, Appearance::default(), state).unwrap()
+        let mut window = Preferences::new(1.0, size, page, Appearance::default(), state).unwrap();
+        let displays = screens::tests::sample(&["A", "B", "C"]);
+        window.screens = Screens::new(displays, Default::default());
+        window
     }
 
     fn click(preferences: &mut Preferences, wanted: Control) -> Option<Action> {

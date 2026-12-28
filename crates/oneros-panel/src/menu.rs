@@ -71,6 +71,11 @@ pub enum Action {
     /// Open what is selected in Finder.
     OpenFound,
     OpenQuick,
+    /// Use the planned arrangement of monitors, then ask whether to keep it.
+    ArrangeScreens,
+    KeepScreens,
+    RestoreScreens,
+    StoreProfiles,
     SetVolume,
     SetMuted,
     SetWifi,

@@ -10,7 +10,7 @@ Tested on x86_64 in nested X11 sessions only.
 |---|---|---|
 | Session manager | Done for X11 | Readiness for Wayland, a default session file |
 | Window manager | Done for X11 | Tiling, configurable shortcuts |
-| Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, more than one monitor, real status icons, screen readers |
+| Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, a panel on every monitor, real status icons, screen readers |
 | Wallpaper and settings | Works | A dialog for own colours and pictures |
 | Desktop icons | First version | Moving, renaming, deleting, keyboard |
 | Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
@@ -21,7 +21,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Look of GTK and Qt applications | Works | Qt 5 untried |
 | Lock screen | Works on X11 | Trying a real account and real sleep; turning monitors off |
 | Notifications | Designed | All code |
-| Settings application | Not started | |
+| Displays | Works on X11 with imitated monitors | Trying real monitors, a scale for each one |
 | Wayland session | Prototype W1 only | The compositor and all components |
 | ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |
 | Real hardware | Not tried | A login session, sleep, legacy computers |

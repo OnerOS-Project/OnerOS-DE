@@ -2,6 +2,7 @@
 
 mod calendar;
 mod desktop;
+mod monitors;
 mod preferences;
 mod screen;
 mod windows;
@@ -25,8 +26,9 @@ use oneros_draw::{Fonts, Icon, Pixmap};
 use oneros_ui::clock::MinuteTimer;
 use oneros_ui::{Key, Look, due, timeout};
 use oneros_x11::{
-    Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, download, grab, keep_picture,
-    next_event, place, read_key, read32, round_corners, show_popup, ungrab, upload, whole,
+    Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, displays, download, grab,
+    keep_picture, next_event, place, read_key, read32, round_corners, show_popup, ungrab, upload,
+    whole,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -56,6 +58,7 @@ use crate::system::{self, State, Toggle};
 use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
 use desktop::Icons;
+use monitors::Question;
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
@@ -267,6 +270,8 @@ struct Deadlines {
     icons: Option<Instant>,
     /// Show what is being switched.
     switcher: Option<Instant>,
+    /// Count the seconds until the former arrangement of monitors comes back.
+    question: Option<Instant>,
     /// Show the next step of a changing layout.
     frame: Option<Instant>,
 }
@@ -279,6 +284,7 @@ impl Deadlines {
             self.screenshot,
             self.icons,
             self.switcher,
+            self.question,
             self.frame,
         ])
     }
@@ -287,7 +293,14 @@ impl Deadlines {
 struct Shell {
     conn: RustConnection,
     root: Window,
+    /// Everything together, and the monitors in use, the primary one first.
     screen: (u32, u32),
+    monitors: Vec<Area>,
+    /// The primary monitor, which has panel, dock and popups.
+    stage: Area,
+    /// Connected monitors, and the question whether to keep a new arrangement.
+    connected: Vec<String>,
+    question: Option<Question>,
     scale: f32,
     gc: Gcontext,
     atoms: Atoms,
@@ -340,6 +353,7 @@ struct Changes {
     switcher: bool,
     offer: bool,
     wallpaper: bool,
+    monitors: bool,
 }
 
 /// Show the shell until the display goes away.
@@ -347,6 +361,7 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     let timer = MinuteTimer::new()?;
     let mut shell = Shell::new(scale, settings, session)?;
     shell.view.set_clock(&mut shell.fonts, timer.next()?);
+    shell.restore_screens()?;
     shell.read_windows()?;
     shell.refresh()?;
     // Drawn before they are shown; the first expose events send the pictures.
@@ -366,6 +381,9 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         while let Some(event) = next_event(&shell.conn, &mut waiting)? {
             shell.handle(&event, &mut changes)?;
         }
+        if changes.monitors {
+            changes.wallpaper |= shell.read_monitors()?;
+        }
         if changes.wallpaper {
             shell.refresh()?;
         }
@@ -378,7 +396,12 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         if changes.offer {
             shell.read_offer()?;
         }
-        if changes.windows || changes.wallpaper || changes.switcher || changes.offer {
+        if changes.windows
+            || changes.wallpaper
+            || changes.switcher
+            || changes.offer
+            || changes.monitors
+        {
             // Replies read here may have brought events along with them.
             continue;
         }
@@ -465,6 +488,9 @@ impl Shell {
             let dock = [atoms._NET_WM_WINDOW_TYPE_DOCK];
             conn.change_property32(PropMode::REPLACE, window, kind, AtomEnum::ATOM, &dock)?;
         }
+        displays::watch(&conn, root)?;
+        let monitors = displays::monitors(&conn, root)?;
+        let stage = monitors[0];
         let gc = conn.generate_id()?;
         let aux = CreateGCAux::new().graphics_exposures(0);
         conn.create_gc(gc, panel_window, &aux)?;
@@ -480,13 +506,17 @@ impl Shell {
         };
         let capture = Capture::new(&conn, root, visual, scale)?;
         let look = Look::new(&appearance, None);
-        let view = View::new(size.0, scale, look).ok_or("invalid screen size")?;
+        let view = View::new(stage.width, scale, look).ok_or("invalid screen size")?;
         let dock = Dock::new(scale, (1.0, 1.0), Vec::new()).ok_or("invalid screen size")?;
         Ok(Self {
             dock_area: whole(dock.picture()),
             conn,
             root,
             screen: size,
+            monitors,
+            stage,
+            connected: Vec::new(),
+            question: None,
             scale,
             gc,
             atoms,
@@ -567,10 +597,8 @@ impl Shell {
         self.look = Look::new(&self.appearance, least);
 
         let panel = Area {
-            x: 0,
-            y: 0,
-            width: self.screen.0,
-            height: View::height(self.screen.0, self.scale).min(self.screen.1),
+            height: View::height(self.stage.width, self.scale).min(self.stage.height),
+            ..self.stage
         };
         // The panel covers its whole area, so opaque needs nothing from below.
         let backdrop = if self.look.bar.alpha < 1.0 {
@@ -580,13 +608,26 @@ impl Shell {
         };
         let span = self
             .view
-            .adapt(&mut self.fonts, self.screen.0, self.look, backdrop.as_ref())
+            .adapt(
+                &mut self.fonts,
+                self.stage.width,
+                self.look,
+                backdrop.as_ref(),
+            )
             .ok_or("invalid screen size")?;
         let (width, height) = self.view.size();
-        let size = ConfigureWindowAux::new().width(width).height(height);
-        self.conn.configure_window(self.panel_window, &size)?;
+        self.place(
+            self.panel_window,
+            Area {
+                width,
+                height,
+                ..panel
+            },
+        )?;
+        let (left, top) = (self.stage.x as u32, self.stage.y as u32);
         let mut strut = [0; 12];
-        (strut[2], strut[9]) = (height, width - 1);
+        strut[2] = top + height;
+        (strut[8], strut[9]) = (left, left + width - 1);
         self.reserve(self.panel_window, &strut)?;
         self.show_panel(span)?;
         self.update_dock(true)?;
@@ -646,7 +687,7 @@ impl Shell {
     /// below may have changed.
     fn update_dock(&mut self, background: bool) -> Result<()> {
         let items = dock::items(&self.apps.list, &self.apps.docked, &self.tasks);
-        let (width, height) = self.screen;
+        let Area { width, height, .. } = self.stage;
         let screen = (width as f32 / self.scale, height as f32 / self.scale);
         let mut dock = Dock::new(self.scale, screen, items).ok_or("invalid screen size")?;
         if !background && dock.items() == self.dock.items() {
@@ -658,8 +699,8 @@ impl Shell {
         let size = whole(dock.picture());
         let gap = self.pixels(dock::GAP);
         let area = Area {
-            x: (width.saturating_sub(size.width) / 2) as i32,
-            y: height.saturating_sub(size.height + gap) as i32,
+            x: self.stage.x + (width.saturating_sub(size.width) / 2) as i32,
+            y: self.stage.y + height.saturating_sub(size.height + gap) as i32,
             ..size
         };
         let backdrop = self.below(area)?;
@@ -672,7 +713,7 @@ impl Shell {
             self.place(self.dock_window, area)?;
             self.round(self.dock_window, area, dock::RADIUS)?;
             let mut strut = [0; 12];
-            strut[3] = area.height + gap;
+            strut[3] = self.screen.1.saturating_sub(area.y as u32);
             (strut[10], strut[11]) = (area.x as u32, area.x as u32 + area.width - 1);
             self.reserve(self.dock_window, &strut)?;
         }
@@ -744,6 +785,10 @@ impl Shell {
                     self.screen = screen;
                     changes.wallpaper = true;
                 }
+                changes.monitors = true;
+            }
+            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
+                changes.monitors = true;
             }
             Event::ConfigureNotify(e) => self.resized(e.window, (e.width, e.height))?,
             Event::PropertyNotify(e) => {
@@ -892,6 +937,9 @@ impl Shell {
         if due(&mut self.deadlines.icons) {
             self.read_desktop()?;
         }
+        if due(&mut self.deadlines.question) {
+            self.count_down()?;
+        }
         if due(&mut self.deadlines.switcher) {
             self.show_switcher()?;
         }
@@ -959,7 +1007,7 @@ impl Shell {
                 picture: self.pictures.get(&task.window).cloned(),
             });
         }
-        let room = self.screen.0 as f32 / self.scale;
+        let room = self.stage.width as f32 / self.scale;
         let Some(mut view) = Previews::new(self.scale, room, face, windows) else {
             return Ok(());
         };
@@ -1253,10 +1301,10 @@ impl Shell {
             self.read_desktop()?;
         }
         let gap = self.pixels(dock::GAP);
-        let top = self.view.size().1 + gap;
+        let top = self.stage.y as u32 + self.view.size().1 + gap;
         let bottom = (self.dock_area.y as u32).saturating_sub(gap);
         let available = (
-            self.screen.0.saturating_sub(2 * gap) as f32 / self.scale,
+            self.stage.width.saturating_sub(2 * gap) as f32 / self.scale,
             bottom.saturating_sub(top) as f32 / self.scale,
         );
         let log_out = self.session.is_some();
@@ -1272,7 +1320,8 @@ impl Shell {
         };
         let size = whole(menu.picture());
         // Above the left edge of the dock, but on the screen.
-        let right = self.screen.0.saturating_sub(size.width + gap);
+        let right = self.stage.width.saturating_sub(size.width + gap);
+        let right = self.stage.x as u32 + right;
         let area = Area {
             x: (self.dock_area.x as u32).min(right) as i32,
             y: bottom.saturating_sub(size.height) as i32,
@@ -1289,13 +1338,19 @@ impl Shell {
         self.open_entries(entries, x, y)
     }
 
-    /// Move an area onto the screen.
+    /// Move an area onto the monitor where it begins.
     fn fit(&self, area: Area) -> Area {
-        let fit =
-            |at: i32, size: u32, screen: u32| at.min(screen.saturating_sub(size) as i32).max(0);
+        let has = |m: &&Area| {
+            let (x, y) = (area.x - m.x, area.y - m.y);
+            (0..m.width as i32).contains(&x) && (0..m.height as i32).contains(&y)
+        };
+        let on = self.monitors.iter().find(has).unwrap_or(&self.stage);
+        let fit = |at: i32, size: u32, from: i32, room: u32| {
+            at.min(from + room.saturating_sub(size) as i32).max(from)
+        };
         Area {
-            x: fit(area.x, area.width, self.screen.0),
-            y: fit(area.y, area.height, self.screen.1),
+            x: fit(area.x, area.width, on.x, on.width),
+            y: fit(area.y, area.height, on.y, on.height),
             ..area
         }
     }
@@ -1308,12 +1363,18 @@ impl Shell {
         }
     }
 
+    /// Left edge of something in the middle of the stage.
+    fn center(&self, width: u32) -> i32 {
+        self.stage.x + (self.stage.width.saturating_sub(width) / 2) as i32
+    }
+
     /// An area of this size in the middle of the space between panel and dock.
     fn middle(&self, picture: &Pixmap) -> Area {
         let size = whole(picture);
-        let (top, bottom) = (self.view.size().1 as i32, self.dock_area.y);
+        let top = self.stage.y + self.view.size().1 as i32;
+        let bottom = self.dock_area.y;
         self.fit(Area {
-            x: (self.screen.0 as i32 - size.width as i32) / 2,
+            x: self.center(size.width),
             y: top + (bottom - top - size.height as i32) / 2,
             ..size
         })
@@ -1362,10 +1423,10 @@ impl Shell {
         let gap = self.pixels(dock::GAP);
         let top = self.view.size().1 + gap;
         let size = (
-            self.screen.0.saturating_sub(2 * gap) as f32 / self.scale,
-            self.screen.1.saturating_sub(top + gap) as f32 / self.scale,
+            self.stage.width.saturating_sub(2 * gap) as f32 / self.scale,
+            self.stage.height.saturating_sub(top + gap) as f32 / self.scale,
         );
-        (size, top as i32)
+        (size, self.stage.y + top as i32)
     }
 
     fn open_finder(&mut self) -> Result<()> {
@@ -1381,7 +1442,7 @@ impl Shell {
         };
         let size = whole(finder.picture());
         let area = self.fit(Area {
-            x: (self.screen.0 as i32 - size.width as i32) / 2,
+            x: self.center(size.width),
             y: top,
             ..size
         });
@@ -1511,7 +1572,9 @@ impl Shell {
         };
         let size = whole(quick.picture());
         let area = self.fit(Area {
-            x: self.screen.0 as i32 - size.width as i32 - self.pixels(dock::GAP) as i32,
+            x: self.stage.x + self.stage.width as i32
+                - size.width as i32
+                - self.pixels(dock::GAP) as i32,
             y: top,
             ..size
         });
@@ -1868,6 +1931,11 @@ impl Shell {
             }
             Action::Create(kind) => self.create(kind),
             Action::Settings(page) => self.open_settings(page),
+            // Only the settings offer these, and handle them there.
+            Action::ArrangeScreens
+            | Action::KeepScreens
+            | Action::RestoreScreens
+            | Action::StoreProfiles => Ok(()),
             Action::ApplyLook => {
                 let chosen = self.popup.as_ref().and_then(|p| p.menu.appearance());
                 chosen.cloned().map_or(Ok(()), |look| self.apply_look(look))

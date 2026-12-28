@@ -6,14 +6,15 @@
 
 mod picture;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use oneros_core::appearance::{Appearance, Style, least_glass_opacity};
 use oneros_core::color::Rgb;
 use oneros_core::settings;
 use oneros_draw::Pixmap;
-use oneros_x11::{Area, Glass, Result, Wallpaper, WallpaperAtoms, upload};
+use oneros_x11::{Area, Glass, Result, Wallpaper, WallpaperAtoms, displays, upload};
+use tiny_skia::{Color, PixmapPaint, Transform};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
@@ -27,8 +28,38 @@ struct Screen {
     conn: RustConnection,
     root: Window,
     size: (u32, u32),
+    monitors: Vec<Area>,
     atoms: WallpaperAtoms,
     shown: Vec<u32>,
+}
+
+/// The wallpaper for the whole screen, with a picture for every monitor.
+fn compose(
+    (directory, appearance): (&Path, &Appearance),
+    size: (u32, u32),
+    monitors: &[Area],
+) -> Result<Pixmap> {
+    let load = |size| {
+        let name = appearance.wallpaper.as_str();
+        picture::load(directory, name, appearance.fit, GRAPHITE, size)
+    };
+    if let [only] = monitors
+        && (only.x, only.y, only.width, only.height) == (0, 0, size.0, size.1)
+    {
+        return load(size);
+    }
+    let mut whole = Pixmap::new(size.0, size.1).ok_or("invalid screen size")?;
+    whole.fill(Color::from_rgba8(GRAPHITE.r, GRAPHITE.g, GRAPHITE.b, 255));
+    for (at, area) in monitors.iter().enumerate() {
+        if monitors[..at].contains(area) {
+            // Shows the same as another one.
+            continue;
+        }
+        let picture = load((area.width, area.height))?;
+        let (paint, same) = (PixmapPaint::default(), Transform::identity());
+        whole.draw_pixmap(area.x, area.y, picture.as_ref(), &paint, same, None);
+    }
+    Ok(whole)
 }
 
 impl Screen {
@@ -52,7 +83,7 @@ impl Screen {
         Ok(pixmap)
     }
 
-    fn show(&mut self, appearance: &Appearance, directory: &std::path::Path) -> Result<()> {
+    fn show(&mut self, appearance: &Appearance, directory: &Path) -> Result<()> {
         let old = std::mem::take(&mut self.shown);
         let mut wallpaper = Wallpaper {
             color: GRAPHITE,
@@ -60,9 +91,8 @@ impl Screen {
             glass: None,
             least_opacity: least_glass_opacity(GRAPHITE),
         };
-        let name = appearance.wallpaper.as_str();
-        if name != "graphite" {
-            match picture::load(directory, name, appearance.fit, GRAPHITE, self.size) {
+        if appearance.wallpaper != "graphite" {
+            match compose((directory, appearance), self.size, &self.monitors) {
                 Ok(picture) => {
                     wallpaper.picture = Some(self.keep(&picture)?);
                     // The copy costs memory, so only make it when it is used.
@@ -133,6 +163,8 @@ fn run() -> Result<()> {
     );
     let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
     conn.change_window_attributes(root, &watch)?;
+    displays::watch(&conn, root)?;
+    let monitors = displays::monitors(&conn, root)?;
     let atoms = WallpaperAtoms::new(&conn)?.reply()?;
     let changed = conn
         .intern_atom(false, b"_ONEROS_APPEARANCE_CHANGED")?
@@ -142,34 +174,48 @@ fn run() -> Result<()> {
         conn,
         root,
         size: (width, height),
+        monitors,
         atoms,
         shown: Vec::new(),
     };
     screen.show(&appearance, &directory)?;
+    let mut shown = screen.size;
     release_memory();
     eprintln!("oneros-wallpaper: ready, {}", appearance.wallpaper);
     loop {
-        let event = screen.conn.wait_for_event()?;
-        match event {
-            Event::ConfigureNotify(e) if e.window == screen.root => {
-                let size = (e.width.into(), e.height.into());
-                if size == screen.size {
-                    continue;
+        let (mut resized, mut chosen) = (false, false);
+        // One change of the monitors sends several events.
+        let mut next = Some(screen.conn.wait_for_event()?);
+        while let Some(event) = next {
+            match event {
+                Event::ConfigureNotify(e) if e.window == screen.root => {
+                    let size = (e.width.into(), e.height.into());
+                    resized |= size != screen.size;
+                    screen.size = size;
                 }
-                screen.size = size;
+                Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => resized = true,
+                Event::ClientMessage(e) if e.type_ == changed => chosen = true,
+                _ => {}
             }
-            Event::ClientMessage(e) if e.type_ == changed => {
-                let new = settings::appearance("oneros-wallpaper", file.as_deref());
-                let old = std::mem::replace(&mut appearance, new);
-                let relevant = |a: &Appearance| (a.wallpaper.clone(), a.fit, a.style);
-                if relevant(&old) == relevant(&appearance) {
-                    continue;
-                }
-            }
-            _ => continue,
+            next = screen.conn.poll_for_event()?;
         }
-        screen.show(&appearance, &directory)?;
-        release_memory();
+        let mut relevant = false;
+        if resized {
+            let monitors = displays::monitors(&screen.conn, screen.root)?;
+            let size = std::mem::replace(&mut shown, screen.size);
+            relevant = monitors != screen.monitors || size != screen.size;
+            screen.monitors = monitors;
+        }
+        if chosen {
+            let new = settings::appearance("oneros-wallpaper", file.as_deref());
+            let old = std::mem::replace(&mut appearance, new);
+            let what = |a: &Appearance| (a.wallpaper.clone(), a.fit, a.style);
+            relevant |= what(&old) != what(&appearance);
+        }
+        if relevant {
+            screen.show(&appearance, &directory)?;
+            release_memory();
+        }
     }
 }
 

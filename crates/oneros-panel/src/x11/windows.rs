@@ -50,17 +50,26 @@ impl Shell {
         Ok(shown)
     }
 
-    /// Where a window is, as shares of the screen. Hidden ones have a place too.
+    /// Where a window is, as shares of its monitor. Hidden ones have a place too.
     fn place_of(&self, window: Window) -> Result<[f32; 4]> {
         let geometry = self.conn.get_geometry(window)?;
         let at = self.conn.translate_coordinates(window, self.root, 0, 0)?;
         let (Ok(geometry), Ok(at)) = (geometry.reply(), at.reply()) else {
             return Ok([0.0; 4]);
         };
-        let (width, height) = (self.screen.0 as f32, self.screen.1 as f32);
+        let middle = (
+            i32::from(at.dst_x) + i32::from(geometry.width) / 2,
+            i32::from(at.dst_y) + i32::from(geometry.height) / 2,
+        );
+        let has = |m: &&Area| {
+            let (x, y) = (middle.0 - m.x, middle.1 - m.y);
+            (0..m.width as i32).contains(&x) && (0..m.height as i32).contains(&y)
+        };
+        let monitor = self.monitors.iter().find(has).unwrap_or(&self.stage);
+        let (width, height) = (monitor.width as f32, monitor.height as f32);
         Ok([
-            f32::from(at.dst_x) / width,
-            f32::from(at.dst_y) / height,
+            (f32::from(at.dst_x) - monitor.x as f32) / width,
+            (f32::from(at.dst_y) - monitor.y as f32) / height,
             f32::from(geometry.width) / width,
             f32::from(geometry.height) / height,
         ])
@@ -98,7 +107,7 @@ impl Shell {
         let old = self.switcher.take();
         self.hide_previews()?;
         if let [of_one, index, windows @ ..] = &values[..] {
-            let room = self.screen.0 as f32 / self.scale;
+            let room = self.stage.width as f32 / self.scale;
             let shown = self.shown(windows)?;
             let view = Switcher::new(self.scale, room, *of_one != 0, shown, *index as usize);
             if let Some(mut view) = view {
@@ -154,10 +163,9 @@ impl Shell {
         self.close_menu()?;
         let top = self.view.size().1;
         let area = Area {
-            x: 0,
-            y: top as i32,
-            width: self.screen.0,
-            height: self.screen.1.saturating_sub(top),
+            y: self.stage.y + top as i32,
+            height: self.stage.height.saturating_sub(top),
+            ..self.stage
         };
         let size = (
             area.width as f32 / self.scale,

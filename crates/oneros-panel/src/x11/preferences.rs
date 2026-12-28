@@ -23,8 +23,9 @@ impl Shell {
     /// The size for a new window, as far as it fits between panel and dock.
     pub(super) fn window_size(&self, wanted: (f32, f32)) -> (u32, u32) {
         let gaps = 2 * self.pixels(dock::GAP) + self.pixels(TITLE);
-        let height = (self.dock_area.y as u32).saturating_sub(self.view.size().1 + gaps);
-        let width = self.screen.0.saturating_sub(2 * self.pixels(dock::GAP));
+        let height =
+            ((self.dock_area.y - self.stage.y) as u32).saturating_sub(self.view.size().1 + gaps);
+        let width = self.stage.width.saturating_sub(2 * self.pixels(dock::GAP));
         (
             self.pixels(wanted.0).min(width).max(1),
             self.pixels(wanted.1).min(height).max(1),
@@ -93,6 +94,7 @@ impl Shell {
         let Some(mut view) = Preferences::new(self.scale, size, page, look, state) else {
             return Ok(());
         };
+        self.connect_screens(page, &mut view)?;
         view.draw(&mut self.fonts);
 
         let area = whole(view.picture());
@@ -135,6 +137,10 @@ impl Shell {
                 // Draws the settings again too.
                 return self.apply_look(look);
             }
+            (Action::ArrangeScreens, ..) => return self.arrange_screens(),
+            (Action::KeepScreens, ..) => return self.keep_screens(),
+            (Action::RestoreScreens, ..) => return self.bring_back_screens(),
+            (Action::StoreProfiles, ..) => self.store_profiles(),
             (Action::SetVolume, Some(volume), _) => system::set_volume(volume.percent),
             (Action::SetMuted, Some(volume), _) => system::set_muted(volume.muted),
             (Action::SetWifi, _, Some(on)) => system::set_wifi(on),

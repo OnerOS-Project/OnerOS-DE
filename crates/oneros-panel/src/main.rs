@@ -23,6 +23,7 @@ mod pictures;
 mod preferences;
 mod previews;
 mod quick;
+mod screens;
 mod search;
 mod switcher;
 mod system;

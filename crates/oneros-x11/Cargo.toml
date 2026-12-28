@@ -13,5 +13,5 @@ nix = { workspace = true, features = ["poll"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-ui.workspace = true
-x11rb = { workspace = true, features = ["shape", "xkb"] }
+x11rb = { workspace = true, features = ["randr", "shape", "xkb"] }
 xkeysym = "0.2"

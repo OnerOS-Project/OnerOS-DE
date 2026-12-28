@@ -4,6 +4,7 @@
 pub mod app;
 pub mod clients;
 mod clipboard;
+pub mod displays;
 mod keyboard;
 mod round;
 mod wallpaper;

@@ -138,9 +138,9 @@ impl Shell {
         let logical = |pixels: u32| pixels as f32 / self.scale;
         let places = desktop::places(
             self.icons.tiles.len(),
-            logical(self.screen.0),
+            logical(self.stage.width),
             logical(self.view.size().1),
-            logical(self.dock_area.y.max(0) as u32),
+            logical((self.dock_area.y - self.stage.y).max(0) as u32),
         );
         for index in 0..self.icons.tiles.len() {
             let window = self.icons.tiles[index].window;
@@ -149,8 +149,8 @@ impl Shell {
                 continue;
             };
             let area = Area {
-                x: self.pixels(*x) as i32,
-                y: self.pixels(*y) as i32,
+                x: self.stage.x + self.pixels(*x) as i32,
+                y: self.stage.y + self.pixels(*y) as i32,
                 width: self.pixels(TILE.0),
                 height: self.pixels(TILE.1),
             };

@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod battery;
 pub mod color;
 pub mod desktop;
+pub mod displays;
 pub mod entry;
 pub mod folders;
 pub mod geometry;

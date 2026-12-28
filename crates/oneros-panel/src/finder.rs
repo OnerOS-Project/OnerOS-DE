@@ -62,12 +62,14 @@ const fn page(page: Page) -> Setting {
     (name, words, icon, Action::Settings(page))
 }
 
-const SETTINGS: [Setting; 8] = [
+const SETTINGS: [Setting; 10] = [
     page(Page::Look),
     page(Page::Wallpaper),
     page(Page::Windows),
+    page(Page::Displays),
     page(Page::Network),
     page(Page::Sound),
+    page(Page::Lock),
     page(Page::Keys),
     page(Page::About),
     (

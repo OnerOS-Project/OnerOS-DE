@@ -49,7 +49,7 @@ The colours other than green are proposals. Red as an accent may be mistaken for
     wallpaper = lake-sunset
     fit = fill
 
-`wallpaper` is the name of a supplied picture or the absolute path of a PNG file; `fit` is `fill` or `fit`. The program takes the smallest supplied size that covers the screen, and fits it again when the resolution changes. If a picture cannot be read, it shows one colour and logs why. JPEG is not supported, nor is a different picture on each monitor.
+`wallpaper` is the name of a supplied picture or the absolute path of a PNG file; `fit` is `fill` or `fit`. The program takes the smallest supplied size that covers a monitor, fits the picture to each monitor, and does it again when they change. If a picture cannot be read, it shows one colour and logs why. JPEG is not supported, nor is a different picture on each monitor.
 
 It is a process of its own because decoding needs memory that this process can give back, and because a crash in a picture decoder must not take the panel along. It then sleeps until the resolution changes.
 

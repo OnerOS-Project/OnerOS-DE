@@ -196,9 +196,9 @@ impl Shell {
         };
         reminder.draw(&mut self.fonts, &self.look, today);
         let size = whole(reminder.picture());
-        let top = self.view.size().1 + self.pixels(8.0);
+        let top = self.stage.y as u32 + self.view.size().1 + self.pixels(8.0);
         let area = Area {
-            x: (self.screen.0 as i32 - size.width as i32) / 2,
+            x: self.center(size.width),
             y: top as i32,
             ..size
         };

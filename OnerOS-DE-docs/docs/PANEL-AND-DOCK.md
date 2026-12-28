@@ -95,7 +95,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | Search | All four scopes, preview with the first lines of text files, `xdg-open` for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
-| All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
+| All | Opaque and Glass, accent, scale, change of resolution | Other layouts, panel and dock on every monitor, Wayland |
 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
 
@@ -126,13 +126,26 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 | Appearance | Style, amount of Glass, accent, window frames |
 | Wallpaper | The supplied wallpapers, fit |
 | Windows | Snapping, what Alt+Tab shows |
+| Displays | Arrangement of the monitors, resolution, refresh rate, rotation, main monitor, profiles |
 | Network, sound | State; Wi-Fi switch, volume and mute where they can be changed |
+| Lock screen | When to lock, screensaver ([LOCK-SCREEN.md](LOCK-SCREEN.md)) |
 | Keyboard | List of the shortcuts, which cannot be changed yet |
 | About | Version, system, processor, memory |
 
 Only settings that work are shown, so there are fewer pages than in the design. The window belongs to the panel's process, which has the fonts and settings loaded already; if the panel crashes, it closes. It is never Glass.
 
 A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
+
+**Displays** is the exception: changes are planned first, and "Zastosuj" beside the title uses them.
+
+- The monitors are drawn as they are arranged and can be dragged, or moved to a side of the others with the arrow keys. They always touch and never overlap, so the pointer reaches each one; edges that are nearly in line meet. The white bar marks the main monitor.
+- Afterwards the page asks whether to keep the arrangement. Without an answer the former one comes back after 15 seconds, also if the window was closed. A failed change is undone at once.
+- "Taki sam" shows the same on all monitors, in the largest size they share, if possible without exceeding what one of them recommends.
+- A profile stores an arrangement under a name. It can be used while exactly its monitors are connected. They are recognized by maker, product and serial number, not by the connector; monitors that do not tell these are known by their connector.
+- What was kept last with the same monitors returns by itself at the start of a session and when a monitor is connected. A monitor that was never seen is turned on at the right of the others. All of this is in `~/.config/oneros/displays.conf`.
+- Not there yet: a scale for each monitor, own modes, and a choice of the monitor for windows of an application.
+
+**Several monitors:** panel, dock, desktop icons, menus and the overview are on the main one. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
 
