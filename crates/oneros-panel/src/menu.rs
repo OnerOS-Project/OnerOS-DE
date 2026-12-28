@@ -28,6 +28,12 @@ pub enum Action {
     TogglePin(usize),
     Create(Kind),
     Personalize,
+    /// Put a link to the application on the desktop.
+    AddToDesktop(usize),
+    /// Open an icon of the desktop, allow it to start its program, remove it.
+    OpenIcon(usize),
+    TrustIcon(usize),
+    RemoveIcon(usize),
     /// Pin to the dock, or take away.
     ToggleDocked(usize),
     /// Close every window of the application that this window belongs to.
@@ -237,6 +243,15 @@ impl Menu {
             self.selected = row;
         }
         true
+    }
+
+    /// The application at a position.
+    pub fn app_at(&self, x: i16, y: i16, apps: &Apps) -> Option<usize> {
+        match self.spot(x, y, apps.pins.len())? {
+            Spot::Row(row) | Spot::Pin(row) => Some(self.matches[row]),
+            Spot::Quick(quick) => Some(apps.pins[quick]),
+            _ => None,
+        }
     }
 
     pub fn click(&mut self, x: i16, y: i16, apps: &Apps) -> Option<Action> {

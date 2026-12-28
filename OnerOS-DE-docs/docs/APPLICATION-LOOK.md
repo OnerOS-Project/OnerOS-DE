@@ -23,7 +23,7 @@ Programs that use GTK 3, GTK 4, libadwaita, Qt 5 or Qt 6, and xterm, get the dar
 
 - Controls have a corner radius of 8, menu entries 6, menus 8 to 10, like the shell. The buttons of title bars drawn by GTK have the size of ours.
 - Windows of GTK that draw their own title bar get the accent line and the smooth corners from the window manager, see [WINDOW-MANAGER.md](WINDOW-MANAGER.md). The theme removes the edge that GTK would draw itself.
-- Qt gets its shape from a style plugin. Round controls need Breeze, built for the Qt version of the application or an older one and found through `QT_PLUGIN_PATH`. Without it, Qt uses its built-in Fusion, which has our colours but nearly square controls. A style of our own would have to be written in C++, which the project excludes.
+- Qt gets its shape from a style plugin. Round controls need Breeze, built for the Qt version of the application or an older one and found through `QT_PLUGIN_PATH`. Without it, Qt uses its built-in Fusion, which has our colours but nearly square controls. The development shell brings Breeze for Qt 6 (about 280 MB with what it needs, licences GPL and LGPL), and `make run` uses it; it is not part of OnerOS DE. A style of our own would have to be written in C++, which the project excludes.
 
 ## Limits
 

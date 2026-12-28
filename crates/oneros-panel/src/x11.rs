@@ -1,8 +1,10 @@
 //! The panel, dock and start menu as X11 windows.
 
+mod desktop;
+
 use std::collections::HashMap;
 use std::os::fd::AsFd as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,7 +16,7 @@ use oneros_core::appearance::Appearance;
 use oneros_core::color::Rgb;
 use oneros_core::settings;
 use oneros_core::toolkit;
-use oneros_draw::{Fonts, Pixmap};
+use oneros_draw::{Fonts, Icon, Pixmap};
 use oneros_x11::{
     Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, round_corners, upload,
 };
@@ -26,7 +28,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use xkeysym::Keysym;
 
 use crate::Result;
-use crate::apps::Apps;
+use crate::apps::{self, Apps};
 use crate::capture::Capture;
 use crate::clock::MinuteTimer;
 use crate::context::{self, Context, Notice};
@@ -42,6 +44,7 @@ use crate::search::{self, News, Search};
 use crate::system::{self, State};
 use crate::view::{Span, View, Workspaces};
 use crate::xsettings::Settings;
+use desktop::Icons;
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
@@ -63,14 +66,18 @@ x11rb::atom_manager! {
         _NET_CLOSE_WINDOW,
         _NET_CURRENT_DESKTOP,
         _NET_NUMBER_OF_DESKTOPS,
+        _NET_SUPPORTED,
+        _NET_SUPPORTING_WM_CHECK,
         _NET_WM_DESKTOP,
         _NET_WM_NAME,
         _NET_WM_STATE,
         _NET_WM_STATE_HIDDEN,
         _NET_WM_STRUT_PARTIAL,
         _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
         _NET_WM_WINDOW_TYPE_DOCK,
         _ONEROS_APPEARANCE_CHANGED,
+        _ONEROS_LAUNCH,
     }
 }
 
@@ -229,14 +236,22 @@ struct Deadlines {
     hide: Option<Instant>,
     /// Store a picture of the screen.
     screenshot: Option<Instant>,
+    /// Read the folder of the desktop again.
+    icons: Option<Instant>,
 }
 
 impl Deadlines {
     fn timeout(&self) -> PollTimeout {
-        let next = [self.capture, self.show, self.hide, self.screenshot]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            self.capture,
+            self.show,
+            self.hide,
+            self.screenshot,
+            self.icons,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         next.map_or(PollTimeout::NONE, |at| {
             // Rounded up, or we would wake just before the time.
             let wait = at.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
@@ -264,6 +279,7 @@ struct Shell {
     look: Look,
     fonts: Fonts,
     apps: Apps,
+    icons: Icons,
     tasks: Vec<Task>,
     view: View,
     panel_window: Window,
@@ -299,6 +315,7 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     // Drawn before they are shown; the first expose events send the pictures.
     shell.conn.map_window(shell.panel_window)?;
     shell.conn.map_window(shell.dock_window)?;
+    shell.read_desktop()?;
     eprintln!(
         "oneros-panel: ready, font {}, {} applications",
         shell.fonts.family(),
@@ -326,12 +343,16 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
             PollFd::new(shell.conn.stream().as_fd(), PollFlags::POLLIN),
             PollFd::new(timer.as_fd(), PollFlags::POLLIN),
             PollFd::new(shell.search.as_fd(), PollFlags::POLLIN),
+            PollFd::new(shell.icons.as_fd(), PollFlags::POLLIN),
         ];
         match poll(&mut sources, shell.deadlines.timeout()) {
             Ok(_) | Err(Errno::EINTR) => {}
             Err(error) => return Err(error.into()),
         }
-        let [_, clock, search] = sources.map(|source| source.any() == Some(true));
+        let [_, clock, search, icons] = sources.map(|source| source.any() == Some(true));
+        if icons {
+            shell.desktop_changed();
+        }
         if search {
             shell.show_found()?;
         }
@@ -457,6 +478,7 @@ impl Shell {
             look,
             fonts: Fonts::default(),
             apps: Apps::load(),
+            icons: Icons::new()?,
             tasks: Vec::new(),
             view,
             panel_window,
@@ -538,6 +560,7 @@ impl Shell {
         self.reserve(self.panel_window, &strut)?;
         self.show_panel(span)?;
         self.update_dock(true)?;
+        self.arrange_icons()?;
         if let Some(mut popup) = self.popup.take() {
             // The resolution may have changed.
             popup.area = self.fit(popup.area);
@@ -698,6 +721,7 @@ impl Shell {
             }
             Event::ButtonRelease(e) if e.detail == 1 => self.release(e)?,
             Event::ButtonPress(e) if self.is_preview(e.event) => self.preview_click(e)?,
+            Event::ButtonPress(e) if self.icons.has(e.event) => self.icon_click(e)?,
             Event::ButtonPress(e) => self.menu_click(e)?,
             Event::MotionNotify(e) if e.event == self.dock_window && self.press.is_some() => {
                 self.drag_item(e.event_x)?;
@@ -713,6 +737,8 @@ impl Shell {
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
             Event::LeaveNotify(e) if e.event == self.dock_window => self.hover_dock(None)?,
+            Event::EnterNotify(e) if self.icons.has(e.event) => self.hover_icon(Some(e.event))?,
+            Event::LeaveNotify(e) if self.icons.has(e.event) => self.hover_icon(None)?,
             Event::EnterNotify(e) if self.is_preview(e.event) => {
                 self.deadlines.hide = None;
                 self.point_previews(Some((e.event_x, e.event_y)))?;
@@ -785,6 +811,9 @@ impl Shell {
         }
         if due(&mut self.deadlines.screenshot) {
             self.screenshot()?;
+        }
+        if due(&mut self.deadlines.icons) {
+            self.read_desktop()?;
         }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
@@ -1008,7 +1037,8 @@ impl Shell {
         };
         if button == 3 {
             let pinned = item.app.is_some_and(|app| self.apps.docked.contains(&app));
-            let entries = context::docked(item, pinned);
+            let file = item.app.is_some_and(|app| self.apps.file(app).is_some());
+            let entries = context::docked(item, pinned, file);
             let Some(menu) = Context::new(self.scale, entries) else {
                 return Ok(());
             };
@@ -1024,7 +1054,7 @@ impl Shell {
                 let data = [FROM_PAGER, time, 0, 0, 0];
                 self.ask(task.window, self.atoms._NET_ACTIVE_WINDOW, data)?;
             }
-            (1 | 2, _, Some(app)) => self.apps.start(app),
+            (1 | 2, _, Some(app)) => self.start(app)?,
             _ => {}
         }
         Ok(())
@@ -1038,11 +1068,70 @@ impl Shell {
         Ok(())
     }
 
+    fn start(&mut self, app: usize) -> Result<()> {
+        match self.apps.words(&self.apps.list[app].entry) {
+            Some(words) => self.launch(words),
+            None => Ok(()),
+        }
+    }
+
+    /// Start a program through the window manager, so that applications do not
+    /// belong to the panel. If it cannot, the panel does it.
+    fn launch(&mut self, words: Vec<String>) -> Result<()> {
+        if !self.manager_launches()? {
+            self.apps.spawn(&words);
+            return Ok(());
+        }
+        let mut data = format!("{}\0", words.len());
+        for word in &words {
+            data += word;
+            data.push('\0');
+        }
+        let (kind, window) = (self.atoms._ONEROS_LAUNCH, self.panel_window);
+        // Appended: the last request may not have been read yet.
+        self.conn
+            .change_property8(PropMode::APPEND, window, kind, kind, data.as_bytes())?;
+        self.ask(window, kind, [0; 5])
+    }
+
+    /// Whether a window manager runs that starts programs for us.
+    fn manager_launches(&self) -> Result<bool> {
+        let check = self.atoms._NET_SUPPORTING_WM_CHECK;
+        let Some(window) = read32(&self.conn, self.root, check)?.first().copied() else {
+            return Ok(false);
+        };
+        // The window goes away with its owner, unlike the properties.
+        let alive = read32(&self.conn, window, check)?.first() == Some(&window);
+        let supported = read32(&self.conn, self.root, self.atoms._NET_SUPPORTED)?;
+        Ok(alive && supported.contains(&self.atoms._ONEROS_LAUNCH))
+    }
+
+    /// Open a file or folder with the application chosen for it.
+    fn open_path(&mut self, path: &Path) -> Result<()> {
+        const OPENER: &str = "xdg-open";
+        match path.to_str() {
+            Some(path) if apps::installed(OPENER) => {
+                self.launch(vec![OPENER.to_owned(), path.to_owned()])
+            }
+            Some(_) => self.notify(
+                "Nie udało się otworzyć".to_owned(),
+                format!("Brak programu {OPENER}"),
+                None,
+            ),
+            None => self.notify(
+                "Nie udało się otworzyć".to_owned(),
+                "Nazwa pliku nie jest w UTF-8".to_owned(),
+                None,
+            ),
+        }
+    }
+
     // Start menu
 
     fn open_menu(&mut self) -> Result<()> {
         if self.apps.refresh() {
             self.update_dock(true)?;
+            self.read_desktop()?;
         }
         let gap = self.pixels(dock::GAP);
         let top = self.view.size().1 + gap;
@@ -1070,16 +1159,8 @@ impl Shell {
     /// Open the menu of the desktop at the pointer.
     fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
         let can_quit = self.session.is_some() && is_nested();
-        let Some(menu) = Context::new(self.scale, context::desktop(self.apps.terminal(), can_quit))
-        else {
-            return Ok(());
-        };
-        let area = Area {
-            x: x.into(),
-            y: y.into(),
-            ..whole(menu.picture())
-        };
-        self.open_popup(Content::Desktop(menu), self.fit(area))
+        let entries = context::desktop(self.apps.terminal(), can_quit);
+        self.open_entries(entries, x, y)
     }
 
     /// Move an area onto the screen.
@@ -1109,6 +1190,7 @@ impl Shell {
         self.close_menu()?;
         let (title, detail) = match files::create(kind) {
             Ok(path) => {
+                self.read_desktop()?;
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let place = files::short(path.parent().unwrap_or(&path));
                 (format!("Utworzono „{name}”"), place)
@@ -1156,6 +1238,7 @@ impl Shell {
         self.close_menu()?;
         if self.apps.refresh() {
             self.update_dock(true)?;
+            self.read_desktop()?;
         }
         let (space, top) = self.space_below();
         let Some(finder) = Finder::new(self.scale, space, &self.apps.list) else {
@@ -1224,13 +1307,7 @@ impl Shell {
             Some(Chosen::Setting(action)) => self.act(action),
             Some(Chosen::Path(path)) => {
                 self.close_menu()?;
-                match self.apps.open(&path) {
-                    Ok(()) => Ok(()),
-                    Err(error) => {
-                        eprintln!("oneros-panel: xdg-open: {error}");
-                        self.notify("Nie udało się otworzyć".to_owned(), error.to_string(), None)
-                    }
-                }
+                self.open_path(&path)
             }
             None => Ok(()),
         }
@@ -1441,6 +1518,22 @@ impl Shell {
     fn menu_click(&mut self, e: &ButtonPressEvent) -> Result<()> {
         // Not on a window that lies on the desktop.
         let desktop = e.event == self.root && e.child == x11rb::NONE;
+        if desktop {
+            self.select_icon(None)?;
+        }
+        let in_start = self.popup.as_ref().and_then(|popup| match &popup.menu {
+            Content::Start(menu) if popup.window == e.event => {
+                menu.app_at(e.event_x, e.event_y, &self.apps)
+            }
+            _ => None,
+        });
+        if let (3, Some(app)) = (e.detail, in_start) {
+            self.close_menu()?;
+            let icon = self.apps.list[app].icon.unwrap_or(Icon::Window);
+            let (docked, file) = (self.apps.docked.contains(&app), self.apps.file(app));
+            let entries = context::application(app, "Uruchom", icon, docked, file.is_some());
+            return self.open_entries(vec![entries], e.root_x, e.root_y);
+        }
         if e.detail == 3 && desktop {
             self.close_menu()?;
             return self.open_context(e.root_x, e.root_y);
@@ -1482,12 +1575,15 @@ impl Shell {
             }
             Action::Start(app) => {
                 self.close_menu()?;
-                self.apps.start(app);
-                Ok(())
+                self.start(app)
             }
             Action::Create(kind) => self.create(kind),
             Action::Personalize => self.open_personal(),
             Action::ApplyLook => self.apply_look(),
+            Action::AddToDesktop(app) => self.add_icon(app),
+            Action::OpenIcon(index) => self.open_icon(index),
+            Action::TrustIcon(index) => self.trust_icon(index),
+            Action::RemoveIcon(index) => self.remove_icon(index),
             Action::ToggleDocked(app) => {
                 self.close_menu()?;
                 self.apps.toggle_docked(app);

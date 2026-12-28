@@ -17,6 +17,8 @@ pub struct Entry {
     pub categories: Vec<String>,
     /// Program that must exist for the entry to be of use.
     pub try_exec: Option<String>,
+    /// Name of its icon in a theme, or an absolute path.
+    pub icon: Option<String>,
     /// Class of its windows, if the entry says so.
     pub window_class: Option<String>,
 }
@@ -58,6 +60,7 @@ impl Entry {
                 "Terminal" => entry.terminal = value == "true",
                 "TryExec" => entry.try_exec = Some(unescape(value)),
                 "StartupWMClass" => entry.window_class = Some(unescape(value)),
+                "Icon" => entry.icon = Some(unescape(value)).filter(|icon| !icon.is_empty()),
                 "NoDisplay" | "Hidden" => hidden |= value == "true",
                 "OnlyShowIn" => hidden |= !lists_us(),
                 "NotShowIn" => hidden |= lists_us(),

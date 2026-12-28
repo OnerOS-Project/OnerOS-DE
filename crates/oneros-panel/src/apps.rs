@@ -11,6 +11,8 @@ use std::time::SystemTime;
 use oneros_core::entry::{Entry, fold};
 use oneros_draw::Icon;
 
+use crate::pictures::Pictures;
+
 /// Pinned to the start menu at most.
 pub const MAX_PINS: usize = 5;
 const MAX_ENTRY: u64 = 256 * 1024;
@@ -50,7 +52,7 @@ fn sources() -> Sources {
 
 /// Icon for the kind of application. The first match counts, from the more
 /// specific category to the more general.
-fn icon(entry: &Entry) -> Option<Icon> {
+pub fn icon(entry: &Entry) -> Option<Icon> {
     [
         ("FileManager", Icon::Files),
         ("WebBrowser", Icon::Web),
@@ -77,7 +79,7 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-fn installed(program: &str) -> bool {
+pub fn installed(program: &str) -> bool {
     if program.contains('/') {
         return executable(Path::new(program));
     }
@@ -85,7 +87,7 @@ fn installed(program: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
 }
 
-fn language() -> String {
+pub fn language() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
@@ -132,6 +134,18 @@ fn entries(directories: &[PathBuf], language: &str) -> Vec<Entry> {
         }
     }
     found.into_values().flatten().collect()
+}
+
+/// The icon theme that the user chose for GTK applications.
+fn icon_theme() -> Option<String> {
+    let path = oneros_core::settings::directory()?
+        .parent()?
+        .join("gtk-3.0/settings.ini");
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "gtk-icon-theme-name").then(|| value.trim().to_owned())
+    })
 }
 
 /// Application names in one of our files, one per line. `None` if the file does
@@ -302,30 +316,40 @@ impl Apps {
         xterm(&self.list).or_else(|| self.list.iter().position(is_terminal))
     }
 
-    /// Open a file or folder with the application chosen for it.
-    pub fn open(&mut self, path: &Path) -> std::io::Result<()> {
-        self.reap();
-        let mut command = Command::new("xdg-open");
-        command
-            .arg(path)
-            .env_remove("ONEROS_SESSION_PID")
-            .stdin(Stdio::null())
-            .process_group(0);
-        self.running.push(command.spawn()?);
-        Ok(())
+    /// The file that describes an application.
+    pub fn file(&self, index: usize) -> Option<PathBuf> {
+        let name = format!("{}.desktop", self.list[index].entry.id);
+        // Not from `sources`: a link has to survive updates, which may move
+        // what the directories point to.
+        let mut files = directories().into_iter().map(|path| path.join(&name));
+        files.find(|path| path.is_file())
     }
 
-    pub fn start(&mut self, index: usize) {
-        self.reap();
-        let entry = &self.list[index].entry;
+    pub fn pictures(&self) -> Pictures {
+        let data: Vec<PathBuf> = directories()
+            .into_iter()
+            .filter_map(|path| path.parent().map(Path::to_owned))
+            .collect();
+        Pictures::new(&data, icon_theme().as_deref())
+    }
+
+    /// Program and arguments that start an application, in a terminal if it
+    /// needs one.
+    pub fn words(&self, entry: &Entry) -> Option<Vec<String>> {
         let mut words = entry.command.clone();
         if entry.terminal {
             let Some(terminal) = &self.terminal else {
                 eprintln!("oneros-panel: {}: no terminal found", entry.id);
-                return;
+                return None;
             };
             words.splice(0..0, [terminal.clone(), "-e".to_owned()]);
         }
+        Some(words)
+    }
+
+    /// Start a program as our own child, for when the window manager cannot.
+    pub fn spawn(&mut self, words: &[String]) {
+        self.reap();
         let mut command = Command::new(&words[0]);
         // Its own group, so that it outlives a restart of the panel.
         command
@@ -335,7 +359,7 @@ impl Apps {
             .process_group(0);
         match command.spawn() {
             Ok(child) => self.running.push(child),
-            Err(error) => eprintln!("oneros-panel: {}: {error}", entry.id),
+            Err(error) => eprintln!("oneros-panel: {}: {error}", words[0]),
         }
     }
 

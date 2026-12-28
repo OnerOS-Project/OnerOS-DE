@@ -3,6 +3,7 @@
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
+use crate::desktop;
 use crate::dock::Item;
 use crate::files::Kind;
 use crate::look::{Look, SOFT, TEXT};
@@ -59,23 +60,13 @@ pub fn desktop(terminal: Option<usize>, can_quit: bool) -> Vec<Vec<Entry>> {
     ]
 }
 
-/// The menu of an application in the dock.
-pub fn docked(item: &Item, pinned: bool) -> Vec<Vec<Entry>> {
+/// The menu of an application in the dock. `file` says whether it has an entry
+/// that the desktop can link to.
+pub fn docked(item: &Item, pinned: bool, file: bool) -> Vec<Vec<Entry>> {
     let mut groups = Vec::new();
     if let Some(app) = item.app {
-        let pin = if pinned {
-            "Odepnij od docka"
-        } else {
-            "Przypnij do docka"
-        };
-        groups.push(vec![
-            Entry::new(
-                "Nowe okno",
-                item.icon.unwrap_or(Icon::Window),
-                Action::Start(app),
-            ),
-            Entry::new(pin, Icon::Pin, Action::ToggleDocked(app)),
-        ]);
+        let icon = item.icon.unwrap_or(Icon::Window);
+        groups.push(application(app, "Nowe okno", icon, pinned, file));
     }
     if let Some(first) = item.tasks.first() {
         let label = match item.tasks.len() {
@@ -84,6 +75,43 @@ pub fn docked(item: &Item, pinned: bool) -> Vec<Vec<Entry>> {
         };
         let action = Action::CloseAll(first.window);
         groups.push(vec![Entry::new(label, Icon::Close, action)]);
+    }
+    groups
+}
+
+/// What can be done with an application anywhere.
+pub fn application(app: usize, start: &str, icon: Icon, pinned: bool, file: bool) -> Vec<Entry> {
+    let pin = if pinned {
+        "Odepnij od docka"
+    } else {
+        "Przypnij do docka"
+    };
+    let add = Entry::new("Dodaj do pulpitu", Icon::Window, Action::AddToDesktop(app));
+    [
+        Entry::new(start, icon, Action::Start(app)),
+        Entry::new(pin, Icon::Pin, Action::ToggleDocked(app)),
+    ]
+    .into_iter()
+    .chain(file.then_some(add))
+    .collect()
+}
+
+/// The menu of an icon on the desktop.
+pub fn on_desktop(index: usize, item: &desktop::Item) -> Vec<Vec<Entry>> {
+    let (open, icon) = match item.kind {
+        desktop::Kind::Program(_) => ("Uruchom", Icon::Window),
+        desktop::Kind::Folder => ("Otwórz", Icon::Files),
+        desktop::Kind::File => ("Otwórz", Icon::Editor),
+        desktop::Kind::Untrusted => ("Zezwól na uruchamianie", Icon::Check),
+    };
+    let action = match item.kind {
+        desktop::Kind::Untrusted => Action::TrustIcon(index),
+        _ => Action::OpenIcon(index),
+    };
+    let mut groups = vec![vec![Entry::new(open, icon, action)]];
+    if item.link {
+        let remove = Entry::new("Usuń z pulpitu", Icon::Close, Action::RemoveIcon(index));
+        groups.push(vec![remove]);
     }
     groups
 }
@@ -283,7 +311,7 @@ mod tests {
             tasks: vec![],
         };
         let actions = |item: &Item, pinned| {
-            Context::new(1.0, docked(item, pinned)).map(|menu| actions(&menu))
+            Context::new(1.0, docked(item, pinned, false)).map(|menu| actions(&menu))
         };
         let of_app = [Action::Start(2), Action::ToggleDocked(2)];
         assert_eq!(actions(&item, true), Some(of_app.to_vec()));
@@ -291,7 +319,7 @@ mod tests {
         let all = [&of_app[..], &[Action::CloseAll(7)]].concat();
         assert_eq!(actions(&item, false), Some(all));
         assert_eq!(
-            docked(&item, false)[1][0].label,
+            docked(&item, false, false)[1][0].label,
             "Zamknij wszystkie okna (2)"
         );
         // A program without an entry cannot be started, and so not pinned.
@@ -299,5 +327,22 @@ mod tests {
         assert_eq!(actions(&item, false), Some(vec![Action::CloseAll(7)]));
         item.tasks.clear();
         assert_eq!(actions(&item, false), None);
+    }
+
+    #[test]
+    fn only_links_can_leave_the_desktop() {
+        let item = |kind, link| desktop::Item {
+            path: "/x".into(),
+            name: "x".to_owned(),
+            kind,
+            link,
+        };
+        let menu = |item| Context::new(1.0, on_desktop(4, &item)).map(|menu| actions(&menu));
+        use desktop::Kind::{File, Untrusted};
+        let (open, remove) = (Action::OpenIcon(4), Action::RemoveIcon(4));
+        assert_eq!(menu(item(File, false)), Some(vec![open]));
+        assert_eq!(menu(item(File, true)), Some(vec![open, remove]));
+        let trust = Action::TrustIcon(4);
+        assert_eq!(menu(item(Untrusted, false)), Some(vec![trust]));
     }
 }

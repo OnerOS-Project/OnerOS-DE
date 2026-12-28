@@ -1,4 +1,4 @@
-//! New files and folders on the desktop.
+//! New files, folders and links on the desktop.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
@@ -45,6 +45,33 @@ pub fn short(path: &Path) -> String {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
     }
+}
+
+/// The folder whose files the desktop shows.
+pub fn desktop() -> io::Result<PathBuf> {
+    let path = folder("XDG_DESKTOP_DIR", "Desktop")?;
+    // The home directory stands for "no desktop folder".
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if home.is_some_and(|home| home == path) {
+        return Err(io::Error::new(ErrorKind::NotFound, "no desktop folder"));
+    }
+    Ok(path)
+}
+
+/// Put a link to this file on the desktop.
+pub fn link(file: &Path) -> io::Result<()> {
+    let directory = desktop()?;
+    fs::create_dir_all(&directory)?;
+    // Fails if the name is taken.
+    std::os::unix::fs::symlink(file, directory.join(file.file_name().unwrap_or_default()))
+}
+
+/// Remove a link, and nothing but a link.
+pub fn remove_link(path: &Path) -> io::Result<()> {
+    if !path.symlink_metadata()?.is_symlink() {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "not a link"));
+    }
+    fs::remove_file(path)
 }
 
 /// Create an empty file or folder on the desktop, under a name that is free.
@@ -131,6 +158,20 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert_ne!(paths[0], paths[1]);
         assert_eq!(texts, [b"1", b"2"]);
+    }
+
+    #[test]
+    fn only_links_can_be_removed() {
+        let root = std::env::temp_dir().join(format!("oneros-links-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let (file, link) = (root.join("file"), root.join("link"));
+        fs::write(&file, "text").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let results = [remove_link(&file), remove_link(&link), remove_link(&link)];
+        let kept = file.exists() && !link.exists();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(results.map(|r| r.is_ok()), [false, true, false]);
+        assert!(kept);
     }
 
     #[test]

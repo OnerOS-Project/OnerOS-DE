@@ -98,11 +98,19 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
 
-**Applications** come from `.desktop` files and get a line icon by category, or their first letter. They are started directly, never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
+**Applications** come from `.desktop` files and get a line icon by category, or their first letter. The window manager starts them ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)), never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
-**Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place, because the desktop shows no icons yet.
+**Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place.
 
-**Personalization** offers the accent, the style, the amount of Glass, the fit and the supplied wallpapers. A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
+**Desktop icons:** the desktop shows the files of that folder in columns from the top left: programs, folders, then other files. A double click opens them, files and folders through `xdg-open`. The folder is watched, so changes appear after a moment without polling; if the folder itself is missing at start, it is noticed once the shell creates something in it, or after a restart.
+
+- `.desktop` files show the name and the icon of their program. The icon comes from `Icon=`: PNG files in the theme chosen for GTK, `hicolor`, then all other themes, then `pixmaps`. `index.theme` is not read. Without a PNG file, for example if there is only SVG, the line icon of the category or the first letter stands in.
+- A `.desktop` file could start anything, so it only does if it is executable or starts the same command as an installed application. Others keep their file name, and their menu offers to allow them, which makes the file executable.
+- "Dodaj do pulpitu" in the menu of an application, in the dock or by a right click in the start menu, puts a link on the desktop. "Usuń z pulpitu" is offered for links only and never removes a real file.
+- Each icon is a small window of the type desktop. The server keeps its picture, so an exposed icon needs no work from the panel. Icons that do not fit on the screen are not shown.
+- Not there yet: moving icons, selecting several, renaming, deleting, and the keyboard.
+
+**Personalization** offers the accent, the size of the window frames, the style, the amount of Glass, the fit and the supplied wallpapers. A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
 
@@ -110,7 +118,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together. This choice is a proposal, listed in [DECISIONS.md](DECISIONS.md).
 
-`oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs`.
+`oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs` and `x11/`.
 
 The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, or `~/.config/oneros/appearance.conf`:
 
@@ -119,6 +127,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     glass = 50
     wallpaper = lake-sunset
     fit = fill
+    frames = large
 
 A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` needs `oneros-wallpaper`; without it, surfaces are opaque. `oneros-wm` takes the accent from the same file.
 
@@ -149,7 +158,7 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 
 ## Open points
 
-- The window frames of `oneros-2026` are the only ones so far. Whether the other layouts need their own is open.
+- The window frames of `oneros-2026`, in three sizes, are the only ones so far. Whether the other layouts need their own is open.
 - Where the layout setting is stored, and how running components learn of a change in the appearance.
 - Which processes to use: panel and dock together or apart.
 - How to support screen readers.

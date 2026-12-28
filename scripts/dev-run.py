@@ -119,6 +119,9 @@ def self_test(proc, children, how):
     nested.t_keyboard(text="TERMIN\n")
     wait_for(menu_closed)
     wait_for(two_terminals)
+    manager = window_manager()
+    if not pathlib.Path(f"/proc/{manager}/task/{manager}/children").read_text():
+        sys.exit("FAIL  the program does not belong to the window manager")
     print("PASS  the start menu opens, closes, and starts a program found by typing")
 
     nested.t_pointer("click", *launcher)
@@ -168,6 +171,8 @@ def run(check=None):
             # Offer the applications of the host. They run inside the nested
             # session, with its own empty home directory.
             env["XDG_DATA_DIRS"] = os.environ["XDG_DATA_DIRS"]
+        if "ONEROS_QT_PLUGINS" in os.environ:
+            env["QT_PLUGIN_PATH"] = os.environ["ONEROS_QT_PLUGINS"]
         proc = subprocess.Popen(SESSION, env=env, stdin=subprocess.DEVNULL)
 
         def children():
