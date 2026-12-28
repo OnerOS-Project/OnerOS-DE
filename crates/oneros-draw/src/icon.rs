@@ -19,6 +19,7 @@ pub enum Icon {
     Dock,
     Down,
     Editor,
+    Eye,
     Files,
     Forward,
     Game,
@@ -53,8 +54,11 @@ pub enum Icon {
     Terminal,
     Tool,
     Up,
+    User,
+    Users,
     Video,
     Volume,
+    Warning,
     Web,
     Window,
     Windows,
@@ -79,6 +83,7 @@ impl Icon {
         Self::Dock,
         Self::Down,
         Self::Editor,
+        Self::Eye,
         Self::Files,
         Self::Forward,
         Self::Game,
@@ -113,8 +118,11 @@ impl Icon {
         Self::Terminal,
         Self::Tool,
         Self::Up,
+        Self::User,
+        Self::Users,
         Self::Video,
         Self::Volume,
+        Self::Warning,
         Self::Web,
         Self::Window,
         Self::Windows,
@@ -128,6 +136,19 @@ impl Icon {
     /// centre and radius.
     fn data(self) -> (&'static str, &'static [Circle]) {
         match self {
+            Self::Eye => (
+                "M2 12c3 -4.7 6.3 -7 10 -7c3.7 0 7 2.3 10 7c-3 4.7 -6.3 7 -10 7c-3.7 0 -7 -2.3 -10 -7z",
+                &[(12.0, 12.0, 3.0)],
+            ),
+            Self::User => (
+                "M5 20c0 -3.9 3.1 -6 7 -6c3.9 0 7 2.1 7 6",
+                &[(12.0, 8.0, 4.0)],
+            ),
+            Self::Users => (
+                "M3 20c0 -3.6 2.7 -5.5 6 -5.5c3.3 0 6 1.9 6 5.5M16 4.5c2 0.4 3.3 1.9 3.3 3.8c0 1.9 -1.3 3.4 -3.3 3.8M17.5 15c2.2 0.8 3.5 2.5 3.5 5",
+                &[(9.0, 8.0, 3.8)],
+            ),
+            Self::Warning => ("M12 7.5v5M12 16v0.2", &[(12.0, 12.0, 9.0)]),
             Self::Plus => ("M12 5v14M5 12h14", &[]),
             Self::Airplane => (
                 "M12 3c1 0 1.5 1 1.5 3v3l7 4v2l-7 -2v4l2.5 2v1.5l-4 -1l-4 1v-1.5l2.5 -2v-4l-7 2v-2l7 -4v-3c0 -2 0.5 -3 1.5 -3z",

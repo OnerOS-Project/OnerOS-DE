@@ -12,5 +12,5 @@ workspace = true
 oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-ui.workspace = true
-x11rb = { workspace = true, features = ["shape"] }
+x11rb = { workspace = true, features = ["shape", "xkb"] }
 xkeysym = "0.2"

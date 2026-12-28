@@ -1,0 +1,22 @@
+[package]
+name = "oneros-lock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+nix = { workspace = true, features = ["poll", "process", "resource", "user"] }
+# PAM, see D-032. Links against libpam.
+nonstick = "0.1.2"
+oneros-core.workspace = true
+oneros-draw.workspace = true
+oneros-ui.workspace = true
+oneros-x11.workspace = true
+x11rb = { workspace = true, features = ["randr", "xkb"] }
+# Overwrites passwords in a way that the compiler does not remove.
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }

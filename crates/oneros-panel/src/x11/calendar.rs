@@ -1,7 +1,7 @@
 //! The window of the calendar, and reminders of its events.
 
 use chrono::{Local, NaiveDate};
-use oneros_x11::{Area, Result, upload};
+use oneros_x11::{Area, Result, lock_owner, upload};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
@@ -148,7 +148,11 @@ impl Shell {
             }
             // Another window came to the front.
             Event::VisibilityNotify(e) if self.is_reminder(e.window) => {
-                if e.state != Visibility::UNOBSCURED && self.popup.is_none() {
+                // The lock screen always wins.
+                if e.state != Visibility::UNOBSCURED
+                    && self.popup.is_none()
+                    && !lock_owner(&self.conn, None)?
+                {
                     let front = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
                     self.conn.configure_window(e.window, &front)?;
                 }
@@ -170,6 +174,10 @@ impl Shell {
             && (std::mem::replace(&mut view.today, today) != today || changed)
         {
             self.show_calendar()?;
+        }
+        if lock_owner(&self.conn, None)? {
+            // They come after that, unless the event has begun.
+            return Ok(());
         }
         let now = Local::now().naive_local();
         let due = self.agenda.due(self.reminded, now);

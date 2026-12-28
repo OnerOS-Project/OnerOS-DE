@@ -34,6 +34,7 @@ pub enum Action {
     },
     /// Show all windows.
     Overview,
+    LockScreen,
     Close,
     /// To a part of the screen, over all of it, or out of sight.
     Snap(Direction),
@@ -70,6 +71,7 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
         (ALT | ModMask::CONTROL, TAB, Action::Overview),
         (ALT | SUPER, TAB, Action::Overview),
         (ALT, F4, Action::Close),
+        (SUPER, u32::from(b'l'), Action::LockScreen),
         (SUPER, LEFT, Action::Snap(Direction::Left)),
         (SUPER, RIGHT, Action::Snap(Direction::Right)),
         (SUPER, UP, Action::Snap(Direction::Up)),

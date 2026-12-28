@@ -18,6 +18,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use oneros_core::appearance::Appearance;
 use oneros_core::color::Rgb;
+use oneros_core::lock::{self, is_nested};
 use oneros_core::settings;
 use oneros_core::toolkit;
 use oneros_draw::{Fonts, Icon, Pixmap};
@@ -414,14 +415,6 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
 
 fn window(conn: &RustConnection, root: Window, events: EventMask, popup: bool) -> Result<Window> {
     create_window(conn, root, "oneros-panel", events, popup)
-}
-
-/// Whether the session runs in a window of another desktop.
-fn is_nested() -> bool {
-    // The second is set by the development tools, for sessions without a window.
-    ["ONEROS_NESTED", "ONEROS_NESTED_ID"]
-        .into_iter()
-        .any(|name| std::env::var_os(name).is_some())
 }
 
 impl Shell {
@@ -1260,6 +1253,7 @@ impl Shell {
         let log_out = self.session.is_some();
         let abilities = Abilities {
             power: log_out && !is_nested(),
+            lock: lock::command().is_ok(),
             log_out,
             windows: self.tasks.len(),
         };
@@ -1294,6 +1288,14 @@ impl Shell {
             x: fit(area.x, area.width, self.screen.0),
             y: fit(area.y, area.height, self.screen.1),
             ..area
+        }
+    }
+
+    fn lock(&mut self) -> Result<()> {
+        self.close_menu()?;
+        match lock::command() {
+            Ok(words) => self.launch(words),
+            Err(problem) => self.notify("Nie można zablokować ekranu".to_owned(), problem, None),
         }
     }
 
@@ -1839,6 +1841,7 @@ impl Shell {
             }
             Action::Calendar(day) => self.open_calendar(day),
             Action::Resize => self.resize_menu(),
+            Action::Lock => self.lock(),
             Action::Power(power) => {
                 self.close_menu()?;
                 // The start menu offers it only outside of a window.

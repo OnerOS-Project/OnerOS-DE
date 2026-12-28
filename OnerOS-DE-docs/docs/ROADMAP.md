@@ -16,7 +16,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
 | Calendar | Works | Editing events, repeated events, other time zones |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
-| Lock screen | Designed (D-031) | All code |
+| Lock screen | Works on X11 | Trying a real account; locking after inactivity and before sleep |
 | Notifications | Designed | All code |
 | Settings application | Not started | |
 | Wayland session | Prototype W1 only | The compositor and all components |

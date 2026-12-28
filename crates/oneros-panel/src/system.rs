@@ -81,7 +81,7 @@ impl State {
         let get_volume = || output("wpctl", &["get-volume", SINK]).and_then(|text| volume(&text));
         let mut state = Self {
             network: network(Path::new("/sys/class/net")),
-            battery: battery(Path::new("/sys/class/power_supply")),
+            battery: oneros_core::battery::percent(Path::new("/sys/class/power_supply")),
             ..Self::default()
         };
         if nested {
@@ -287,17 +287,6 @@ fn backlight(directory: &Path) -> Option<Backlight> {
     })
 }
 
-fn battery(directory: &Path) -> Option<u8> {
-    let entries = std::fs::read_dir(directory).ok()?;
-    entries.flatten().find_map(|supply| {
-        let read = |name| std::fs::read_to_string(supply.path().join(name)).ok();
-        // Mice and headphones have batteries too.
-        let ours = read("type")?.trim() == "Battery"
-            && read("scope").is_none_or(|scope| scope.trim() != "Device");
-        ours.then(|| read("capacity")?.trim().parse().ok())?
-    })
-}
-
 /// What a program prints. `None` if it is missing, fails or takes too long.
 fn output(program: &str, arguments: &[&str]) -> Option<String> {
     let mut child = Command::new(program)
@@ -386,7 +375,10 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let seen = (network(&root.join("net")), battery(&root.join("power")));
+        let seen = (
+            network(&root.join("net")),
+            oneros_core::battery::percent(&root.join("power")),
+        );
         assert_eq!(radios(&root.join("radio")), (Some(true), Some(false)));
         std::fs::write(root.join("radio/1/soft"), "1\n").unwrap();
         assert_eq!(radios(&root.join("radio")), (Some(false), Some(true)));
@@ -399,6 +391,6 @@ mod tests {
             wifi: Some(false),
         };
         assert_eq!(seen, (expected, Some(84)));
-        assert_eq!(battery(&root), None);
+        assert_eq!(oneros_core::battery::percent(&root), None);
     }
 }

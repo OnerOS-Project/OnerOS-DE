@@ -94,7 +94,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
 | Search | All four scopes, preview with the first lines of text files, `xdg-open` for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
-| Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, log out, suspend, restart and power off with a question | Lock and switch user, which need the lock screen (D-031), pinning by keyboard, accent-coloured quick launch |
+| Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.

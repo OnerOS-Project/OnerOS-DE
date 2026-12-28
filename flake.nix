@@ -36,6 +36,7 @@
           libxkbcommon
           pixman
           fontconfig
+          linux-pam # oneros-lock links against libpam
         ];
 
       # Opt-in: `nix develop .#arm64` and so on. Each adds a C cross toolchain.
@@ -110,6 +111,8 @@
         pkgs.mkShell (
           {
             packages = tools pkgs ++ lib.optional (runner != null) pkgs.qemu-user;
+            # For the target, unlike the tools.
+            "CARGO_TARGET_${upper}_RUSTFLAGS" = "-L ${lib.getLib pkgs.pkgsCross.${cross}.linux-pam}/lib";
             "CARGO_TARGET_${upper}_LINKER" = compiler;
             "CC_${lower}" = compiler;
           }

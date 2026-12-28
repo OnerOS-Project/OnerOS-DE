@@ -22,9 +22,11 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
 | `crates/oneros-wm` | X11 window manager |
 | `crates/oneros-draw` | Drawing for shell components |
+| `crates/oneros-ui` | Colours, keys, timers and controls for shell components |
+| `crates/oneros-lock` | Lock screen, X11 only so far; needs `libpam` |
 | `crates/oneros-panel` | Panel, dock and start menu, X11 only so far |
 | `crates/oneros-wallpaper` | Wallpaper and the blurred copy for Glass, X11 only so far |
-| `crates/oneros-x11` | X11 code shared by panel and wallpaper |
+| `crates/oneros-x11` | X11 code shared by the shell components |
 | `crates/oneros-session` | Session manager: starts, restarts and stops components |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |

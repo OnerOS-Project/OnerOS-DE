@@ -1173,6 +1173,13 @@ impl Wm {
         match action {
             Action::Switch { kind, forward } => return self.start_switching(kind, forward),
             Action::Overview => return self.ask_for_overview(),
+            Action::LockScreen => {
+                match oneros_core::lock::command() {
+                    Ok(words) => self.launcher.run(&words),
+                    Err(problem) => eprintln!("oneros-wm: cannot lock: {problem}"),
+                }
+                return Ok(());
+            }
             Action::Workspace(index) => {
                 self.desktop.switch_workspace(index);
                 return Ok(());
@@ -1191,7 +1198,10 @@ impl Wm {
             Action::Snap(direction) => self.snap(window, direction)?,
             Action::ToggleFullscreen => self.set_fullscreen(window, !fullscreen),
             Action::SendToWorkspace(index) => self.desktop.send_to_workspace(window, index),
-            Action::Switch { .. } | Action::Overview | Action::Workspace(_) => {}
+            Action::Switch { .. }
+            | Action::Overview
+            | Action::LockScreen
+            | Action::Workspace(_) => {}
         }
         Ok(())
     }

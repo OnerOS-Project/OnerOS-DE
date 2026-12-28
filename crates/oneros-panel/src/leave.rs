@@ -20,6 +20,7 @@ pub struct Abilities {
     /// Whether the computer is ours to switch off.
     pub power: bool,
     pub log_out: bool,
+    pub lock: bool,
     /// Open windows, which would close.
     pub windows: usize,
 }
@@ -64,7 +65,8 @@ impl Deed {
             Self::Suspend | Self::Restart | Self::Off => {
                 (!abilities.power).then_some("Niedostępne w sesji w oknie")
             }
-            Self::Lock | Self::SwitchUser => Some("Nie ma jeszcze blokady ekranu"),
+            Self::Lock => (!abilities.lock).then_some("Brak pliku /etc/pam.d/oneros-lock"),
+            Self::SwitchUser => Some("Dostępne na ekranie blokady"),
             Self::LogOut => (!abilities.log_out).then_some("Brak sesji do zakończenia"),
         }
     }
@@ -75,7 +77,8 @@ impl Deed {
             Self::Restart => Some(Action::Power(Power::Restart)),
             Self::Off => Some(Action::Power(Power::Off)),
             Self::LogOut => Some(Action::LogOut),
-            Self::Lock | Self::SwitchUser => None,
+            Self::Lock => Some(Action::Lock),
+            Self::SwitchUser => None,
         }
     }
 }
@@ -181,6 +184,10 @@ impl Leave {
         if deed.obstacle(self.abilities).is_some() {
             return Reply::Nothing;
         }
+        // Nothing is lost by locking.
+        if deed == Deed::Lock {
+            return Reply::Do(Action::Lock);
+        }
         (self.asking, self.current) = (Some(deed), 1);
         Reply::Redraw
     }
@@ -279,6 +286,7 @@ mod tests {
     const ALL: Abilities = Abilities {
         power: true,
         log_out: true,
+        lock: true,
         windows: 3,
     };
 
@@ -309,16 +317,20 @@ mod tests {
     #[test]
     fn what_cannot_be_done_does_nothing() {
         let nothing = Abilities::default();
-        for (group, abilities) in [
-            (Group::Power, nothing),
-            (Group::Account, nothing),
-            (Group::Account, ALL),
-        ] {
-            let mut leave = Leave::new(group, abilities);
+        for group in [Group::Power, Group::Account] {
+            let mut leave = Leave::new(group, nothing);
             assert_eq!(leave.key(Key::Enter), Reply::Nothing);
             leave.key(Key::Down);
             assert_eq!(leave.key(Key::Enter), Reply::Nothing);
             assert_eq!(leave.key(Key::Escape), Reply::Close);
         }
+    }
+
+    #[test]
+    fn locking_needs_no_question() {
+        let mut leave = Leave::new(Group::Account, ALL);
+        assert_eq!(leave.key(Key::Enter), Reply::Do(Action::Lock));
+        leave.key(Key::Down);
+        assert_eq!(leave.key(Key::Enter), Reply::Nothing, "switching the user");
     }
 }

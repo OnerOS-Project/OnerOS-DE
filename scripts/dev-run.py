@@ -124,6 +124,9 @@ def self_test(proc, children, how):
         sys.exit("FAIL  the program does not belong to the window manager")
     print("PASS  the start menu opens, closes, and starts a program found by typing")
 
+    if how == "start":
+        lock_test(manager, launcher, lambda: wait_for(menu))
+
     nested.t_pointer("click", *launcher)
     place = wait_for(menu)
     right, bottom = place["x"] + place["width"], place["y"] + place["height"]
@@ -141,6 +144,52 @@ def self_test(proc, children, how):
     if proc.wait(10) != 0 or children():
         sys.exit("FAIL  the session did not stop cleanly")
     print(f"PASS  quitting from the {how} menu stops the session cleanly")
+
+
+def lock_test(manager, launcher, menu):
+    """Lock from the start menu, and try to get past it."""
+    def processes(parent):
+        found = []
+        for p in pathlib.Path(f"/proc/{parent}/task/{parent}/children").read_text().split():
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                words = pathlib.Path(f"/proc/{p}/cmdline").read_text().split("\0")
+                found.append((int(p), words))
+        return found
+
+    def guard():
+        return next((p for p, words in processes(manager)
+                     if words[0].endswith("oneros-lock")), None)
+
+    def face():
+        return next((p for p, words in processes(guard()) if "face" in words), None)
+
+    def new_face():
+        current = face()
+        return current if current != old else None
+
+    def unlocked():
+        return guard() is None
+
+    nested.t_pointer("click", *launcher)
+    place = menu()
+    right, bottom = place["x"] + place["width"], place["y"] + place["height"]
+    # The account button, then the first row of its list.
+    for x, y in ((72, 22), (60, 170)):
+        nested.t_pointer("click", right - x, bottom - y)
+    lock = wait_for(guard)
+    old = wait_for(face)
+    os.kill(old, signal.SIGKILL)
+    wait_for(new_face)
+    if guard() != lock:
+        sys.exit("FAIL  the screen opened when the face of the lock died")
+    nested.t_keyboard(text="wrong\n")
+    time.sleep(1.5)
+    if guard() != lock:
+        sys.exit("FAIL  a wrong password opened the screen")
+    # The password of a preview.
+    nested.t_keyboard(text="oneros\n")
+    wait_for(unlocked)
+    print("PASS  the lock survives a crash of its face and a wrong password, then opens")
 
 
 def main():

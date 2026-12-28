@@ -36,8 +36,8 @@ This file records currently agreed project direction. Update it when a decision 
 | D-028 | File search | Without an index, in a thread that lives only during a search |
 | D-029 | Desktop icons | Files of the desktop folder, SVG through `resvg`, and only trusted `.desktop` files start programs |
 | D-030 | Look of applications | Generated GTK and Qt settings with our colours; no style plugin of our own |
-| D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first. Not implemented |
-| D-032 | PAM library | `nonstick`. Tried, not used yet |
+| D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first |
+| D-032 | PAM library | `nonstick` |
 | D-033 | Search field | The field in the panel is the only one; the start menu only filters applications |
 | D-034 | Icons of applications | Papirus-Dark where it is installed and the user chose no other theme |
 | D-035 | Switching windows | Alt+Tab goes through applications, Super+Tab through the windows of one, Ctrl+Alt+Tab or Alt+Super+Tab shows all windows |
@@ -173,7 +173,7 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** The session cannot be locked. On X11 a lock is an ordinary program: if it crashes, the desktop is open.
 **Decision:** Write `oneros-lock` as a separate program, first for X11, on `x11rb`, `tiny-skia` and `cosmic-text`, with the accepted design. PAM checks the password.
 **Alternatives:** `xsecurelock` (robust, but C and with its own look), `i3lock` (one process that also draws and checks the password), locking inside the panel (a crash of the panel would unlock).
-**Consequences:** PAM needs one new dependency and a service file installed by the distribution. X11 cannot give the guarantees of Wayland. The construction is a proposal below; see [LOCK-SCREEN.md](LOCK-SCREEN.md). **Not implemented.**
+**Consequences:** PAM needs one new dependency and a service file installed by the distribution. X11 cannot give the guarantees of Wayland. It works in the nested session; unlocking with a real account is untried. See [LOCK-SCREEN.md](LOCK-SCREEN.md).
 
 ### D-032: nonstick for PAM (2026-12-28)
 
@@ -223,7 +223,7 @@ This file records currently agreed project direction. Update it when a decision 
 
 **Context:** With many applications the list alone is long, and log out, lock and power need more than one button.
 **Decision:** One row of categories below the field, which scrolls. Two buttons open lists for account and power. Everything that ends programs or suspends asks first.
-**Consequences:** The action center no longer has these buttons. Lock and switch user stay dimmed until the lock screen exists (D-031).
+**Consequences:** The action center no longer has these buttons. Switching the user is on the lock screen (D-031) and stays dimmed here.
 
 ### D-040: The server keeps the content of windows (2026-12-28)
 

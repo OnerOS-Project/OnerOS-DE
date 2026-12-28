@@ -1,6 +1,7 @@
 //! What the X11 parts of several components share: moving pictures to and from
 //! the server, and the contract between the wallpaper and the glass surfaces.
 
+mod keyboard;
 mod round;
 mod wallpaper;
 mod window;
@@ -12,6 +13,7 @@ use x11rb::connection::RequestConnection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
+pub use keyboard::{lock_owner, read_layouts, set_layout};
 pub use oneros_draw::Backdrop;
 pub use round::{coverage, inset, round_corners};
 pub use wallpaper::{Glass, Wallpaper, WallpaperAtoms};

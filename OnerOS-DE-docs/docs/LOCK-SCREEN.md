@@ -1,6 +1,14 @@
 # Lock Screen
 
-Design specification. **Nothing of this is implemented.** That it is a program of our own, X11 first, with PAM and the accepted design, is agreed (D-031), and so is `nonstick` for PAM (D-032). The construction is a proposal.
+`oneros-lock` is a program of its own (D-031) that checks passwords through PAM with `nonstick` (D-032). It works on X11.
+
+**Not done:** locking after inactivity and before sleep, Wayland. **Not tried:** unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
+
+## Use
+
+- **Super+L**, or "Zablokuj" in the start menu. `oneros-lock` can also be started by hand; it ends with status 0 once unlocked and 1 if it could not lock.
+- **It needs `/etc/pam.d/oneros-lock`.** On NixOS: `security.pam.services.oneros-lock = {};`. Without the file it refuses to lock, because nobody could unlock.
+- **In a nested session** the shell starts it with `--preview`: the password is `oneros`, shown on the screen, and actions do nothing. The program never decides this from its environment.
 
 ## What it does
 
@@ -9,12 +17,13 @@ Design specification. **Nothing of this is implemented.** That it is a program o
 | Locked | Wallpaper, large clock, date, a hint | Any key or a click |
 | Password | Clock, user, password field, actions | Enter checks, Esc goes back |
 | Wrong password | The same with a message, an icon and a red border | Typing |
-| Screensaver | Black, with a dim clock that moves once a minute | Any key or a click |
+| Screensaver | Black, with a dim clock that moves once a minute | Any key, a click or the pointer |
 
 - **Keyboard layout:** a button without a border at the lower left opens a list beside it, in the style of the quick actions.
 - **Sleep, switch user, power off:** the icon grows in the centre, and a question follows, with "Anuluj" on the left and the name of the action on the right. Esc cancels.
-- An action that the system does not offer is left out. A running session window (nested) never offers them.
+- An action that the system does not offer is left out. Sleep and power off need `systemctl`, and switching the user needs LightDM (`dm-tool`). A preview shows all of them, without effect.
 - Colours, accent, Glass and wallpaper come from `appearance.conf`. At 800 by 600 and without effects everything stays usable. Text and icons on the accent are dark (D-015).
+- After a minute without input, a typed password is dropped and the clock comes back; after another one, the screensaver.
 - Nothing is animated while idle. The clock wakes once a minute.
 
 ## Construction on X11
@@ -24,15 +33,17 @@ One program with two lasting roles, each in its own process, and a short-lived o
 | Process | Does | Uses |
 |---|---|---|
 | Guard | Grabs keyboard and pointer, covers all monitors with one colour, keeps its window on top, passes input on, starts the other process again if it dies | `x11rb` only: no fonts, no pictures, no configuration |
-| Face | Draws, takes the password | `oneros-draw`, `oneros-x11` |
+| Face | Draws, takes the password | `oneros-draw`, `oneros-ui`, `oneros-x11` |
 | Check | Asks PAM about one password, then ends | `nonstick` |
 
 The guard starts the check and unlocks only if it ends with success. If the face crashes, the screen stays covered. XSecureLock uses the same separation for this reason.
 
-- They talk over inherited pipes or socket pairs, not over X11, where other programs could take part (D-024).
+- They talk over an inherited socket pair, not over X11, where other programs could take part (D-024). Each line is one message, with a limit on its length. The guard never waits for the face: one that stops reading is started again.
+- A face that fails six times in a row is started again only by a key press.
+- The guard owns the selection `_ONEROS_LOCK` as long as it lives. A second one ends at once, and the panel holds reminders back; they come within a minute after unlocking.
 - PAM may block for seconds after a wrong password. The screen still reacts, because the check is a process of its own.
 - The password is overwritten in our memory after each attempt and never logged. `nonstick` frees one copy without overwriting it; that copy goes when the check ends.
-- **Idle:** the X server reports inactivity through the MIT-SCREEN-SAVER extension, without polling. The window manager, which always runs, would listen and start the guard. Until it is needed, the lock screen uses no memory.
+- **Idle:** the X server reports inactivity through the MIT-SCREEN-SAVER extension, without polling. The window manager, which always runs, would listen and start the guard (planned). Until it is needed, the lock screen uses no memory.
 
 ### PAM
 
@@ -50,7 +61,7 @@ Tried on 2026-12-28 on x86_64 with Linux-PAM 1.7.3 and a stand-in for the accoun
 - Memory did not grow over 500 failed attempts, with 3.1 MB resident.
 - `cargo check` passes for i686, ARM64 and ARMHF. These were not linked or run.
 
-Not tried: a real account through `pam_unix`. `nonstick` is young and little used, so its use stays behind a small interface of ours.
+In the program itself, only refusal was tried with PAM: without a service file of ours, PAM rejects every password. Not tried: a real account through `pam_unix`. `nonstick` is young and little used, so its use stays behind a small interface of ours.
 
 The kind of error says little: a module may report a wrong password as a system error. The lock screen therefore treats everything but success as a refusal.
 
@@ -61,6 +72,7 @@ The distribution must install `/etc/pam.d/oneros-lock`; on NixOS that is `securi
 - If the guard itself dies, the screen is open. It stays small for that reason. The session manager could end the session in that case; whether it should is open.
 - A program that holds a grab, such as an open menu or a game, prevents locking. The guard tries again for a moment, then reports the failure. Sleep must not start as if the screen were locked.
 - Switching to a text console, or ending the X server by a key, passes the lock by if the system allows it.
+- Only the first two keyboard layouts can be used, because the core protocol gives no reliable access to the others.
 - Programs can still ask the server which keys are down.
 
 ## Wayland
@@ -69,10 +81,10 @@ The compositor does the guard's work through `ext-session-lock-v1`: it hides eve
 
 ## Order of work
 
-1. Guard and face with a password from a test program instead of PAM, tried in the nested session, including killing the face.
-2. PAM, tried on a real account.
-3. Lock from the start menu and by a shortcut, then after inactivity.
-4. Keyboard layouts and actions.
+1. ~~Guard and face, tried in the nested session, including killing the face.~~ Done; `make test-run` checks it.
+2. PAM: done; still to be tried on a real account.
+3. Lock from the start menu and by a shortcut: done. After inactivity: open.
+4. ~~Keyboard layouts and actions.~~ Done; actions untried on a real computer.
 5. Locking before sleep, once the source of that event is decided.
 
 A nested session locks only its own window, so consoles, sleep and closing the lid need a real session.

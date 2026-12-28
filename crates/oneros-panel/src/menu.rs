@@ -80,6 +80,8 @@ pub enum Action {
     Screenshot,
     /// Open the calendar at a day.
     Calendar(NaiveDate),
+    /// Lock the screen.
+    Lock,
     /// The surface has another size now.
     Resize,
     Power(Power),
@@ -788,6 +790,7 @@ mod tests {
         let all = Abilities {
             power: true,
             log_out: true,
+            lock: true,
             windows: 2,
         };
         let mut menu = with_abilities(&apps, all);

@@ -19,19 +19,24 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn start(&mut self, data: &[u8]) {
-        self.reap();
         for words in commands(data) {
-            let mut command = Command::new(&words[0]);
-            // Its own group, so that it outlives a restart of ours.
-            command
-                .args(&words[1..])
-                .env_remove("ONEROS_SESSION_PID")
-                .stdin(Stdio::null())
-                .process_group(0);
-            match command.spawn() {
-                Ok(child) => self.running.push(child),
-                Err(error) => eprintln!("oneros-wm: {}: {error}", words[0]),
-            }
+            self.run(&words);
+        }
+    }
+
+    /// Start a program with its arguments; `words` must not be empty.
+    pub fn run(&mut self, words: &[String]) {
+        self.reap();
+        let mut command = Command::new(&words[0]);
+        // Its own group, so that it outlives a restart of ours.
+        command
+            .args(&words[1..])
+            .env_remove("ONEROS_SESSION_PID")
+            .stdin(Stdio::null())
+            .process_group(0);
+        match command.spawn() {
+            Ok(child) => self.running.push(child),
+            Err(error) => eprintln!("oneros-wm: {}: {error}", words[0]),
         }
     }
 

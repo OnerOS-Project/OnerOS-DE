@@ -1,0 +1,306 @@
+//! Draws the lock screen inside the window of the guard. The guard sends all
+//! input, so this process holds nothing whose loss would open the screen.
+
+use std::os::fd::{AsFd as _, FromRawFd as _, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use chrono::{Local, Timelike as _};
+use nix::errno::Errno;
+use nix::poll::{PollFd, PollFlags, poll};
+use nix::unistd::{Uid, User};
+use oneros_core::settings;
+use oneros_draw::Fonts;
+use oneros_ui::clock::{MinuteTimer, day_month, weekday_name};
+use oneros_ui::{Look, Place, due, timeout};
+use oneros_x11::{
+    Area, Result, Wallpaper, WallpaperAtoms, create_window, place, read_layouts, set_layout, upload,
+};
+use x11rb::connection::Connection as _;
+use x11rb::protocol::Event;
+use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::xproto::*;
+use x11rb::rust_connection::RustConnection;
+
+use crate::view::{Deed, Facts, Layout, Request, View};
+use crate::wire::{Input, Wire};
+
+/// Without input, the password goes away, and later the light.
+const REST: Duration = Duration::from_secs(60);
+/// Lets another user log in with LightDM.
+const SWITCHER: &str = "dm-tool";
+
+fn user_name() -> String {
+    let Ok(Some(user)) = User::from_uid(Uid::current()) else {
+        return "Użytkownik".to_owned();
+    };
+    // The full name is the first part, if there is one.
+    let about = user.gecos.to_string_lossy();
+    let full = about.split(',').next().unwrap_or("").trim();
+    if full.is_empty() {
+        user.name
+    } else {
+        full.to_owned()
+    }
+}
+
+fn installed(program: &str) -> bool {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&paths).any(|path| path.join(program).is_file())
+}
+
+fn deeds(preview: bool) -> Vec<Deed> {
+    let can = |deed: &Deed| {
+        preview
+            || match deed {
+                Deed::Sleep | Deed::Off => installed("systemctl"),
+                Deed::SwitchUser => {
+                    installed(SWITCHER) && std::env::var_os("XDG_SEAT_PATH").is_some()
+                }
+            }
+    };
+    Deed::ALL.into_iter().filter(can).collect()
+}
+
+fn carry_out(deed: Deed) {
+    let (program, word) = match deed {
+        Deed::Sleep => ("systemctl", "suspend"),
+        Deed::Off => ("systemctl", "poweroff"),
+        Deed::SwitchUser => (SWITCHER, "switch-to-greeter"),
+    };
+    let mut command = Command::new(program);
+    command.arg(word).stdin(Stdio::null()).stdout(Stdio::null());
+    // It may take long, and the clock goes on meanwhile.
+    std::thread::spawn(move || match command.status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("oneros-lock: {program} {word}: {status}"),
+        Err(error) => eprintln!("oneros-lock: {program}: {error}"),
+    });
+}
+
+struct Face {
+    conn: RustConnection,
+    root: Window,
+    window: Window,
+    gc: Gcontext,
+    size: (u32, u32),
+    fonts: Fonts,
+    view: View,
+    wire: Wire,
+}
+
+/// The first monitor, or everything.
+fn stage(conn: &RustConnection, root: Window, size: (u32, u32)) -> Place {
+    let whole = Place::new(0.0, 0.0, size.0 as f32, size.1 as f32);
+    let monitors = conn.randr_get_monitors(root, true).ok();
+    let Some(monitors) = monitors.and_then(|request| request.reply().ok()) else {
+        return whole;
+    };
+    let primary = monitors.monitors.iter().find(|m| m.primary);
+    primary
+        .or(monitors.monitors.first())
+        .map_or(whole, |monitor| {
+            let (x, y) = (f32::from(monitor.x), f32::from(monitor.y));
+            Place::new(x, y, f32::from(monitor.width), f32::from(monitor.height))
+        })
+}
+
+fn view(conn: &RustConnection, root: Window, size: (u32, u32), facts: Facts) -> Result<View> {
+    let atoms = WallpaperAtoms::new(conn)?.reply()?;
+    let wallpaper = Wallpaper::read(conn, root, &atoms)?;
+    let area = Area {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    };
+    let backdrop = match wallpaper {
+        Some(wallpaper) => wallpaper.below(conn, size, area)?,
+        None => None,
+    };
+    let least = backdrop.as_ref().map(|backdrop| backdrop.least_opacity);
+    let look = Look::new(&settings::appearance("oneros-lock", None), least);
+    let stage = stage(conn, root, size);
+    View::new(1.0, size, stage, look, backdrop, facts).ok_or_else(|| "invalid screen size".into())
+}
+
+pub fn run(cover: Window, preview: bool) -> Result<()> {
+    // SAFETY: the guard starts us with one end of a socket pair as the standard
+    // input, and nothing else in this process uses that.
+    let stream = UnixStream::from(unsafe { OwnedFd::from_raw_fd(0) });
+    let wire = Wire::new(stream)?;
+    let (conn, number) = x11rb::connect(None)?;
+    let root = conn.setup().roots[number].root;
+    let geometry = conn.get_geometry(cover)?.reply()?;
+    let size = (geometry.width.into(), geometry.height.into());
+    let (layouts, layout) = read_layouts(&conn, root)?;
+    // From a third layout, back to one that we can read.
+    set_layout(&conn, layout)?;
+    let facts = Facts {
+        user: user_name(),
+        deeds: deeds(preview),
+        layouts: layouts
+            .into_iter()
+            .map(|(short, name)| Layout { short, name })
+            .collect(),
+        preview,
+    };
+    let mut view = view(&conn, root, size, facts)?;
+    view.layout = layout;
+
+    let window = create_window(&conn, cover, "oneros-lock", EventMask::EXPOSURE, true)?;
+    let area = Area {
+        x: 0,
+        y: 0,
+        width: size.0,
+        height: size.1,
+    };
+    place(&conn, window, area)?;
+    let resized = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+    conn.change_window_attributes(cover, &resized)?;
+    let gc = conn.generate_id()?;
+    conn.create_gc(gc, window, &CreateGCAux::new())?;
+    let mut face = Face {
+        conn,
+        root,
+        window,
+        gc,
+        size,
+        fonts: Fonts::default(),
+        view,
+        wire,
+    };
+    face.watch()
+}
+
+impl Face {
+    fn tick(&mut self, timer: &MinuteTimer) -> Result<()> {
+        let clock = timer.next()?;
+        let now = Local::now();
+        let today = now.date_naive();
+        let date = format!("{}, {}", weekday_name(today), day_month(today));
+        let minute = now.hour() * 60 + now.minute();
+        self.view.set_time(clock.time, date, minute);
+        Ok(())
+    }
+
+    fn watch(&mut self) -> Result<()> {
+        let timer = MinuteTimer::new()?;
+        self.tick(&timer)?;
+        let mut changed = true;
+        let mut shown = false;
+        let mut rest = Some(Instant::now() + REST);
+        loop {
+            while let Some(event) = self.conn.poll_for_event()? {
+                match event {
+                    Event::Expose(e) => {
+                        let area = Area {
+                            x: e.x.into(),
+                            y: e.y.into(),
+                            width: e.width.into(),
+                            height: e.height.into(),
+                        };
+                        upload(&self.conn, self.window, self.gc, self.view.picture(), area)?;
+                    }
+                    Event::ConfigureNotify(e) => {
+                        // The guard starts us again, with the new size.
+                        if (u32::from(e.width), u32::from(e.height)) != self.size {
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if due(&mut rest) && self.view.rest() {
+                changed = true;
+                rest = Some(Instant::now() + REST);
+            }
+            if std::mem::take(&mut changed) {
+                self.show()?;
+                if !shown {
+                    self.conn.map_window(self.window)?;
+                    shown = true;
+                }
+            }
+            self.conn.flush()?;
+            let mut sources = [
+                PollFd::new(self.conn.stream().as_fd(), PollFlags::POLLIN),
+                PollFd::new(self.wire.stream().as_fd(), PollFlags::POLLIN),
+                PollFd::new(timer.as_fd(), PollFlags::POLLIN),
+            ];
+            match poll(&mut sources, timeout([rest])) {
+                Ok(_) | Err(Errno::EINTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+            let [_, wire, clock] = sources.map(|source| source.any() == Some(true));
+            if clock {
+                self.tick(&timer)?;
+                changed = true;
+            }
+            if wire {
+                // The guard has unlocked, or is gone.
+                let Ok(lines) = self.wire.receive() else {
+                    return Ok(());
+                };
+                for line in lines {
+                    if let Some(input) = Input::read(&line) {
+                        changed |= self.take(input)?;
+                    }
+                }
+                rest = Some(Instant::now() + REST);
+            }
+        }
+    }
+
+    /// Returns whether to draw.
+    fn take(&mut self, input: Input) -> Result<bool> {
+        let request = match input {
+            Input::Key(key) => {
+                // A shortcut may have switched it.
+                let layout = read_layouts(&self.conn, self.root)?.1;
+                let switched = std::mem::replace(&mut self.view.layout, layout) != layout;
+                let request = self.view.key(key);
+                if switched {
+                    self.view.refresh();
+                }
+                request
+            }
+            Input::Click(x, y) => self.view.click(x, y),
+            Input::Move(x, y) => return Ok(self.view.point(x, y)),
+            Input::Caps(on) => {
+                self.view.caps = on;
+                Some(Request::Redraw)
+            }
+            Input::Refused => {
+                self.view.refuse();
+                Some(Request::Redraw)
+            }
+        };
+        match request {
+            None => return Ok(false),
+            Some(Request::Redraw) => {}
+            Some(Request::Check) => {
+                let sent = self.wire.send_password(self.view.password());
+                sent.map_err(|_| "the guard does not listen")?;
+            }
+            Some(Request::Layout(at)) => {
+                set_layout(&self.conn, at)?;
+                self.view.layout = read_layouts(&self.conn, self.root)?.1;
+            }
+            Some(Request::Do(deed)) => carry_out(deed),
+        }
+        Ok(true)
+    }
+
+    fn show(&mut self) -> Result<()> {
+        let Place { x, y, w, h } = self.view.draw(&mut self.fonts);
+        let area = Area {
+            x: x.floor() as i32,
+            y: y.floor() as i32,
+            width: w.ceil() as u32 + 1,
+            height: h.ceil() as u32 + 1,
+        };
+        upload(&self.conn, self.window, self.gc, self.view.picture(), area)
+    }
+}
