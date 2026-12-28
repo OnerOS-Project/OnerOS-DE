@@ -20,7 +20,7 @@ use x11rb::rust_connection::RustConnection;
 
 pub use keyboard::{lock_owner, read_layouts, set_layout};
 pub use oneros_draw::Backdrop;
-pub use round::{coverage, inset, round_corners};
+pub use round::{coverage, ignore_input, inset, round_corners};
 pub use wallpaper::{Glass, Wallpaper, WallpaperAtoms};
 
 pub use window::{

@@ -1360,7 +1360,10 @@ impl Preferences {
             (Key::Tab | Key::Right | Key::Down | Key::Home, _) => 0,
             (Key::Left | Key::Up, Some(at)) if at > 0 => at - 1,
             (Key::Left | Key::Up | Key::End, _) => last?,
-            (Key::BackTab | Key::Delete | Key::Function(_) | Key::Command(_), _) => return None,
+            (
+                Key::BackTab | Key::Delete | Key::Function(_) | Key::Command(_) | Key::Adjust(_),
+                _,
+            ) => return None,
         };
         let (control, place) = *list.get(next)?;
         self.focus = Some(control);

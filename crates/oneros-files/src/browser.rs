@@ -1012,7 +1012,7 @@ impl Browser {
                     tab.select(0, false, false);
                 }
             }
-            Key::Left | Key::Right | Key::BackTab | Key::Function(_) => {}
+            Key::Left | Key::Right | Key::BackTab | Key::Function(_) | Key::Adjust(_) => {}
         }
     }
 

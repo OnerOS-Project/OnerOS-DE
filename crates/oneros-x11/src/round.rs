@@ -40,6 +40,19 @@ pub fn inset(row: i32, radius: i32) -> i32 {
         .unwrap_or(0)
 }
 
+/// Let clicks go through a window to what lies below. Does nothing if the server
+/// cannot.
+pub fn ignore_input(conn: &RustConnection, window: Window) -> Result<()> {
+    if conn
+        .extension_information(shape::X11_EXTENSION_NAME)?
+        .is_some()
+    {
+        let (set, order) = (SO::SET, ClipOrdering::UNSORTED);
+        conn.shape_rectangles(set, SK::INPUT, order, window, 0, 0, &[])?;
+    }
+    Ok(())
+}
+
 /// Cut the corners of a window off, so that what lies below shows there. A
 /// radius of 0 gives the whole window back. Does nothing if the server cannot.
 pub fn round_corners(

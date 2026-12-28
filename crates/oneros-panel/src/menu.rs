@@ -511,7 +511,9 @@ impl Menu {
                 }
                 self.filter(apps);
             }
-            Key::BackTab | Key::Delete | Key::Function(_) | Key::Command(_) => return None,
+            Key::BackTab | Key::Delete | Key::Function(_) | Key::Command(_) | Key::Adjust(_) => {
+                return None;
+            }
         }
         // Keep the selection visible.
         self.first = self

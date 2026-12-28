@@ -1,5 +1,6 @@
 //! Windows and popups of the shell, and what is typed into them.
 
+use oneros_core::adjust::Adjust;
 use oneros_draw::Pixmap;
 use oneros_ui::Key;
 use x11rb::connection::Connection as _;
@@ -154,6 +155,7 @@ pub fn read_key(conn: &RustConnection, e: &KeyPressEvent) -> Result<Option<Key>>
         Keysym::Escape => Some(Key::Escape),
         Keysym::BackSpace => Some(Key::Backspace),
         Keysym::Delete => Some(Key::Delete),
+        symbol if let Some(adjust) = Adjust::from_symbol(symbol.raw()) => Some(Key::Adjust(adjust)),
         symbol if (Keysym::F1..=Keysym::F12).contains(&symbol) => {
             Some(Key::Function((symbol.raw() - Keysym::F1.raw()) as u8 + 1))
         }

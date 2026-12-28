@@ -1,5 +1,7 @@
 //! Keys as the shell understands them, after the keyboard layout.
 
+use oneros_core::adjust::Adjust;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Up,
@@ -22,6 +24,8 @@ pub enum Key {
     /// A letter or digit together with Control.
     Command(char),
     Character(char),
+    /// For the volume or a light.
+    Adjust(Adjust),
 }
 
 impl Key {
