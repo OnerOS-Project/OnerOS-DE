@@ -602,6 +602,8 @@ fn windows_snap_to_parts_of_the_screen() {
     s.drag(LEFT, from, (-200, 100));
     let size = |g: Geometry| (g.2, g.3);
     s.wait(size(floating), || size(s.geometry(w)));
+    // Written last. Killed before that, the next one would snap it again.
+    s.wait(Some(0), || s.get(w, "_ONEROS_FLOATING").get(4).copied());
 
     // Turned off, windows can be dropped anywhere.
     let file = std::env::temp_dir().join(format!("oneros-wm-snap-{}", std::process::id()));
