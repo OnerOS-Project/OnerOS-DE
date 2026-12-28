@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use oneros_core::appearance::Saver;
 use oneros_draw::{Backdrop, Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed};
 use oneros_ui::look::{SOFT, TEXT};
@@ -74,6 +75,7 @@ pub struct Facts {
     pub layouts: Vec<Layout>,
     /// The password is known to everyone, and actions do nothing.
     pub preview: bool,
+    pub saver: Saver,
 }
 
 /// What a click or key asks for.
@@ -226,6 +228,19 @@ impl View {
         self.whole = true;
         self.list_open = false;
         (self.hover, self.focus) = (None, None);
+    }
+
+    /// Begin with the screensaver.
+    pub fn sleep(&mut self) {
+        self.turn(Screen::Saver);
+    }
+
+    pub fn saver(&self) -> Saver {
+        self.facts.saver
+    }
+
+    pub fn sleeps(&self) -> bool {
+        self.screen == Screen::Saver
     }
 
     /// Nobody was here for a while. Returns whether to draw.
@@ -535,6 +550,9 @@ impl View {
         let stage = self.stage;
         let painter = &mut self.painter;
         painter.fill(0.0, 0.0, width, height, BLACK);
+        if self.facts.saver != Saver::Clock {
+            return;
+        }
         // Another place each minute, so that nothing burns in.
         let share = |step: u32| (self.minute.wrapping_mul(step) % 97) as f32 / 96.0;
         let x = stage.x + 40.0 + share(37) * (stage.w - 380.0).max(0.0);
@@ -794,6 +812,7 @@ mod tests {
             deeds: Deed::ALL.to_vec(),
             layouts: vec![layout("PL", "Polski"), layout("EN", "Angielski (USA)")],
             preview: false,
+            saver: Saver::Clock,
         };
         let stage = Place::new(0.0, 0.0, size.0 as f32, size.1 as f32);
         let look = Look::new(&Appearance::default(), None);

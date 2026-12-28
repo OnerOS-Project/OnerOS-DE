@@ -2,12 +2,13 @@
 
 `oneros-lock` is a program of its own (D-031) that checks passwords through PAM with `nonstick` (D-032). It works on X11.
 
-**Not done:** locking before sleep, Wayland. **Not tried:** unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
+**Not done:** Wayland. **Not tried:** real sleep, unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
 
 ## Use
 
 - **Super+L**, or "Zablokuj" in the start menu. `oneros-lock` can also be started by hand; it ends with status 0 once unlocked and 1 if it could not lock.
 - **It needs `/etc/pam.d/oneros-lock`.** On NixOS: `security.pam.services.oneros-lock = {};`. Without the file it refuses to lock, because nobody could unlock.
+- `--saver` starts the screensaver, which opens without a password. `--tell` writes `locked` to the standard output once nothing can be seen any more; whoever starts the lock before sleep waits for that.
 - **In a nested session** the shell starts it with `--preview`: the password is `oneros`, shown on the screen, and actions do nothing. The program never decides this from its environment.
 
 ## What it does
@@ -45,6 +46,9 @@ The guard starts the check and unlocks only if it ends with success. If the face
 - The password is overwritten in our memory after each attempt and never logged. `nonstick` frees one copy without overwriting it; that copy goes when the check ends.
 - **Inactivity:** the X server counts it (`IDLETIME` in the SYNC extension) and wakes the window manager once the time is over; nothing polls. The window manager then starts the guard, so until it is needed the lock screen uses no memory. The time is `lock-after` in minutes, 10 by default, `0` for never, and can be set in the settings under "Blokada ekranu". While the active window fills the screen, for example with a film, locking is put off and tried again every minute.
 
+- **Screensaver:** it is the guard without the lock. A key, a click or a movement of more than 8 pixels ends it. If the screen is locked meanwhile, by the longer time, a shortcut or sleep, the second `oneros-lock` sends the first one a message; that one becomes a lock in place, so the desktop never shows in between, and there is no way back without a password. A property on the cover, `_ONEROS_LOCK`, tells which of the two it is. `saver-after` is in minutes, 5 by default and `0` for never; `saver` is `clock`, `black` or `programs`. The last one starts a random program made for XScreenSaver, if any is installed, in a window above the face, with `-root` and `XSCREENSAVER_WINDOW`. It gets no input. Programs that load pictures from the network are left out.
+- **Sleep:** logind announces it over D-Bus (`PrepareForSleep`), and a delay inhibitor makes it wait, 5 seconds by default. A thread in `oneros-session` holds that delay, starts `oneros-lock --tell`, and lets go once it answers or after 4 seconds. It never ends the session, whatever the bus does. Sleep cannot be refused this way: if locking fails, for example because a menu holds the keyboard, the computer sleeps unlocked, the log says so, and it is tried again after waking. `lock-on-sleep = off` turns it off. A nested session does not listen to the computer's logind.
+
 ### PAM
 
 | Crate | Release | Licence | Finding |
@@ -70,7 +74,7 @@ The distribution must install `/etc/pam.d/oneros-lock`; on NixOS that is `securi
 ### Limits of X11
 
 - If the guard itself dies, the screen is open. It stays small for that reason. The session manager could end the session in that case; whether it should is open.
-- A program that holds a grab, such as an open menu or a game, prevents locking. The guard tries again for a moment, then reports the failure. Sleep must not start as if the screen were locked.
+- A program that holds a grab, such as an open menu or a game, prevents locking. The guard tries again for a moment, then reports the failure. Before sleep there is no time for more than that, so this can leave the screen open; see above.
 - Switching to a text console, or ending the X server by a key, passes the lock by if the system allows it.
 - Only the first two keyboard layouts can be used, because the core protocol gives no reliable access to the others.
 - Programs can still ask the server which keys are down.
@@ -85,14 +89,14 @@ The compositor does the guard's work through `ext-session-lock-v1`: it hides eve
 2. PAM: done; still to be tried on a real account.
 3. Lock from the start menu and by a shortcut: done. After inactivity: done.
 4. ~~Keyboard layouts and actions.~~ Done; actions untried on a real computer.
-5. Locking before sleep, once the source of that event is decided.
+5. ~~Locking before sleep, and the screensaver.~~ Done; tried with a stand-in for logind, not with real sleep.
 
 A nested session locks only its own window, so consoles, sleep and closing the lid need a real session.
 
 ## Open points
 
-- How to learn of coming sleep; see [DECISIONS.md](DECISIONS.md).
 - What happens if the guard dies.
 - Switching users needs a display manager, and each does it differently.
 - Default times for the screensaver and the lock.
+- Turning monitors off (DPMS), and sleep after inactivity.
 - Fingerprints and other PAM questions beyond a password.

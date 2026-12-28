@@ -26,7 +26,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-files` | File manager, X11 only so far |
 | `crates/oneros-logs` | Viewer for the logs of the system and the desktop, X11 only so far |
 | `crates/oneros-tasks` | Task manager: applications, processes and resources, X11 only so far |
-| `crates/oneros-lock` | Lock screen, X11 only so far; needs `libpam` |
+| `crates/oneros-lock` | Lock screen and screensaver, X11 only so far; needs `libpam` |
 | `crates/oneros-panel` | Panel, dock and start menu, X11 only so far |
 | `crates/oneros-wallpaper` | Wallpaper and the blurred copy for Glass, X11 only so far |
 | `crates/oneros-x11` | X11 code shared by the shell components |

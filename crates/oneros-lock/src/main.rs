@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 use nix::sys::resource::{Resource, setrlimit};
 
-const USAGE: &str = "usage: oneros-lock [--preview]";
+const USAGE: &str = "usage: oneros-lock [--preview] [--saver | --tell]";
 /// The password in a preview.
 pub const PREVIEW: &str = "oneros";
 
@@ -30,15 +30,23 @@ fn harden() {
 
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
-    let preview = arguments.iter().any(|argument| argument == "--preview");
-    arguments.retain(|argument| argument != "--preview");
+    let mut flag = |name: &str| {
+        let before = arguments.len();
+        arguments.retain(|argument| argument != name);
+        arguments.len() < before
+    };
+    let preview = flag("--preview");
+    // Opens without a password, until it is told to lock.
+    let saver = flag("--saver");
+    // Writes "locked" once the screen is.
+    let tell = flag("--tell");
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     harden();
     let result = match words[..] {
-        [] => guard::run(preview),
+        [] => guard::run(preview, saver, tell),
         // Internal.
         ["face", cover] => match cover.parse() {
-            Ok(cover) => face::run(cover, preview),
+            Ok(cover) => face::run(cover, preview, saver),
             Err(_) => Err(USAGE.into()),
         },
         ["check"] => return check::run(preview),

@@ -58,5 +58,5 @@ Every component gets the process id of the session manager in `ONEROS_SESSION_PI
 
 - No readiness: a Wayland compositor must create its socket before its clients start, so Wayland sessions need this first.
 - A lost display looks like a crash: the window manager is retried for about 3 seconds before the session ends with code 1.
-- No control interface or IPC.
+- No control interface or IPC. It listens to logind for coming sleep, to lock the screen first; see [LOCK-SCREEN.md](LOCK-SCREEN.md).
 - If the session manager itself is killed with SIGKILL, components keep running until the display server ends.

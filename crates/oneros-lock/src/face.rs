@@ -3,14 +3,15 @@
 
 use std::os::fd::{AsFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike as _};
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::unistd::{Uid, User};
-use oneros_core::settings;
+use oneros_core::appearance::Saver;
+use oneros_core::{lock, settings};
 use oneros_draw::Fonts;
 use oneros_ui::clock::{MinuteTimer, day_month, weekday_name};
 use oneros_ui::{Look, Place, due, timeout};
@@ -80,6 +81,13 @@ fn carry_out(deed: Deed) {
     });
 }
 
+/// A program made for XScreenSaver, in a window of its own above ours. Input
+/// still goes to the guard only.
+struct Program {
+    child: Child,
+    window: Window,
+}
+
 struct Face {
     conn: RustConnection,
     root: Window,
@@ -89,6 +97,8 @@ struct Face {
     fonts: Fonts,
     view: View,
     wire: Wire,
+    stage: Place,
+    program: Option<Program>,
 }
 
 /// The first monitor, or everything.
@@ -107,7 +117,12 @@ fn stage(conn: &RustConnection, root: Window, size: (u32, u32)) -> Place {
         })
 }
 
-fn view(conn: &RustConnection, root: Window, size: (u32, u32), facts: Facts) -> Result<View> {
+fn view(
+    conn: &RustConnection,
+    root: Window,
+    size: (u32, u32),
+    mut facts: Facts,
+) -> Result<(View, Place)> {
     let atoms = WallpaperAtoms::new(conn)?.reply()?;
     let wallpaper = Wallpaper::read(conn, root, &atoms)?;
     let area = Area {
@@ -121,12 +136,15 @@ fn view(conn: &RustConnection, root: Window, size: (u32, u32), facts: Facts) -> 
         None => None,
     };
     let least = backdrop.as_ref().map(|backdrop| backdrop.least_opacity);
-    let look = Look::new(&settings::appearance("oneros-lock", None), least);
+    let settings = settings::appearance("oneros-lock", None);
+    facts.saver = settings.saver;
+    let look = Look::new(&settings, least);
     let stage = stage(conn, root, size);
-    View::new(1.0, size, stage, look, backdrop, facts).ok_or_else(|| "invalid screen size".into())
+    let view = View::new(1.0, size, stage, look, backdrop, facts);
+    Ok((view.ok_or("invalid screen size")?, stage))
 }
 
-pub fn run(cover: Window, preview: bool) -> Result<()> {
+pub fn run(cover: Window, preview: bool, saver: bool) -> Result<()> {
     // SAFETY: the guard starts us with one end of a socket pair as the standard
     // input, and nothing else in this process uses that.
     let stream = UnixStream::from(unsafe { OwnedFd::from_raw_fd(0) });
@@ -146,8 +164,12 @@ pub fn run(cover: Window, preview: bool) -> Result<()> {
             .map(|(short, name)| Layout { short, name })
             .collect(),
         preview,
+        saver: Saver::Clock,
     };
-    let mut view = view(&conn, root, size, facts)?;
+    let (mut view, stage) = view(&conn, root, size, facts)?;
+    if saver {
+        view.sleep();
+    }
     view.layout = layout;
 
     let window = create_window(&conn, cover, "oneros-lock", EventMask::EXPOSURE, true)?;
@@ -171,11 +193,66 @@ pub fn run(cover: Window, preview: bool) -> Result<()> {
         fonts: Fonts::default(),
         view,
         wire,
+        stage,
+        program: None,
     };
-    face.watch()
+    let result = face.watch();
+    face.end_program();
+    result
 }
 
 impl Face {
+    /// Programs run only while the screensaver is seen.
+    fn match_program(&mut self) -> Result<()> {
+        if !self.view.sleeps() {
+            self.end_program();
+        } else if self.program.is_none() && self.view.saver() == Saver::Programs {
+            let savers = lock::savers();
+            // Another one each time; the time is random enough for that.
+            let time = Local::now().timestamp_subsec_micros() as usize;
+            let Some(path) = savers.get(time % savers.len().max(1)) else {
+                return Ok(());
+            };
+            let window = self.conn.generate_id()?;
+            let Place { x, y, w, h } = self.stage;
+            let black = CreateWindowAux::new().background_pixel(0);
+            let (depth, kind) = (x11rb::COPY_DEPTH_FROM_PARENT, WindowClass::INPUT_OUTPUT);
+            let (x, y, w, h) = (x as i16, y as i16, w as u16, h as u16);
+            self.conn
+                .create_window(depth, window, self.window, x, y, w, h, 0, kind, 0, &black)?;
+            self.conn.map_window(window)?;
+            // The program looks for it right away.
+            self.conn.get_input_focus()?.reply()?;
+            let child = Command::new(path)
+                .arg("-root")
+                .env("XSCREENSAVER_WINDOW", format!("{window:#x}"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn();
+            match child {
+                Ok(child) => self.program = Some(Program { child, window }),
+                Err(error) => {
+                    eprintln!("oneros-lock: {}: {error}", path.display());
+                    self.conn.destroy_window(window)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn end_program(&mut self) {
+        let Some(mut program) = self.program.take() else {
+            return;
+        };
+        // It may have ended already.
+        program.child.kill().ok();
+        if let Err(error) = program.child.wait() {
+            eprintln!("oneros-lock: {error}");
+        }
+        // If the connection is gone, so is the window.
+        self.conn.destroy_window(program.window).ok();
+    }
+
     fn tick(&mut self, timer: &MinuteTimer) -> Result<()> {
         let clock = timer.next()?;
         let now = Local::now();
@@ -224,6 +301,7 @@ impl Face {
                     self.conn.map_window(self.window)?;
                     shown = true;
                 }
+                self.match_program()?;
             }
             self.conn.flush()?;
             // Sending can also have received events. They wait in the connection,

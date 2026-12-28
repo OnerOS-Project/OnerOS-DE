@@ -6,6 +6,7 @@
 
 mod config;
 mod policy;
+mod sleep;
 mod supervisor;
 
 use std::ffi::OsString;

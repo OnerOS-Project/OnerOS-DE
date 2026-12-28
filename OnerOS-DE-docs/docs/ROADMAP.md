@@ -15,16 +15,28 @@ Tested on x86_64 in nested X11 sessions only.
 | Desktop icons | First version | Moving, renaming, deleting, keyboard |
 | Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
 | Calendar | Works | Editing events, repeated events, other time zones |
-| File manager | Works | No drag and drop, no thumbnails, "Recent" missing |
+| File manager | Works | See the next steps |
+| Task manager | Works | Icons of applications |
 | Log viewer | Works | Searches only the newest 2000 entries |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
-| Lock screen | Works on X11 | Trying a real account; locking after inactivity and before sleep |
+| Lock screen | Works on X11 | Trying a real account and real sleep; turning monitors off |
 | Notifications | Designed | All code |
 | Settings application | Not started | |
 | Wayland session | Prototype W1 only | The compositor and all components |
 | ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |
 | Real hardware | Not tried | A login session, sleep, legacy computers |
 | Packages and installation | Not started | Licence, session entry, PAM file |
+
+## Next steps
+
+Asked for on 2026-12-28, in no agreed order. Nothing of this is started.
+
+- **Icons:** choose the icon theme in the settings; icons from it for files, folders and applications, also in our own applications and the task manager.
+- **Overview:** drag windows to other workspaces, and a shortcut for that.
+- **File manager:** more views (list, grid, tiles, details and others) offered below the button when the pointer rests on it; Glass; pinned places; drives that are not mounted, with a way to mount them; hidden files paler.
+- **Glass in all our applications.**
+- **Default applications:** ours registered with `xdg-open`, and a page in the settings to choose others.
+- **Panel and dock:** hide automatically, always or only when a window comes near.
 
 ## P0 — Foundation requirements
 

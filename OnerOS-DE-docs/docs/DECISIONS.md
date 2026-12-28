@@ -251,6 +251,8 @@ This file records currently agreed project direction. Update it when a decision 
 - Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
 - The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented on X11 as a first version.
 - Applications of our own, such as the file manager and the log viewer, each as a separate process on one shared window layer (`App` in `oneros-ui`, `app` in `oneros-x11`), without a toolkit ([APPLICATIONS.md](APPLICATIONS.md)). Implemented as a first version. A crash then ends one window, at the price of about 14 MB for each.
+- Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. If notifications or a tray need D-Bus as a server, this choice should be looked at again. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
+- The screensaver as a state of the lock screen, not a program of its own ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented as a first version.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 
 ## Open technical questions
@@ -261,8 +263,7 @@ This file records currently agreed project direction. Update it when a decision 
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?
 6. Which components are critical on Wayland? On X11 only the window manager is (D-023).
-7. How does the session learn that the computer is about to sleep, for example when the lid closes, so that it is locked first? logind announces this over D-Bus, which no component uses yet.
-8. Which licence does the project get?
+7. Which licence does the project get?
 
 ## Decision policy
 

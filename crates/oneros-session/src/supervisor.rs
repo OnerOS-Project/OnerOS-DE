@@ -135,6 +135,7 @@ impl Supervisor {
                 self.start(index);
             }
         }
+        crate::sleep::start();
         while !self.finished() {
             self.wait()?;
             self.handle_signals()?;

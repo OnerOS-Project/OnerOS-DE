@@ -1,7 +1,7 @@
 //! The settings: pages at the left, their rows at the right. Every choice
 //! applies at once. This is an ordinary window with a frame.
 
-use oneros_core::appearance::{Appearance, Fit, Frames, Style};
+use oneros_core::appearance::{Appearance, Fit, Frames, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
@@ -105,7 +105,7 @@ impl Page {
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
             Self::Lock => (
                 "Blokada ekranu",
-                "haslo bezczynnosc wygaszacz zablokuj",
+                "haslo bezczynnosc wygaszacz zablokuj uspienie",
                 Icon::Lock,
             ),
             Self::Keys => (
@@ -135,6 +135,10 @@ enum Choice {
     Fit,
     Switcher,
     LockAfter,
+    SaverAfter,
+    Saver,
+    /// The same, with programs installed.
+    AnySaver,
 }
 
 /// Minutes until the screen is locked.
@@ -148,7 +152,9 @@ impl Choice {
             Self::Frames => &["Duża", "Mała", "Brak"],
             Self::Fit => &["Wypełnij", "Zmieść"],
             Self::Switcher => &["Ten obszar", "Wszystkie obszary"],
-            Self::LockAfter => &["Nigdy", "5 min", "10 min", "30 min"],
+            Self::LockAfter | Self::SaverAfter => &["Nigdy", "5 min", "10 min", "30 min"],
+            Self::Saver => &["Zegar", "Czarny ekran"],
+            Self::AnySaver => &["Zegar", "Czarny ekran", "Programy"],
         }
     }
 
@@ -159,10 +165,20 @@ impl Choice {
             Self::Fit => usize::from(look.fit == Fit::Fit),
             Self::Switcher => usize::from(look.switch_everywhere),
             // Another number can only come from the file. None is then marked.
-            Self::LockAfter => LOCK_AFTER
-                .iter()
-                .position(|minutes| *minutes == look.lock_after)
-                .unwrap_or(LOCK_AFTER.len()),
+            Self::LockAfter | Self::SaverAfter => {
+                let chosen = if self == Self::LockAfter {
+                    look.lock_after
+                } else {
+                    look.saver_after
+                };
+                let mut all = LOCK_AFTER.iter();
+                all.position(|minutes| *minutes == chosen)
+                    .unwrap_or(LOCK_AFTER.len())
+            }
+            Self::Saver | Self::AnySaver => {
+                let mut all = Saver::ALL.iter();
+                all.position(|saver| *saver == look.saver).unwrap_or(0)
+            }
         }
     }
 
@@ -173,6 +189,8 @@ impl Choice {
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
             Self::Switcher => look.switch_everywhere = option == 1,
             Self::LockAfter => look.lock_after = LOCK_AFTER[option],
+            Self::SaverAfter => look.saver_after = LOCK_AFTER[option],
+            Self::Saver | Self::AnySaver => look.saver = Saver::ALL[option],
         }
     }
 
@@ -180,7 +198,8 @@ impl Choice {
     fn width(self) -> f32 {
         match self {
             Self::Switcher => 132.0,
-            Self::LockAfter => 64.0,
+            Self::LockAfter | Self::SaverAfter => 64.0,
+            Self::Saver | Self::AnySaver => 104.0,
             _ => 84.0,
         }
     }
@@ -189,6 +208,7 @@ impl Choice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Switch {
     Animations,
+    LockOnSleep,
     Snapping,
     Muted,
     Wifi,
@@ -406,13 +426,31 @@ impl Preferences {
                 vec![group(None, vec![volume, muted])]
             }
             Page::Lock => {
-                let after = Row::Options("Zablokuj po", "", Choice::LockAfter);
+                let after = Row::Options(
+                    "Zablokuj po",
+                    "Bez ruchu myszą i klawiszy",
+                    Choice::LockAfter,
+                );
                 let now = Row::Keys("Zablokuj teraz", &["Win", "L"]);
-                let mut rows = vec![after, now];
+                let sleep = Row::Switch("Zablokuj przed uśpieniem", "", Switch::LockOnSleep);
+                let mut rows = vec![after, sleep, now];
                 if let Err(problem) = oneros_core::lock::command() {
                     rows.push(Row::Fact("Nie działa", problem));
                 }
-                vec![group(Some("Bez ruchu myszą i klawiszy"), rows)]
+                let kind = if oneros_core::lock::savers().is_empty() {
+                    Choice::Saver
+                } else {
+                    Choice::AnySaver
+                };
+                let hint = "Bez ruchu myszą i klawiszy. Sam wygaszacz nie pyta o hasło.";
+                let saver = vec![
+                    Row::Options("Włącz po", hint, Choice::SaverAfter),
+                    Row::Options("Pokazuje", "", kind),
+                ];
+                vec![
+                    group(Some("Blokada"), rows),
+                    group(Some("Wygaszacz"), saver),
+                ]
             }
             Page::Keys => vec![
                 group(
@@ -611,6 +649,9 @@ impl Preferences {
             Control::Option(choice, option) => choice.choose(&mut self.appearance, option),
             Control::Switch(Switch::Animations) => {
                 self.appearance.animations = !self.appearance.animations;
+            }
+            Control::Switch(Switch::LockOnSleep) => {
+                self.appearance.lock_on_sleep = !self.appearance.lock_on_sleep;
             }
             Control::Switch(Switch::Snapping) => {
                 self.appearance.snapping = !self.appearance.snapping;
@@ -969,6 +1010,7 @@ impl Preferences {
             Control::Switch(switch) => {
                 let on = match switch {
                     Switch::Animations => self.appearance.animations,
+                    Switch::LockOnSleep => self.appearance.lock_on_sleep,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),

@@ -44,6 +44,8 @@ impl Fixture {
             command.env(name, self.dir.join("home"));
         }
         command
+            // Sleep of the computer that runs the tests is not theirs.
+            .env("ONEROS_NESTED", "1")
             .current_dir(&self.dir)
             .args(["--log-dir", "logs", "session.conf"])
             .stderr(Stdio::piped());

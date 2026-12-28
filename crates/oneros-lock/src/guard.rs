@@ -13,9 +13,11 @@ use nix::poll::{PollFd, PollFlags, poll};
 use oneros_ui::{due, timeout};
 use oneros_x11::{Result, grab, lock_owner, read_key, set_class};
 use x11rb::connection::Connection as _;
+use x11rb::errors::ReplyError;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 use crate::wire::{Input, Wire};
 
@@ -28,6 +30,8 @@ const RETRY: Duration = Duration::from_millis(50);
 const HEALTHY: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(500);
 const MOST_FAILURES: u32 = 5;
+/// A nudge of the table does not end the screensaver.
+const SLACK: i32 = 8;
 const LONGEST_CHECK: Duration = Duration::from_secs(60);
 
 struct Face {
@@ -47,6 +51,13 @@ struct Guard {
     root: Window,
     cover: Window,
     preview: bool,
+    /// Anyone may open it. Never set again once it is off.
+    saver: bool,
+    /// Where the pointer was when the screensaver started.
+    pointer: (i16, i16),
+    /// Someone has ended the screensaver.
+    awake: bool,
+    atom: Atom,
     face: Option<Face>,
     check: Option<Check>,
     failures: u32,
@@ -76,13 +87,67 @@ fn end(mut child: Child) {
     }
 }
 
-pub fn run(preview: bool) -> Result<()> {
-    if !preview && let Some(problem) = oneros_core::lock::missing_service() {
+/// Marks a window of ours as one that holds the screen locked.
+fn mark(conn: &RustConnection, cover: Window, atom: Atom) -> Result<()> {
+    let kind = AtomEnum::CARDINAL;
+    conn.change_property32(PropMode::REPLACE, cover, atom, kind, &[1])?;
+    conn.flush()?;
+    Ok(())
+}
+
+/// Another one covers the screen. Make sure that it is locked. Returns whether
+/// it is; the other one may also have ended just now.
+fn hand_over(conn: &RustConnection, atom: Atom) -> Result<bool> {
+    let owner = conn.get_selection_owner(atom)?.reply()?.owner;
+    let message = ClientMessageEvent::new(32, owner, atom, [0; 5]);
+    conn.send_event(false, owner, EventMask::NO_EVENT, message)?;
+    let started = Instant::now();
+    while started.elapsed() < PATIENCE {
+        let marked = conn.get_property(false, owner, atom, AtomEnum::CARDINAL, 0, 1)?;
+        match marked.reply() {
+            Ok(marked) if marked.value_len > 0 => return Ok(true),
+            Ok(_) => {}
+            Err(ReplyError::X11Error(_)) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+        std::thread::sleep(RETRY);
+    }
+    Err("the screensaver does not lock; the screen is NOT locked".into())
+}
+
+/// For whoever started us and waits.
+fn report(tell: bool) {
+    if tell {
+        let mut output = std::io::stdout();
+        if let Err(error) = writeln!(output, "locked").and_then(|()| output.flush()) {
+            eprintln!("oneros-lock: cannot tell that the screen is locked: {error}");
+        }
+    }
+}
+
+pub fn run(preview: bool, saver: bool, tell: bool) -> Result<()> {
+    if !preview
+        && !saver
+        && let Some(problem) = oneros_core::lock::missing_service()
+    {
         return Err(problem.into());
     }
     let (conn, number) = x11rb::connect(None)?;
-    if lock_owner(&conn, None)? {
-        eprintln!("oneros-lock: the screen is locked already");
+    let atom = conn.intern_atom(false, b"_ONEROS_LOCK")?.reply()?.atom;
+    let taken = || -> Result<bool> {
+        if !lock_owner(&conn, None)? {
+            return Ok(false);
+        }
+        if saver {
+            return Ok(true);
+        }
+        let locked = hand_over(&conn, atom)?;
+        if locked {
+            report(tell);
+        }
+        Ok(locked)
+    };
+    if taken()? {
         return Ok(());
     }
     let screen = &conn.setup().roots[number];
@@ -110,6 +175,10 @@ pub fn run(preview: bool) -> Result<()> {
 
     let started = Instant::now();
     while !grab(&conn, cover, false)? {
+        // Another one was faster, and holds the keyboard.
+        if taken()? {
+            return Ok(());
+        }
         if started.elapsed() > PATIENCE {
             // The cover goes with the connection.
             return Err("another program holds the keyboard; the screen is NOT locked".into());
@@ -120,11 +189,22 @@ pub fn run(preview: bool) -> Result<()> {
     if !lock_owner(&conn, Some(cover))? {
         return Err("another program locks the screen".into());
     }
+    if !saver {
+        // The cover is there once the server has answered.
+        mark(&conn, cover, atom)?;
+        conn.get_input_focus()?.reply()?;
+        report(tell);
+    }
+    let pointer = conn.query_pointer(root)?.reply()?;
     let mut guard = Guard {
         conn,
         root,
         cover,
         preview,
+        saver,
+        pointer: (pointer.root_x, pointer.root_y),
+        awake: false,
+        atom,
         face: None,
         check: None,
         failures: 0,
@@ -146,6 +226,9 @@ impl Guard {
         loop {
             while let Some(event) = self.conn.poll_for_event()? {
                 self.handle(&event)?;
+            }
+            if self.awake {
+                return Ok(());
             }
             if due(&mut self.restart)
                 && let Err(error) = self.start_face()
@@ -191,7 +274,33 @@ impl Guard {
         }
     }
 
+    /// Whether this ends the screensaver.
+    fn wakes(&self, event: &Event) -> bool {
+        match event {
+            Event::KeyPress(_) | Event::ButtonPress(_) => true,
+            Event::MotionNotify(e) => {
+                let far = |a: i16, b: i16| (i32::from(a) - i32::from(b)).abs() > SLACK;
+                far(e.root_x, self.pointer.0) || far(e.root_y, self.pointer.1)
+            }
+            _ => false,
+        }
+    }
+
     fn handle(&mut self, event: &Event) -> Result<()> {
+        if self.saver {
+            match event {
+                // Any program may ask for this; it only makes us stricter.
+                Event::ClientMessage(e) if e.type_ == self.atom => {
+                    (self.saver, self.awake) = (false, false);
+                    mark(&self.conn, self.cover, self.atom)?;
+                }
+                Event::ConfigureNotify(_) | Event::VisibilityNotify(_) => {}
+                event => {
+                    self.awake |= self.wakes(event);
+                    return Ok(());
+                }
+            }
+        }
         match event {
             Event::KeyPress(e) => {
                 // Typing also brings back a face that keeps failing.
@@ -231,7 +340,11 @@ impl Guard {
 
     fn start_face(&mut self) -> Result<()> {
         let (ours, theirs) = UnixStream::pair()?;
-        let child = role(self.preview, &["face", &self.cover.to_string()])
+        let mut command = role(self.preview, &["face", &self.cover.to_string()]);
+        if self.saver {
+            command.arg("--saver");
+        }
+        let child = command
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .spawn()?;

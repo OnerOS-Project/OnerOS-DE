@@ -130,7 +130,9 @@ pub struct Wm {
     cutouts: Cutouts,
     popups: Popups,
     launcher: Launcher,
+    /// Until the screen is locked, and until the screensaver starts.
     idle: Idle,
+    saver: Idle,
     /// Something moved, so the corners need another look, now and once more.
     moved: bool,
     settled_at: Option<Instant>,
@@ -239,6 +241,7 @@ impl Wm {
         keys.grab(&conn, root)?;
         let cutouts = Cutouts::new(&conn, screen)?;
         let idle = Idle::new(&conn, look.lock_after)?;
+        let saver = Idle::new(&conn, look.saver_after)?;
         let mut wm = Self {
             scene: Scene::new(&conn, &conn.setup().roots[screen])?,
             offering: None,
@@ -259,6 +262,7 @@ impl Wm {
             popups: Popups::default(),
             launcher: Launcher::default(),
             idle,
+            saver,
             moved: false,
             settled_at: None,
             last_look: false,
@@ -305,6 +309,10 @@ impl Wm {
                 && self.idle.lasts(&self.conn)?
             {
                 self.nobody_there();
+            }
+            let again = self.saver.again.take_if(|at| *at <= Instant::now());
+            if again.is_some() && self.saver.lasts(&self.conn)? {
+                self.start_saver();
             }
             self.sync()?;
             self.cutouts.update(&self.conn)?;
@@ -353,6 +361,7 @@ impl Wm {
     /// while a transparent window is changing, or a full screen puts off locking.
     fn wait(&self) -> Result<()> {
         let ours = self.settled_at.into_iter().chain(self.idle.again);
+        let ours = ours.chain(self.saver.again);
         let due = self.cutouts.due().into_iter().chain(ours).min();
         let timeout = due.map_or(PollTimeout::NONE, |due| {
             // Rounded up, or we would wake just before the time.
@@ -373,13 +382,27 @@ impl Wm {
         }
     }
 
+    fn watches(&self) -> bool {
+        let active = self.desktop.active().and_then(|w| self.desktop.window(w));
+        active.is_some_and(|window| window.fullscreen)
+    }
+
     /// Lock, but not in the middle of a film.
     fn nobody_there(&mut self) {
-        let active = self.desktop.active().and_then(|w| self.desktop.window(w));
-        if active.is_some_and(|window| window.fullscreen) {
+        if self.watches() {
             self.idle.put_off();
         } else {
             self.lock_screen();
+        }
+    }
+
+    fn start_saver(&mut self) {
+        if self.watches() {
+            return self.saver.put_off();
+        }
+        match oneros_core::lock::saver_command() {
+            Ok(words) => self.launcher.run(&words),
+            Err(problem) => eprintln!("oneros-wm: no screensaver: {problem}"),
         }
     }
 
@@ -836,6 +859,7 @@ impl Wm {
     fn handle(&mut self, event: Event) -> Result<()> {
         match event {
             Event::SyncAlarmNotify(e) if self.idle.is_ours(e.alarm) => self.nobody_there(),
+            Event::SyncAlarmNotify(e) if self.saver.is_ours(e.alarm) => self.start_saver(),
             Event::MapRequest(e) => {
                 if self.clients.iter().any(|c| c.window == e.window) {
                     // How applications ask to leave the minimized state.
@@ -1063,6 +1087,7 @@ impl Wm {
             self.switch_everywhere = look.switch_everywhere;
             self.snapping = look.snapping;
             self.idle.set(&self.conn, look.lock_after)?;
+            self.saver.set(&self.conn, look.saver_after)?;
             for client in &mut self.clients {
                 // Drawn again at the next synchronisation.
                 client.look = None;

@@ -73,6 +73,29 @@ pub enum Frames {
     None,
 }
 
+/// What the screensaver shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Saver {
+    /// A dim clock that moves.
+    #[default]
+    Clock,
+    Black,
+    /// One of the installed programs made for XScreenSaver.
+    Programs,
+}
+
+impl Saver {
+    pub const ALL: [Self; 3] = [Self::Clock, Self::Black, Self::Programs];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Clock => "clock",
+            Self::Black => "black",
+            Self::Programs => "programs",
+        }
+    }
+}
+
 /// Minutes.
 const LONGEST_LOCK: u8 = 240;
 
@@ -99,6 +122,10 @@ pub struct Appearance {
     pub animations: bool,
     /// Minutes without input until the screen is locked. Zero for never.
     pub lock_after: u8,
+    pub lock_on_sleep: bool,
+    /// Minutes without input until the screensaver starts. Zero for never.
+    pub saver_after: u8,
+    pub saver: Saver,
 }
 
 impl Default for Appearance {
@@ -116,6 +143,9 @@ impl Default for Appearance {
             do_not_disturb: false,
             animations: true,
             lock_after: 10,
+            lock_on_sleep: true,
+            saver_after: 5,
+            saver: Saver::Clock,
         }
     }
 }
@@ -198,22 +228,35 @@ impl Appearance {
                         _ => return Err(error("switcher is workspace or all".to_owned())),
                     };
                 }
-                "lock-after" => {
-                    appearance.lock_after = value
+                "lock-after" | "saver-after" => {
+                    let minutes = value
                         .parse()
                         .ok()
                         .filter(|minutes| *minutes <= LONGEST_LOCK)
                         .ok_or_else(|| {
-                            error(format!("lock-after is a number from 0 to {LONGEST_LOCK}"))
+                            error(format!("{key} is a number from 0 to {LONGEST_LOCK}"))
                         })?;
+                    if key == "lock-after" {
+                        appearance.lock_after = minutes;
+                    } else {
+                        appearance.saver_after = minutes;
+                    }
                 }
-                "snapping" | "night-light" | "do-not-disturb" | "animations" => {
+                "saver" => {
+                    appearance.saver =
+                        Saver::ALL
+                            .into_iter()
+                            .find(|saver| saver.name() == value)
+                            .ok_or_else(|| error("saver is clock, black or programs".to_owned()))?;
+                }
+                "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
                         _ => return Err(error(format!("{key} is on or off"))),
                     };
                     match key {
+                        "lock-on-sleep" => appearance.lock_on_sleep = on,
                         "snapping" => appearance.snapping = on,
                         "night-light" => appearance.night_light = on,
                         "do-not-disturb" => appearance.do_not_disturb = on,
@@ -259,6 +302,8 @@ impl Appearance {
             ),
             ("glass", self.glass.to_string()),
             ("lock-after", self.lock_after.to_string()),
+            ("saver-after", self.saver_after.to_string()),
+            ("saver", self.saver.name().to_owned()),
             ("wallpaper", self.wallpaper.clone()),
             (
                 "fit",
@@ -288,6 +333,7 @@ impl Appearance {
             ),
         ];
         for (name, on) in [
+            ("lock-on-sleep", self.lock_on_sleep),
             ("snapping", self.snapping),
             ("night-light", self.night_light),
             ("do-not-disturb", self.do_not_disturb),
@@ -371,6 +417,9 @@ mod tests {
             ("snapping = 1", 1),
             ("lock-after = 241", 1),
             ("lock-after = never", 1),
+            ("saver-after = 241", 1),
+            ("saver = fish", 1),
+            ("lock-on-sleep = 1", 1),
             ("night-light = yes", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),
@@ -432,6 +481,9 @@ mod tests {
         look.frames = Frames::Small;
         look.switch_everywhere = true;
         look.snapping = false;
+        look.lock_on_sleep = false;
+        look.saver_after = 30;
+        look.saver = Saver::Programs;
         look.night_light = true;
         look.do_not_disturb = true;
         look.animations = false;

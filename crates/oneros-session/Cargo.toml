@@ -10,11 +10,13 @@ workspace = true
 
 [dependencies]
 oneros-core.workspace = true
+# D-Bus in pure Rust and without a runtime, to hear of coming sleep.
+rustbus = "0.19"
 
 # Wrappers for signalfd, poll and process groups, which std does not offer.
 [dependencies.nix]
 workspace = true
-features = ["poll", "process", "signal"]
+features = ["fs", "poll", "process", "signal"]
 
 [dev-dependencies.nix]
 workspace = true
