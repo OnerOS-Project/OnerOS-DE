@@ -8,6 +8,7 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps};
+use crate::leave::Group;
 use crate::menu::Action;
 use crate::preferences::Page;
 use crate::search::Found;
@@ -62,9 +63,10 @@ const fn page(page: Page) -> Setting {
     (name, words, icon, Action::Settings(page))
 }
 
-const SETTINGS: [Setting; 10] = [
+const SETTINGS: [Setting; 16] = [
     page(Page::Look),
     page(Page::Wallpaper),
+    page(Page::Icons),
     page(Page::Windows),
     page(Page::Displays),
     page(Page::Network),
@@ -77,6 +79,36 @@ const SETTINGS: [Setting; 10] = [
         "szybkie akcje zrzut ekranu kalendarz bateria",
         Icon::Settings,
         Action::OpenQuick,
+    ),
+    (
+        "Zablokuj ekran",
+        "blokada haslo lock",
+        Icon::Lock,
+        Action::Lock,
+    ),
+    (
+        "Opcje zasilania",
+        "wylacz komputer uspij uruchom ponownie restart zamknij power",
+        Icon::Power,
+        Action::Leave(Group::Power),
+    ),
+    (
+        "Wyloguj",
+        "konto sesja przelacz uzytkownika logout",
+        Icon::LogOut,
+        Action::Leave(Group::Account),
+    ),
+    (
+        "Odśwież sesję",
+        "pulpit panel dok restart przeladuj",
+        Icon::Restart,
+        Action::RefreshSession,
+    ),
+    (
+        "Zrzut ekranu",
+        "screenshot zdjecie obraz",
+        Icon::Picture,
+        Action::Screenshot,
     ),
 ];
 
@@ -442,7 +474,10 @@ impl Finder {
         let place = |finder: &Self| match item {
             Item::File(at) => oneros_core::folders::short(&finder.files[at].path),
             Item::App(at) => format!("Aplikacje/{}", apps[at].entry.name),
-            Item::Setting(at) => format!("Ustawienia/{}", SETTINGS[at].0),
+            Item::Setting(at) if matches!(SETTINGS[at].3, Action::Settings(_)) => {
+                format!("Ustawienia/{}", SETTINGS[at].0)
+            }
+            Item::Setting(at) => SETTINGS[at].0.to_owned(),
         };
         let place = place(self).replace('/', "  ›  ");
         let known = self.preview.as_ref();

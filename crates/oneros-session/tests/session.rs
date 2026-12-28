@@ -149,6 +149,45 @@ fn killed_component_is_restarted_and_others_are_left_alone() {
 }
 
 #[test]
+fn the_shell_restarts_on_request_and_applications_stay() {
+    // One ends when asked, one hangs, one is an application.
+    let fixture = Fixture::new(
+        "renew",
+        &[
+            ("wm", "critical = true", "echo $$ >> wm.pid; exec sleep 60"),
+            (
+                "panel",
+                "",
+                "trap '' TERM; echo $$ >> panel.pid; while :; do sleep 0.1; done",
+            ),
+            (
+                "app",
+                "restart = false",
+                "echo $$ >> app.pid; exec sleep 60",
+            ),
+        ],
+    );
+    let session = fixture.spawn();
+    for file in ["wm.pid", "panel.pid", "app.pid"] {
+        fixture.wait_for(file);
+    }
+    send(&session, Signal::SIGUSR1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let starts = |file: &str| fixture.read(file).lines().count();
+    while starts("wm.pid") + starts("panel.pid") < 4 {
+        assert!(Instant::now() < deadline, "not restarted");
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(starts("app.pid"), 1);
+    assert!(!is_gone(pid(&fixture.read("app.pid"))));
+    send(&session, Signal::SIGTERM);
+    // During a stop it means nothing.
+    send(&session, Signal::SIGUSR1);
+    let (code, log) = finish(session);
+    assert_eq!(code, Some(0), "{log}");
+}
+
+#[test]
 fn restarts_are_bounded_and_ordinary_components_are_given_up() {
     let f = Fixture::new(
         "bounded",

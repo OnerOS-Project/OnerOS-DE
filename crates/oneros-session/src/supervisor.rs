@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use nix::sys::signal::{SigSet, Signal, killpg};
+use nix::sys::signal::{SigSet, Signal, kill, killpg};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
@@ -24,6 +24,8 @@ use crate::config::Component;
 use crate::policy::{LIMIT, RestartPolicy};
 
 const OWN_LOG: &str = "oneros-session";
+/// The same while it is restarted on request, perhaps because it hangs.
+const PATIENCE: Duration = Duration::from_secs(1);
 /// Time a component gets to react to SIGTERM before SIGKILL.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -37,6 +39,8 @@ struct Supervised {
     spec: Component,
     state: State,
     policy: RestartPolicy,
+    /// It is asked to end and will be started again. When to stop asking.
+    renewed: Option<Instant>,
 }
 
 impl Supervised {
@@ -85,6 +89,7 @@ impl Supervisor {
             Signal::SIGTERM,
             Signal::SIGINT,
             Signal::SIGHUP,
+            Signal::SIGUSR1,
         ]
         .into_iter()
         .collect();
@@ -113,6 +118,7 @@ impl Supervisor {
                     spec,
                     state: State::Stopped,
                     policy: RestartPolicy::default(),
+                    renewed: None,
                 })
                 .collect(),
             phase: Phase::Running,
@@ -248,8 +254,12 @@ impl Supervisor {
         }
         let (name, critical) = (name.clone(), spec.critical);
         self.components[index].state = State::Stopped;
+        let renewed = self.components[index].renewed.take().is_some();
         if matches!(self.phase, Phase::Stopping { .. }) {
             return;
+        }
+        if renewed {
+            return self.start(index);
         }
         if !status.success() {
             self.failed(index);
@@ -267,7 +277,8 @@ impl Supervisor {
             Phase::Stopping { kill_at, .. } => kill_at,
             Phase::Running => None,
         };
-        let timeout = match restarts.chain(kill).min() {
+        let renewed = self.components.iter().filter_map(|c| c.renewed);
+        let timeout = match restarts.chain(kill).chain(renewed).min() {
             None => PollTimeout::NONE,
             Some(deadline) => {
                 // Rounded up, so that the deadline has passed when we wake.
@@ -289,6 +300,8 @@ impl Supervisor {
             match Signal::try_from(number) {
                 // Several children can share one SIGCHLD; `reap` checks them all.
                 Ok(Signal::SIGCHLD) => {}
+                // Must never end a session, however late it comes.
+                Ok(Signal::SIGUSR1) => self.renew(),
                 Ok(signal) if matches!(self.phase, Phase::Running) => {
                     self.stop(format_args!("received {signal}"));
                 }
@@ -336,6 +349,17 @@ impl Supervisor {
             self.log("some components ignored SIGTERM, killing them");
             self.kill_stage();
         }
+        for component in &mut self.components {
+            if component.renewed.take_if(|at| now >= *at).is_some()
+                && let Some(child) = component.child()
+            {
+                // Only itself: what it started is not to blame.
+                if let Err(error) = child.kill() {
+                    eprintln!("oneros-session: cannot kill: {error}");
+                }
+                component.renewed = Some(now + GRACE);
+            }
+        }
         for index in 0..self.components.len() {
             if let State::Waiting { restart_at } = self.components[index].state
                 && now >= restart_at
@@ -345,12 +369,43 @@ impl Supervisor {
         }
     }
 
+    /// Restart the shell without closing applications: every component that is
+    /// kept running, also those that were given up.
+    fn renew(&mut self) {
+        if matches!(self.phase, Phase::Stopping { .. }) {
+            return;
+        }
+        self.log("restarting the shell on request");
+        let mut idle = Vec::new();
+        for (index, component) in self.components.iter_mut().enumerate() {
+            if !component.spec.restart {
+                continue;
+            }
+            component.policy = RestartPolicy::default();
+            match &mut component.state {
+                State::Running(child) => {
+                    let pid = Pid::from_raw(child.id().cast_signed());
+                    // Not the group, or applications without one would close.
+                    if let Err(error) = kill(pid, Signal::SIGTERM) {
+                        eprintln!("oneros-session: cannot stop {pid}: {error}");
+                    }
+                    component.renewed.get_or_insert(Instant::now() + PATIENCE);
+                }
+                _ => idle.push(index),
+            }
+        }
+        for index in idle {
+            self.start(index);
+        }
+    }
+
     fn stop(&mut self, reason: impl std::fmt::Display) {
         if matches!(self.phase, Phase::Stopping { .. }) {
             return;
         }
         self.log(format_args!("stopping: {reason}"));
         for component in &mut self.components {
+            component.renewed = None;
             if matches!(component.state, State::Waiting { .. }) {
                 component.state = State::Stopped;
             }

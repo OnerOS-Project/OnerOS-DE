@@ -65,6 +65,10 @@ pub enum Action {
     /// Take over what was chosen about the look.
     ApplyLook,
     LogOut,
+    /// Restart the shell. Applications stay open.
+    RefreshSession,
+    /// Open the start menu with this list.
+    Leave(Group),
     Redraw,
     /// The text in Finder changed.
     Find,
@@ -341,6 +345,11 @@ impl Menu {
             Reply::Nothing => return None,
         }
         Some(Action::Redraw)
+    }
+
+    /// Open the list for power or for the account.
+    pub fn ask_to_leave(&mut self, group: Group) {
+        self.leave = Some(Leave::new(group, self.abilities));
     }
 
     pub fn click(&mut self, x: i16, y: i16, apps: &Apps) -> Option<Action> {

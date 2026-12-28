@@ -23,6 +23,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-wm` | X11 window manager |
 | `crates/oneros-draw` | Drawing for shell components |
 | `crates/oneros-icons` | Icons of the installed themes, for the shell and applications |
+| `crates/oneros-rescue` | The shortcut that restarts a shell that hangs |
 | `crates/oneros-ui` | Colours, keys, timers and controls for shell components |
 | `crates/oneros-files` | File manager, X11 only so far |
 | `crates/oneros-logs` | Viewer for the logs of the system and the desktop, X11 only so far |

@@ -48,8 +48,8 @@ pub struct Context {
 }
 
 /// The menu of the desktop. `terminal` is the index of the terminal
-/// application. `can_quit` adds the way out of a session that runs in a window.
-pub fn desktop(terminal: Option<usize>, can_quit: bool) -> Vec<Vec<Entry>> {
+/// application. `can_refresh` adds a restart of the shell, `can_quit` the way out of a session that runs in a window.
+pub fn desktop(terminal: Option<usize>, can_refresh: bool, can_quit: bool) -> Vec<Vec<Entry>> {
     let terminal =
         terminal.map(|index| Entry::new("Otwórz terminal", Icon::Terminal, Action::Start(index)));
     let personal = Entry::new(
@@ -57,13 +57,18 @@ pub fn desktop(terminal: Option<usize>, can_quit: bool) -> Vec<Vec<Entry>> {
         Icon::Palette,
         Action::Settings(Page::Look),
     );
+    let refresh = can_refresh.then(|| {
+        let icon = Icon::Restart;
+        Entry::new("Odśwież sesję", icon, Action::RefreshSession)
+    });
     let quit = can_quit.then(|| Entry::new("Quit", Icon::Close, Action::LogOut));
     vec![
         vec![
             Entry::new("Nowy plik", Icon::NewFile, Action::Create(Kind::File)),
             Entry::new("Nowy folder", Icon::NewFolder, Action::Create(Kind::Folder)),
         ],
-        terminal.into_iter().chain([personal]).chain(quit).collect(),
+        terminal.into_iter().chain([personal]).collect(),
+        refresh.into_iter().chain(quit).collect(),
     ]
 }
 
@@ -275,14 +280,15 @@ mod tests {
     #[test]
     fn offers_what_is_possible() {
         let create = [Action::Create(Kind::File), Action::Create(Kind::Folder)];
-        let nested = Context::new(1.0, desktop(Some(4), true)).unwrap();
+        let nested = Context::new(1.0, desktop(Some(4), true, true)).unwrap();
         let rest = [
             Action::Start(4),
             Action::Settings(Page::Look),
+            Action::RefreshSession,
             Action::LogOut,
         ];
         assert_eq!(actions(&nested), [&create[..], &rest].concat());
-        let real = Context::new(1.0, desktop(None, false)).unwrap();
+        let real = Context::new(1.0, desktop(None, false, false)).unwrap();
         assert_eq!(
             actions(&real),
             [&create[..], &[Action::Settings(Page::Look)]].concat()
@@ -291,7 +297,7 @@ mod tests {
 
     #[test]
     fn clicks_reach_the_entries_but_not_the_separator() {
-        let menu = Context::new(2.0, desktop(Some(4), true)).unwrap();
+        let menu = Context::new(2.0, desktop(Some(4), true, true)).unwrap();
         for entry in &menu.entries {
             let y = ((entry.top + ROW / 2.0) * 2.0) as i16;
             assert_eq!(menu.click(40, y), Some(entry.action));
@@ -303,7 +309,7 @@ mod tests {
 
     #[test]
     fn works_with_the_keyboard() {
-        let mut menu = Context::new(2.0, desktop(Some(0), true)).unwrap();
+        let mut menu = Context::new(2.0, desktop(Some(0), true, true)).unwrap();
         assert_eq!(menu.key(Key::Enter), None);
         assert_eq!(menu.key(Key::Up), Some(Action::Redraw));
         assert_eq!(menu.key(Key::Enter), Some(Action::LogOut));

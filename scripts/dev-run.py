@@ -95,6 +95,25 @@ def self_test(proc, children, how):
     time.sleep(0.5)  # Its new picture closes an open menu.
     print("PASS  a killed wallpaper is restarted")
 
+    def rescue():
+        return component("oneros-rescue")
+    wait_for(rescue)
+    time.sleep(0.3)
+    # Both hang, and may never answer again.
+    hung = [window_manager(), component("oneros-panel")]
+    for pid in hung:
+        os.kill(pid, signal.SIGSTOP)
+    nested.t_keyboard(keys="ctrl+alt+shift+end")
+
+    def new_shell():
+        now = [window_manager(), component("oneros-panel")]
+        return None not in now and not set(now) & set(hung)
+    wait_for(new_shell)
+    time.sleep(0.5)
+    wait_for(same_terminal)
+    wait_for(panel_space)
+    print("PASS  Ctrl+Alt+Shift+End replaces a shell that hangs; the terminal stays")
+
     def windows(name):
         return [w for w in nested.t_status()["windows"] if name in w["class"]]
 

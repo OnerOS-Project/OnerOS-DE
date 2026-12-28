@@ -1415,7 +1415,7 @@ impl Shell {
     /// Open the menu of the desktop at the pointer.
     fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
         let can_quit = self.session.is_some() && is_nested();
-        let entries = context::desktop(self.apps.terminal(), can_quit);
+        let entries = context::desktop(self.apps.terminal(), self.session.is_some(), can_quit);
         self.open_entries(entries, x, y)
     }
 
@@ -2069,6 +2069,25 @@ impl Shell {
                     self.show_menu()?;
                 }
                 Ok(())
+            }
+            Action::RefreshSession => {
+                self.close_menu()?;
+                if let Some(session) = self.session {
+                    kill(session, Signal::SIGUSR1)?;
+                }
+                Ok(())
+            }
+            Action::Leave(group) => {
+                self.close_menu()?;
+                self.open_menu()?;
+                if let Some(Popup {
+                    menu: Content::Start(menu),
+                    ..
+                }) = &mut self.popup
+                {
+                    menu.ask_to_leave(group);
+                }
+                self.show_menu()
             }
             Action::LogOut => {
                 self.close_menu()?;

@@ -43,6 +43,7 @@ Names use `a-z`, `0-9` and `-`. At least one component must be critical. Any unk
 - **Failure** is a non-zero exit, death by signal, or a program that cannot be started. Restart delays are 0.1, 0.2, 0.4, 0.8 and 1.6 seconds. A sixth failure within 60 seconds means giving up: an ordinary component stays off, a critical one ends the session.
 - **Exit code 0** is never a failure. An ordinary component stays off; a critical one ends the session, which is how a window manager logs the user out.
 - **Stop** on SIGTERM, SIGINT or SIGHUP: ordinary components first, then critical ones. Each stage gets SIGTERM and 3 seconds before SIGKILL. A second signal kills at once.
+- **Refresh** on SIGUSR1: every component with `restart` is asked to end and started again at once, and those that were given up get another chance. One that has not ended after a second is killed. Applications and components without `restart` are left alone. During a stop it means nothing.
 - **Idle:** no timers and no wakeups.
 - **Logs:** with `--log-dir`, each component writes to `NAME.log`, readable only by the user; the previous session's file becomes `NAME.log.old`. The session writes its own messages to `oneros-session.log` as well. Components get the directory in `ONEROS_LOG_DIR`, where the [log viewer](APPLICATIONS.md) finds it. Otherwise components share the session's output. Log size is not limited.
 
@@ -52,7 +53,11 @@ Each component runs in its own process group. Stopping it signals the whole grou
 
 After a crash, helpers are left alone, so that applications started by a panel survive it. Components that launch applications should put them in their own process group, as `oneros-panel` does, or those applications receive the stop signal too.
 
-Every component gets the process id of the session manager in `ONEROS_SESSION_PID`. A direct child may send it SIGTERM to log out.
+Every component gets the process id of the session manager in `ONEROS_SESSION_PID`. A direct child may send it SIGTERM to log out, and SIGUSR1 to restart the shell.
+
+## When the shell hangs
+
+"Odśwież sesję" in the menu of the desktop and in Finder sends SIGUSR1. Ctrl+Alt+Shift+End does the same through `oneros-rescue`, a small process that listens to raw key events of XInput 2.1, which arrive even while another program holds the keyboard. `make test-run` stops window manager and panel completely and checks that the shortcut replaces both while a terminal stays open. It does nothing behind the lock screen, and cannot help when the X server itself hangs. The process keeps nothing of what is typed; it wakes up for every key.
 
 ## Known gaps
 

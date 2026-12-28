@@ -108,9 +108,21 @@ impl Entry {
             .any(|own| own.eq_ignore_ascii_case(class))
     }
 
-    /// Whether the name contains the text, ignoring case and accents.
+    /// Whether the name contains the text, ignoring case and accents. The
+    /// comment and the names of file and icon count by the beginnings of words,
+    /// so that "log" and "menedżer plików" find our own programs too.
     pub fn matches(&self, text: &str) -> bool {
-        fold(&self.name).contains(&fold(text.trim()))
+        let text = fold(text.trim());
+        if fold(&self.name).contains(&text) {
+            return true;
+        }
+        let icon = self.icon.as_deref().unwrap_or_default();
+        let more = fold(&format!("{} {} {icon}", self.comment, self.id));
+        text.chars().count() >= 3
+            && text.split_whitespace().all(|wanted| {
+                let mut words = more.split(|c: char| !c.is_alphanumeric());
+                words.any(|word| word.starts_with(wanted))
+            })
     }
 }
 
