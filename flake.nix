@@ -1,5 +1,5 @@
 {
-  description = "OnerOS DE development environment";
+  description = "OnerOS DE, a lightweight desktop environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
@@ -122,6 +122,16 @@
         );
     in
     {
+      packages = lib.genAttrs systems (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      });
+
+      nixosModules.default = ./nix/module.nix;
+
+      checks = lib.genAttrs systems (system: {
+        login = nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./nix/test.nix;
+      });
+
       devShells = lib.genAttrs systems (
         system:
         let
