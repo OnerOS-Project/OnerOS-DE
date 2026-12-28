@@ -2,7 +2,9 @@
 
 A lightweight, Rust-first Linux desktop environment for low-end and legacy hardware.
 
-**Status:** early development. On X11, the session manager, window manager, wallpaper, panel, dock and start menu work. There is no Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
+![The desktop with the action center](OnerOS-DE-docs/images/desktop.png)
+
+**Status:** early development, version 0.1.0. A desktop for X11 works: windows, panel, dock, start menu, search, settings, notifications, lock screen, file and task manager. It has only been tried in a virtual machine and in a nested window, not on real hardware, and nobody has reviewed the lock screen from outside. The interface is in Polish. There is no Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
 
 ## Installation
 
@@ -45,6 +47,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-wallpaper` | Wallpaper and the blurred copy for Glass, X11 only so far |
 | `crates/oneros-x11` | X11 code shared by the shell components |
 | `crates/oneros-session` | Session manager: starts, restarts and stops components |
+| `assets` | Wallpapers |
 | `data`, `scripts`, `nix` | Session entry, installation, NixOS package and module |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |
@@ -61,3 +64,9 @@ make build-arm64 test-arm64
 ```
 
 `x86` and `armhf` work the same way. `x86` requires SSE2 and `armhf` means ARMv7 with hardware floating point; the final baselines are still an open question. See the documentation for what has actually been tested.
+
+## Licence
+
+Copyright © 2026 Kamil Klubuntu and contributors.
+
+OnerOS DE is free software under the [GNU General Public License, version 3](LICENSE) only, wallpapers included. It comes without any warranty. `make licences` checks that the licences of all dependencies fit. How to take part is in [CONTRIBUTING.md](CONTRIBUTING.md), what changed in [CHANGELOG.md](CHANGELOG.md).
