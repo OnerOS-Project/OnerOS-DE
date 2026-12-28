@@ -578,6 +578,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oneros-logs"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "nix",
+ "oneros-core",
+ "oneros-draw",
+ "oneros-ui",
+ "oneros-x11",
+]
+
+[[package]]
 name = "oneros-panel"
 version = "0.0.0"
 dependencies = [

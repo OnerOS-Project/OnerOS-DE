@@ -21,8 +21,9 @@ pub const MAX_PINS: usize = 5;
 /// Our own window with the settings, by this name and class.
 pub const SETTINGS: &str = "oneros-settings";
 pub const CALENDAR: &str = "oneros-calendar";
-/// Our own program.
+/// Our own programs.
 pub const FILES: &str = "oneros-files";
+const LOGS: &str = "oneros-logs";
 const MAX_ENTRY: u64 = 256 * 1024;
 /// Pixels of a picture from an icon theme, enough for a double scale.
 const PICTURE: u32 = 64;
@@ -93,6 +94,7 @@ fn sources() -> Sources {
 pub fn icon(entry: &Entry) -> Option<Icon> {
     [
         ("FileManager", Icon::Files),
+        ("Monitor", Icon::Log),
         ("WebBrowser", Icon::Web),
         ("Email", Icon::Mail),
         ("Calendar", Icon::Calendar),
@@ -204,6 +206,7 @@ impl Apps {
         }
         for (id, name, comment, category) in [
             (FILES, "Pliki", "Foldery, dyski i Kosz", "FileManager"),
+            (LOGS, "Dzienniki", "Wpisy systemu i pulpitu", "Monitor"),
         ] {
             // An installed entry could describe it as well.
             let Some(program) = oneros_core::program(id) else {

@@ -4,7 +4,7 @@
 //! while a restart or a forced stop is pending, so an idle session never wakes up.
 
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Write as _};
 use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -23,6 +23,7 @@ use oneros_core::{settings, toolkit};
 use crate::config::Component;
 use crate::policy::{LIMIT, RestartPolicy};
 
+const OWN_LOG: &str = "oneros-session";
 /// Time a component gets to react to SIGTERM before SIGKILL.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -70,6 +71,8 @@ pub struct Supervisor {
     phase: Phase,
     success: bool,
     log_dir: Option<PathBuf>,
+    /// Our own messages, for the log viewer.
+    own_log: Option<File>,
     started: Instant,
 }
 
@@ -88,15 +91,19 @@ impl Supervisor {
         mask.thread_block()?;
         let signals = SignalFd::with_flags(&mask, SfdFlags::SFD_NONBLOCK | SfdFlags::SFD_CLOEXEC)?;
 
+        // Components may run in another directory.
+        let log_dir = log_dir.map(std::path::absolute).transpose()?;
+        let mut own_log = None;
         if let Some(dir) = &log_dir {
             std::fs::create_dir_all(dir)?;
-            for spec in &specs {
-                let path = log_path(dir, &spec.name);
+            for name in specs.iter().map(|spec| &spec.name[..]).chain([OWN_LOG]) {
+                let path = log_path(dir, name);
                 match std::fs::rename(&path, path.with_extension("log.old")) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                     _ => {}
                 }
             }
+            own_log = Some(open_log(dir, OWN_LOG)?);
         }
         Ok(Self {
             signals,
@@ -111,6 +118,7 @@ impl Supervisor {
             phase: Phase::Running,
             success: true,
             log_dir,
+            own_log,
             started: Instant::now(),
         })
     }
@@ -143,6 +151,10 @@ impl Supervisor {
     fn log(&self, message: impl std::fmt::Display) {
         let elapsed = self.started.elapsed().as_secs_f64();
         eprintln!("oneros-session [{elapsed:8.3}] {message}");
+        if let Some(mut log) = self.own_log.as_ref() {
+            // A full disk must not end the session, and has been told above.
+            writeln!(log, "oneros-session: [{elapsed:8.3}] {message}").ok();
+        }
     }
 
     fn start(&mut self, index: usize) {
@@ -183,6 +195,8 @@ impl Supervisor {
         if let Some(dir) = &self.log_dir {
             let log = open_log(dir, &spec.name)?;
             command.stdout(log.try_clone()?).stderr(log);
+            // Lets the log viewer find them.
+            command.env("ONEROS_LOG_DIR", dir);
         }
         command.spawn()
     }

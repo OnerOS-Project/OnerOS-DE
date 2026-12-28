@@ -1,8 +1,8 @@
 # Applications
 
-**Status:** a first version of `oneros-files`, on X11. A task manager and a calculator are designed, not written.
+**Status:** first versions of `oneros-files` and `oneros-logs`, on X11. A task manager and a calculator are designed, not written.
 
-Each is its own process and is started like any other program: from the start menu, where it is "Pliki", or the dock. The panel offers them when they are installed beside it. They have no desktop entries yet, so other desktops do not list them.
+Each is its own process and is started like any other program: from the start menu, where they are "Pliki" and "Dzienniki", or the dock. The panel offers them when they are installed beside it. They have no desktop entries yet, so other desktops do not list them.
 
 An application implements `App` from `oneros-ui`: it takes input and draws, and knows no display server. `oneros-x11` does the rest: window, keys, double clicks, clipboard, changes of the look. Nothing runs while nothing happens.
 
@@ -30,6 +30,16 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 
 **Missing:** drag and drop, thumbnails, "Recent", mounting disks, permissions, the trash of other disks in the list, network places. Copies do not keep the owner, extended attributes, or holes in sparse files.
 
+## Log viewer: `oneros-logs`
+
+- **System:** the journal of systemd through `journalctl`: everything, the kernel, the programs of the user. Filters for warnings and errors apply to the whole boot, not only to what is loaded. Without systemd, the usual files in `/var/log`, if they can be read. Also the log of the X server.
+- **Desktop:** the files of `oneros-session --log-dir`, one for each component; programs started by the window manager write to its log. Without `--log-dir`, the entries of our components in the journal.
+- This boot or session, or the one before. New entries appear while "Na bieżąco" is on.
+- The newest 2000 entries are loaded, up to 5000 are kept. The search looks only through these.
+- It asks for no rights. If the user may not read the system journal, the viewer says so; the group `systemd-journal` allows it.
+
+Logs can hold private data. Ctrl+C copies one entry; nothing is sent anywhere.
+
 ## Measured
 
-x86_64, debug builds under Xvfb at 1280 by 800, idle: 13.7 MB (PSS). No CPU time is used while idle, over 10 seconds.
+x86_64, debug builds under Xvfb at 1280 by 800, idle: file manager 13.7 MB (PSS), log viewer 14.0 MB plus `journalctl` or `tail` while it follows. No CPU time is used while idle, over 10 seconds in the file manager and 6 in the log viewer.

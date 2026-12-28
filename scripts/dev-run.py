@@ -10,6 +10,7 @@ import contextlib
 import os
 import pathlib
 import pwd
+import re
 import shutil
 import signal
 import subprocess
@@ -208,6 +209,7 @@ def run(check=None):
         nested.t_start("headless", 1024, 768)
     else:
         nested.t_start("window", 1280, 800)
+    tail = None
     try:
         env = dict(nested.session.env)
         # A copy, so that Personalization can change it without touching the original.
@@ -226,7 +228,15 @@ def run(check=None):
         if not check and "GDK_PIXBUF_MODULE_FILE" in os.environ:
             # NixOS: where GTK finds what draws SVG icons.
             env["GDK_PIXBUF_MODULE_FILE"] = os.environ["GDK_PIXBUF_MODULE_FILE"]
-        proc = subprocess.Popen(SESSION, env=env, stdin=subprocess.DEVNULL)
+        logs = pathlib.Path(env["XDG_STATE_HOME"], "oneros", "log")
+        proc = subprocess.Popen(SESSION[:1] + ["--log-dir", str(logs)] + SESSION[1:],
+                                env=env, stdin=subprocess.DEVNULL)
+        # The logs are files, so that the log viewer finds them. Show them here too.
+        names = re.findall(r"^\[(.+)\]", pathlib.Path(SESSION[1]).read_text(), re.M)
+        # Its own group: Ctrl-C must not end it before the last messages.
+        tail = subprocess.Popen(["tail", "-q", "-n", "+1", "-F"]
+                                + [str(logs / f"{name}.log") for name in names],
+                                stderr=subprocess.DEVNULL, start_new_session=True)
 
         def children():
             path = pathlib.Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
@@ -240,6 +250,10 @@ def run(check=None):
             except KeyboardInterrupt:
                 pass  # The session got the same Ctrl-C and is stopping.
     finally:
+        if tail:
+            time.sleep(0.2)
+            tail.terminate()
+            tail.wait()
         nested.t_stop()
 
 

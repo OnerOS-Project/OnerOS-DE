@@ -16,6 +16,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
 | Calendar | Works | Editing events, repeated events, other time zones |
 | File manager | Works | No drag and drop, no thumbnails, "Recent" missing |
+| Log viewer | Works | Searches only the newest 2000 entries |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
 | Lock screen | Works on X11 | Trying a real account; locking after inactivity and before sleep |
 | Notifications | Designed | All code |
