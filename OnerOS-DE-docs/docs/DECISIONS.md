@@ -40,6 +40,9 @@ This file records currently agreed project direction. Update it when a decision 
 | D-032 | PAM library | `nonstick`. Tried, not used yet |
 | D-033 | Search field | The field in the panel is the only one; the start menu only filters applications |
 | D-034 | Icons of applications | Papirus-Dark where it is installed and the user chose no other theme |
+| D-035 | Switching windows | Alt+Tab goes through applications, Super+Tab through the windows of one, Ctrl+Alt+Tab shows all windows. Not implemented |
+| D-036 | Snapping windows | Super with the arrow keys and dragging to an edge; can be turned off. Not implemented |
+| D-037 | Exchange rates | From the National Bank of Poland (NBP), for now. Not implemented |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -186,6 +189,24 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** Applications with GTK and Qt, and the shell, use the icon theme Papirus-Dark, whose small symbols are white. A theme that the user chose for GTK wins.
 **Alternatives:** An icon theme of our own; far more work than one set of icons for the shell.
 **Consequences:** Papirus (GPL-3.0) is not part of OnerOS DE: a distribution has to install it, about 250 MB with its variants. Without it, the toolkits use their own icons. Icons of applications stay coloured. See [APPLICATION-LOOK.md](APPLICATION-LOOK.md).
+
+### D-035: Switching windows (2026-12-28)
+
+**Context:** Alt+Tab went through single windows, which is slow with many windows of one application.
+**Decision:** Alt+Tab shows one entry for each application on the current workspace; a setting can include all workspaces. Super+Tab goes through the windows of the current application. Ctrl+Alt+Tab, or a double click on the number of the current workspace in the panel, shows all windows.
+**Consequences:** Not implemented. Until then Alt+Tab goes through windows, see [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
+
+### D-036: Snapping windows (2026-12-28)
+
+**Context:** Two windows side by side are common, also for those who do not want tiling.
+**Decision:** Super with the arrow keys, or dragging a window to an edge of the screen, puts it on a half or a quarter. This can be turned off in the settings.
+**Consequences:** Not implemented. Super+Up and Super+Down keep maximizing and minimizing. Floating windows stay the default.
+
+### D-037: Exchange rates (2026-12-28)
+
+**Context:** The planned calculator converts currencies.
+**Decision:** Rates come from the National Bank of Poland (NBP) for now.
+**Consequences:** Not implemented. How often they are fetched is open.
 
 ## Proposals requiring validation
 
