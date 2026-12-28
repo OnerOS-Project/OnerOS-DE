@@ -1117,7 +1117,7 @@ impl Wm {
             return Ok(());
         };
         match action {
-            Action::Cycle { forward } => return self.start_switching(forward, e.time),
+            Action::Cycle { forward } => return self.start_switching(forward),
             Action::Workspace(index) => {
                 self.desktop.switch_workspace(index);
                 return Ok(());
@@ -1143,14 +1143,17 @@ impl Wm {
     }
 
     /// Switch windows until the user lets go of Alt.
-    fn start_switching(&mut self, forward: bool, time: Timestamp) -> Result<()> {
+    fn start_switching(&mut self, forward: bool) -> Result<()> {
         if !self.desktop.cycle(forward) {
             return Ok(());
         }
         self.switching = true;
+        // Not the time of the key press: a second quick Tab grabs the keyboard
+        // for its shortcut later than that, and the server would refuse ours.
+        let now = x11rb::CURRENT_TIME;
         let grab = self
             .conn
-            .grab_keyboard(false, self.root, time, GrabMode::ASYNC, GrabMode::ASYNC)?
+            .grab_keyboard(false, self.root, now, GrabMode::ASYNC, GrabMode::ASYNC)?
             .reply()?;
         // Alt may have been released before the grab, and we would never know.
         let keymap = self.conn.query_keymap()?.reply()?.keys;
