@@ -63,7 +63,7 @@ const fn page(page: Page) -> Setting {
     (name, words, icon, Action::Settings(page))
 }
 
-const SETTINGS: [Setting; 17] = [
+const SETTINGS: [Setting; 18] = [
     page(Page::Look),
     page(Page::Wallpaper),
     page(Page::Icons),
@@ -73,6 +73,7 @@ const SETTINGS: [Setting; 17] = [
     page(Page::Network),
     page(Page::Sound),
     page(Page::Lock),
+    page(Page::Saver),
     page(Page::Keys),
     page(Page::About),
     (
@@ -222,9 +223,10 @@ impl Finder {
         self.filter(apps);
     }
 
-    /// Nothing is typed yet, so examples take the place of results.
+    /// Nothing is typed yet, so examples take the place of results. All
+    /// applications and settings are few enough to be listed.
     fn is_empty(&self) -> bool {
-        self.query.trim().is_empty()
+        self.query.trim().is_empty() && matches!(self.scope, Scope::All | Scope::Files)
     }
 
     fn list(&self) -> f32 {
@@ -265,10 +267,6 @@ impl Finder {
                 oneros_core::entry::fold(name).contains(&query) || words.contains(&query)
             })
             .collect();
-        if query.is_empty() {
-            self.apps.clear();
-            self.settings.clear();
-        }
         self.files.clear();
         self.searching = self.wants_files();
         (self.selected, self.first) = (0, 0);
@@ -285,6 +283,9 @@ impl Finder {
     }
 
     fn count(&self, scope: Scope) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
         match scope {
             Scope::All => self.apps.len() + self.settings.len() + self.files.len(),
             Scope::Apps => self.apps.len(),
@@ -294,6 +295,9 @@ impl Finder {
     }
 
     fn item(&self, position: usize) -> Option<Item> {
+        if self.is_empty() {
+            return None;
+        }
         let app = |at: usize| self.apps.get(at).map(|app| Item::App(*app));
         let setting = |at: usize| self.settings.get(at).map(|at| Item::Setting(*at));
         let file = |at: usize| (at < self.files.len()).then_some(Item::File(at));

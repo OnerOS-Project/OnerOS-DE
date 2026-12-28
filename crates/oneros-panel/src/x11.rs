@@ -108,6 +108,7 @@ x11rb::atom_manager! {
         _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_BAR_AREA,
         _ONEROS_BAR_TOUCHED,
+        _ONEROS_FINDER,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
         _ONEROS_PROJECT,
@@ -316,6 +317,8 @@ struct Deadlines {
     lift: Option<Instant>,
     /// The next step from one page of the settings to another.
     turn: Option<Instant>,
+    /// See how much the desktop takes, while the settings show it.
+    usage: Option<Instant>,
     /// See whether our windows still show the glass of their place.
     ground: Option<Instant>,
 }
@@ -335,6 +338,7 @@ impl Deadlines {
             self.ground,
             self.lift,
             self.turn,
+            self.usage,
         ])
     }
 }
@@ -456,7 +460,7 @@ pub fn run(options: Options) -> Result<()> {
     if displays {
         shell.open_settings(Page::Displays)?;
     }
-    eprintln!(
+    oneros_core::note!(
         "oneros-panel: ready, font {}, {} applications",
         shell.fonts.family(),
         shell.apps.list.len()
@@ -562,7 +566,7 @@ impl Shell {
             .check()
             .is_err()
         {
-            eprintln!("oneros-panel: another program handles clicks on the desktop");
+            oneros_core::note!("oneros-panel: another program handles clicks on the desktop");
         }
 
         let clicks = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
@@ -677,7 +681,7 @@ impl Shell {
         toolkits.look = Some(look);
         let font = self.fonts.family();
         if let Err(error) = toolkit::write(accent, font, icons.as_deref()) {
-            eprintln!("oneros-panel: cannot write the look of applications: {error}");
+            oneros_core::note!("oneros-panel: cannot write the look of applications: {error}");
             return Ok(());
         }
         if let Some(settings) = &mut toolkits.settings {
@@ -876,6 +880,9 @@ impl Shell {
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
                 self.open_overview()?;
             }
+            Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_FINDER => {
+                self.open_finder()?;
+            }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_PROJECT => {
                 self.open_project()?;
             }
@@ -1038,9 +1045,16 @@ impl Shell {
             }
             Event::KeyPress(e) => {
                 let mut e = *e;
-                if matches!(&self.popup, Some(p) if matches!(p.menu, Content::Project(_))) {
+                let menu = self.popup.as_ref().map(|popup| &popup.menu);
+                if matches!(menu, Some(Content::Project(_) | Content::Finder(_))) {
                     // The key of the shortcut may still be held.
+                    let held = e.state.contains(KeyButMask::MOD4);
+                    let finder = matches!(menu, Some(Content::Finder(_)));
                     e.state = (u16::from(e.state) & !u16::from(KeyButMask::MOD4)).into();
+                    // The shortcut again closes it.
+                    if held && finder && self.key(&e)? == Some(Key::Character('s')) {
+                        return self.close_menu();
+                    }
                 }
                 let held = oneros_x11::app::held(e.state);
                 if let Some(key) = self.key(&e)?
@@ -1123,6 +1137,9 @@ impl Shell {
         }
         if due(&mut self.deadlines.turn) {
             self.turn_page()?;
+        }
+        if due(&mut self.deadlines.usage) {
+            self.measure()?;
         }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
@@ -1569,7 +1586,7 @@ impl Shell {
                 (format!("Utworzono „{name}”"), place)
             }
             Err(error) => {
-                eprintln!("oneros-panel: cannot create on the desktop: {error}");
+                oneros_core::note!("oneros-panel: cannot create on the desktop: {error}");
                 ("Nie udało się utworzyć".to_owned(), error.to_string())
             }
         };
@@ -1677,7 +1694,7 @@ impl Shell {
         {
             let started = search::home().map(|home| self.search.start(home, finder.query()));
             if let Some(Err(error)) = &started {
-                eprintln!("oneros-panel: cannot search: {error}");
+                oneros_core::note!("oneros-panel: cannot search: {error}");
             }
             if !matches!(started, Some(Ok(()))) {
                 finder.done();
@@ -1868,7 +1885,7 @@ impl Shell {
                 oneros_core::folders::short(&path),
             ),
             Err(error) => {
-                eprintln!("oneros-panel: cannot store the screenshot: {error}");
+                oneros_core::note!("oneros-panel: cannot store the screenshot: {error}");
                 ("Nie udało się zapisać".to_owned(), error.to_string())
             }
         };
@@ -1891,10 +1908,10 @@ impl Shell {
                         crate::xsettings::write_resources(&self.conn, self.root, percent)?;
                         // Arrives before the connection is closed.
                         self.conn.get_input_focus()?.reply()?;
-                        eprintln!("oneros-panel: cannot start anew: {}", start_anew());
+                        oneros_core::note!("oneros-panel: cannot start anew: {}", start_anew());
                     }
                 }
-                Err(error) => eprintln!("oneros-panel: {}: {error}", path.display()),
+                Err(error) => oneros_core::note!("oneros-panel: {}: {error}", path.display()),
             }
         }
         self.refresh()
@@ -1917,7 +1934,7 @@ impl Shell {
         // With both grabs, typing goes to the menu and a click elsewhere closes it.
         // They come first, so that nothing is lost once the menu is visible.
         if !self.grab()? {
-            eprintln!("oneros-panel: another program holds the keyboard or pointer");
+            oneros_core::note!("oneros-panel: another program holds the keyboard or pointer");
             self.dock.menu_open = false;
             return self.ungrab();
         }

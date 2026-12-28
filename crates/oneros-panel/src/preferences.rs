@@ -19,6 +19,7 @@ use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use crate::menu::Action;
 use crate::screens::{self, Hit, Screens};
 use crate::system::State;
+use crate::usage::Usage;
 use oneros_icons::Pictures;
 use oneros_ui::Key;
 use oneros_ui::controls::{Touch, button};
@@ -87,12 +88,13 @@ pub enum Page {
     Network,
     Sound,
     Lock,
+    Saver,
     Keys,
     About,
 }
 
 impl Page {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Look,
         Self::Wallpaper,
         Self::Icons,
@@ -102,6 +104,7 @@ impl Page {
         Self::Network,
         Self::Sound,
         Self::Lock,
+        Self::Saver,
         Self::Keys,
         Self::About,
     ];
@@ -139,8 +142,13 @@ impl Page {
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
             Self::Lock => (
                 "Blokada ekranu",
-                "haslo bezczynnosc wygaszacz zablokuj uspienie",
+                "haslo bezczynnosc zablokuj uspienie",
                 Icon::Lock,
+            ),
+            Self::Saver => (
+                "Wygaszacz ekranu",
+                "screensaver zegar czarny ekran testuj bezczynnosc xscreensaver",
+                Icon::Clock,
             ),
             Self::Keys => (
                 "Klawiatura i skróty",
@@ -347,6 +355,8 @@ pub struct Preferences {
     /// Applications for one use, by the names of their entries.
     offer: Option<(usize, Popup<String>)>,
     problem: Option<String>,
+    /// What the desktop itself takes, while that is shown.
+    pub usage: Option<Usage>,
     /// The page is another one than the picture shows.
     turned: bool,
     turn: Option<Turn>,
@@ -454,6 +464,7 @@ impl Preferences {
             openers: None,
             offer: None,
             problem: None,
+            usage: None,
             turned: false,
             turn: None,
         };
@@ -466,6 +477,10 @@ impl Preferences {
     pub fn picture(&self) -> &Pixmap {
         let turning = self.turn.as_ref().map(|turn| &turn.mixed);
         turning.unwrap_or(self.painter.pixmap())
+    }
+
+    pub fn shows_usage(&self) -> bool {
+        self.page == Page::About
     }
 
     pub fn is_turning(&self) -> bool {
@@ -704,21 +719,21 @@ impl Preferences {
                 if let Err(problem) = oneros_core::lock::command() {
                     rows.push(Row::Fact("Nie działa", problem));
                 }
+                vec![group(None, rows)]
+            }
+            Page::Saver => {
                 let kind = if oneros_core::lock::savers().is_empty() {
                     Choice::Saver
                 } else {
                     Choice::AnySaver
                 };
                 let hint = "Bez ruchu myszą i klawiszy. Sam wygaszacz nie pyta o hasło.";
-                let saver = vec![
+                let rows = vec![
                     Row::Options("Włącz po", hint, Choice::SaverAfter),
                     Row::Options("Pokazuje", "", kind),
                     Row::TrySaver,
                 ];
-                vec![
-                    group(Some("Blokada"), rows),
-                    group(Some("Wygaszacz"), saver),
-                ]
+                vec![group(None, rows)]
             }
             Page::Keys => vec![
                 group(
@@ -739,6 +754,7 @@ impl Preferences {
                         Row::Keys("Zamknij", &["Alt", "F4"]),
                         Row::Keys("Zablokuj ekran", &["Win", "L"]),
                         Row::Keys("Wybierz ekrany", &["Win", "P"]),
+                        Row::Keys("Szukaj wszędzie", &["Win", "S"]),
                         Row::Keys(
                             "Odśwież, gdy coś się zawiesi",
                             &["Ctrl", "Alt", "Shift", "End"],
@@ -755,10 +771,16 @@ impl Preferences {
             ],
             Page::About => {
                 let facts = self.facts.iter();
-                vec![group(
-                    None,
-                    facts.map(|(name, text)| fact(name, text)).collect(),
-                )]
+                let facts = facts.map(|(name, text)| fact(name, text)).collect();
+                let (memory, processor) = match &self.usage {
+                    Some(usage) => usage.texts(),
+                    None => ("…".to_owned(), "…".to_owned()),
+                };
+                let usage = vec![Row::Fact("RAM", memory), Row::Fact("CPU", processor)];
+                vec![
+                    group(None, facts),
+                    group(Some("Aktualne użycie środowiska"), usage),
+                ]
             }
         }
     }

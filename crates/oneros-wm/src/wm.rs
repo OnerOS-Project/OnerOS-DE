@@ -307,7 +307,7 @@ impl Wm {
 
     pub fn run(mut self) -> Result<()> {
         self.conn.flush()?;
-        eprintln!("oneros-wm: ready, {} window(s)", self.clients.len());
+        oneros_core::note!("oneros-wm: ready, {} window(s)", self.clients.len());
         loop {
             while let Some(event) = self.conn.poll_for_event()? {
                 self.queue.push_back(event);
@@ -401,7 +401,7 @@ impl Wm {
     fn lock_screen(&mut self) {
         match oneros_core::lock::command() {
             Ok(words) => self.launcher.run(&words),
-            Err(problem) => eprintln!("oneros-wm: cannot lock: {problem}"),
+            Err(problem) => oneros_core::note!("oneros-wm: cannot lock: {problem}"),
         }
     }
 
@@ -425,7 +425,7 @@ impl Wm {
         }
         match oneros_core::lock::saver_command() {
             Ok(words) => self.launcher.run(&words),
-            Err(problem) => eprintln!("oneros-wm: no screensaver: {problem}"),
+            Err(problem) => oneros_core::note!("oneros-wm: no screensaver: {problem}"),
         }
     }
 
@@ -1000,7 +1000,7 @@ impl Wm {
                     e.error_kind,
                     ErrorKind::Window | ErrorKind::Drawable | ErrorKind::Match
                 ) => {}
-            Event::Error(e) => eprintln!("oneros-wm: X11 error: {e:?}"),
+            Event::Error(e) => oneros_core::note!("oneros-wm: X11 error: {e:?}"),
             _ => {}
         }
         Ok(())
@@ -1274,6 +1274,7 @@ impl Wm {
         match action {
             Action::Switch { kind, forward } => return self.start_switching(kind, forward),
             Action::Overview => return self.ask_panel(self.atoms._ONEROS_OVERVIEW),
+            Action::Finder => return self.ask_panel(self.atoms._ONEROS_FINDER),
             Action::Project => return self.ask_panel(self.atoms._ONEROS_PROJECT),
             Action::Desktop => {
                 self.desktop.toggle_desktop();
@@ -1317,6 +1318,7 @@ impl Wm {
             Action::Switch { .. }
             | Action::Overview
             | Action::Project
+            | Action::Finder
             | Action::Desktop
             | Action::MinimizeAll
             | Action::RestoreAll

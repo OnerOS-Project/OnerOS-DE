@@ -39,6 +39,8 @@ pub enum Action {
     Overview,
     /// Choose which monitors show what.
     Project,
+    /// Search everywhere.
+    Finder,
     /// Show the desktop, or the windows again.
     Desktop,
     MinimizeAll,
@@ -98,6 +100,7 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
         (SUPER, HOME, Action::MinimizeOthers),
         (SUPER | ModMask::SHIFT, u32::from(b'm'), Action::RestoreAll),
         (SUPER, u32::from(b'p'), Action::Project),
+        (SUPER, u32::from(b's'), Action::Finder),
     ];
     for (held, kind) in [(ALT, Switch::Applications), (SUPER, Switch::Windows)] {
         for (modifiers, forward) in [(held, true), (held | ModMask::SHIFT, false)] {
@@ -179,7 +182,7 @@ impl Keys {
             .collect();
         taken.dedup();
         for action in taken {
-            eprintln!("oneros-wm: {action:?}: shortcut is taken by another program");
+            oneros_core::note!("oneros-wm: {action:?}: shortcut is taken by another program");
         }
         Ok(())
     }

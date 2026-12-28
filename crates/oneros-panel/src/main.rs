@@ -27,6 +27,7 @@ mod screens;
 mod search;
 mod switcher;
 mod system;
+mod usage;
 mod view;
 mod windows;
 mod x11;
@@ -77,7 +78,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-panel: {error}");
+            oneros_core::note!("oneros-panel: {error}");
             ExitCode::FAILURE
         }
     }

@@ -13,6 +13,7 @@ use crate::apps::SETTINGS;
 use crate::dock;
 use crate::menu::Action;
 use crate::preferences::{self, Page, Preferences};
+use crate::usage::{self, Usage};
 
 /// How long a window rests until its glass is made anew.
 const REST: std::time::Duration = std::time::Duration::from_millis(120);
@@ -105,6 +106,7 @@ impl Shell {
         let area = whole(view.picture());
         let window = self.open_window(SETTINGS, "Ustawienia", area, preferences::LEAST)?;
         self.preferences = Some((window, view));
+        self.deadlines.usage = Some(Instant::now());
         Ok(())
     }
 
@@ -166,11 +168,34 @@ impl Shell {
             view.draw(&mut self.fonts);
             let picture = view.picture();
             upload(&self.conn, *window, self.gc, picture, whole(picture))?;
+            if view.shows_usage() {
+                self.deadlines.usage.get_or_insert(Instant::now());
+            } else {
+                view.usage = None;
+            }
             if view.is_turning() {
                 self.deadlines.turn.get_or_insert(Instant::now());
             }
         }
         Ok(())
+    }
+
+    /// Look what the desktop takes, as long as the settings show it.
+    pub(super) fn measure(&mut self) -> Result<()> {
+        let Some((window, view)) = &mut self.preferences else {
+            return Ok(());
+        };
+        if !view.shows_usage() {
+            return Ok(());
+        }
+        let hidden = |task: &super::Task| task.window == *window && task.hidden;
+        let seen = !self.tasks.iter().any(hidden);
+        if seen {
+            let session = self.session.unwrap_or(nix::unistd::getpid());
+            view.usage = Some(Usage::read(session.as_raw(), view.usage.as_ref()));
+        }
+        self.deadlines.usage = Some(Instant::now() + usage::EVERY);
+        if seen { self.show_settings() } else { Ok(()) }
     }
 
     /// Something happened to the settings. `act` tells what the user wants.

@@ -73,6 +73,7 @@ Opens below the search field, arranged like a file manager's search (D-033):
 - Before the first letter there are no results but three examples to click, and at the bottom what the keys do. The window keeps its size, so nothing jumps while typing.
 - Results on the left, the selected one in the accent colour; on the right, in the middle, its icon, name, kind, date, the first lines of a text file and an Open button.
 - At the bottom, the path to the selected item, such as Applications › Files.
+- "Aplikacje" and "Ustawienia" list everything before anything is typed. "Wszystko" and "Pliki" show examples until then.
 - Arrow keys select, Tab changes the scope, Enter opens. Esc, the cross or a click elsewhere closes the search and clears the field. Up and down wrap around.
 
 It is 712 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
@@ -130,7 +131,9 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 | Windows | Snapping, what Alt+Tab shows |
 | Displays | Arrangement of the monitors, resolution, refresh rate, rotation, main monitor, profiles |
 | Network, sound | State; Wi-Fi switch, volume and mute where they can be changed |
-| Lock screen | When to lock, screensaver ([LOCK-SCREEN.md](LOCK-SCREEN.md)) |
+| Lock screen | When to lock ([LOCK-SCREEN.md](LOCK-SCREEN.md)) |
+| Screensaver | When it starts, what it shows, "Testuj" |
+| About | The computer, and the memory and processor time that our own processes in this session take. Measured every two seconds, only while this page can be seen; shared memory is divided among its users |
 | Keyboard | List of the shortcuts, which cannot be changed yet |
 | About | Version, system, processor, memory |
 
