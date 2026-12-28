@@ -409,14 +409,20 @@ impl<I: Copy + Eq> Desktop<I> {
         if monitors.is_empty() {
             return;
         }
-        self.monitors = monitors;
+        let before = std::mem::replace(&mut self.monitors, monitors);
         for index in 0..self.windows.len() {
             let floating = self.windows[index].floating;
+            let inside = |monitors: &[Monitor]| {
+                let areas = monitors.iter().map(|monitor| monitor.area);
+                areas.into_iter().any(|area| floating.is_in(area))
+            };
+            // Only one that was moved over an edge on purpose may stay there.
+            let cut = inside(&before) && !inside(&self.monitors);
             let on_screen = self
                 .monitors
                 .iter()
                 .any(|m| m.area.contains(floating.center()));
-            if !on_screen {
+            if cut || !on_screen {
                 self.windows[index].floating = floating.fit_into(self.monitor(floating).work);
             }
             // A new panel must not cover title bars.
@@ -817,5 +823,24 @@ mod tests {
         assert_eq!(d.geometry(1), Some(Rect::new(700, 100, 300, 200)));
         d.set_monitors(Vec::new());
         assert_eq!(d.monitor(FLOATING), monitor(0));
+    }
+
+    #[test]
+    fn a_smaller_monitor_does_not_cut_windows_off() {
+        let mut d = desktop(2);
+        let monitor = |width, height| Monitor {
+            area: Rect::new(0, 0, width, height),
+            work: Rect::new(0, 40, width, height - 40),
+        };
+        d.set_monitors(vec![monitor(1280, 800)]);
+        d.set_floating(1, Rect::new(150, 50, 980, 680));
+        // Over the edge on purpose.
+        let aside = Rect::new(-100, 100, 400, 300);
+        d.set_floating(2, aside);
+        d.set_monitors(vec![monitor(1024, 768)]);
+        assert_eq!(d.geometry(1), Some(Rect::new(44, 50, 980, 680)));
+        d.set_monitors(vec![monitor(800, 600)]);
+        assert_eq!(d.geometry(1), Some(Rect::new(0, 40, 800, 560)));
+        assert_eq!(d.geometry(2), Some(aside));
     }
 }

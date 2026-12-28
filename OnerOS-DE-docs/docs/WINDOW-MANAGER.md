@@ -34,7 +34,7 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 - Windows larger than the free space are made smaller, unless they have a fixed size. A title bar cannot be moved out of reach.
 - Maximized windows leave out the space reserved by panels. A panel that reserves nearly the whole monitor is ignored.
 - A fullscreen window covers panels while it is active.
-- When a monitor disappears, its windows move to a remaining one.
+- When a monitor disappears, its windows move to a remaining one. A window that would be cut off by a smaller resolution moves back, and shrinks if it has to.
 
 ## Switching
 
@@ -127,4 +127,4 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 - An application that hangs cannot be closed by force.
 - Resizing does not wait for slow applications to redraw.
 - Not supported: windows on all workspaces, always on top, frames around shaped windows, moving and resizing by keyboard.
-- Several monitors are covered only by tests of the shared logic, not by a run on real or emulated monitors.
+- Several monitors were tried only with a sealed Xorg and its driver `dummy`, not with real ones.

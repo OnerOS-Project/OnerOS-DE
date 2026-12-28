@@ -44,6 +44,14 @@ impl Rect {
             && other.y < self.bottom()
     }
 
+    /// Whether all of it lies within `area`.
+    pub fn is_in(self, area: Self) -> bool {
+        self.x >= area.x
+            && self.y >= area.y
+            && self.right() <= area.right()
+            && self.bottom() <= area.bottom()
+    }
+
     /// Move, and shrink if needed, so that the result lies within `area`.
     pub fn fit_into(self, area: Self) -> Self {
         let width = self.width.min(area.width);
