@@ -612,8 +612,17 @@ impl Preferences {
                         Row::Keys("Maksymalizuj", &["Win", "↑"]),
                         Row::Keys("Przywróć albo minimalizuj", &["Win", "↓"]),
                         Row::Keys("Pełny ekran", &["Win", "F"]),
+                        Row::Keys("Pokaż pulpit", &["Win", "D"]),
+                        Row::Keys("Minimalizuj wszystkie", &["Win", "M"]),
+                        Row::Keys("Przywróć wszystkie", &["Win", "Shift", "M"]),
+                        Row::Keys("Minimalizuj pozostałe", &["Win", "Home"]),
                         Row::Keys("Zamknij", &["Alt", "F4"]),
                         Row::Keys("Zablokuj ekran", &["Win", "L"]),
+                        Row::Keys("Wybierz ekrany", &["Win", "P"]),
+                        Row::Keys(
+                            "Odśwież, gdy coś się zawiesi",
+                            &["Ctrl", "Alt", "Shift", "End"],
+                        ),
                     ],
                 ),
                 group(

@@ -87,6 +87,8 @@ pub struct Desktop<I> {
     workspace: usize,
     active: Option<I>,
     switching: Option<Switching<I>>,
+    /// Minimized all at once, to be brought back together.
+    hidden: Vec<I>,
 }
 
 impl<I: Copy + Eq> Desktop<I> {
@@ -98,6 +100,7 @@ impl<I: Copy + Eq> Desktop<I> {
             workspace: 0,
             active: None,
             switching: None,
+            hidden: Vec::new(),
         }
     }
 
@@ -408,6 +411,53 @@ impl<I: Copy + Eq> Desktop<I> {
         self.refocus();
     }
 
+    /// Minimize all windows of the workspace, except one if wanted.
+    pub fn minimize_all(&mut self, except: Option<I>) {
+        let family = except.map(|id| self.ancestry(id)).unwrap_or_default();
+        let ids: Vec<I> = self.windows.iter().map(|w| w.id).collect();
+        let gone: Vec<I> = ids
+            .into_iter()
+            .filter(|id| self.visible(*id) && !family.contains(id))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for id in &gone {
+            if let Some(window) = self.window_mut(*id) {
+                window.minimized = true;
+            }
+        }
+        self.hidden = gone;
+        self.refocus();
+    }
+
+    /// Bring back what was minimized at once, unless something else happened to
+    /// it. Returns whether there was anything.
+    pub fn restore_all(&mut self) -> bool {
+        let workspace = self.workspace;
+        let mut back = false;
+        for id in std::mem::take(&mut self.hidden) {
+            if let Some(window) = self.window_mut(id)
+                && window.minimized
+                && window.workspace == workspace
+            {
+                window.minimized = false;
+                back = true;
+            }
+        }
+        self.refocus();
+        back
+    }
+
+    /// Show the desktop, or the windows again.
+    pub fn toggle_desktop(&mut self) {
+        if self.windows.iter().any(|w| self.visible(w.id)) {
+            self.minimize_all(None);
+        } else {
+            self.restore_all();
+        }
+    }
+
     pub fn switch_workspace(&mut self, workspace: usize) {
         if workspace < self.workspaces {
             self.workspace = workspace;
@@ -644,6 +694,22 @@ mod tests {
         assert!(!d.above_panels(1));
         d.activate(1);
         assert!(d.above_panels(1) && !d.above_panels(2));
+    }
+
+    #[test]
+    fn the_desktop_can_be_shown_and_left() {
+        let mut d = desktop(3);
+        let before = (d.active(), d.stacking());
+        d.toggle_desktop();
+        assert!((1..=3).all(|id| !d.visible(id)));
+        assert_eq!(d.active(), None);
+        d.toggle_desktop();
+        assert_eq!((d.active(), d.stacking()), before);
+        d.minimize_all(Some(3));
+        assert!(d.visible(3) && !d.visible(1) && !d.visible(2));
+        d.remove(1);
+        assert!(d.restore_all() && d.visible(2));
+        assert!(!d.restore_all());
     }
 
     #[test]

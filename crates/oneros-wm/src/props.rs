@@ -63,6 +63,8 @@ x11rb::atom_manager! {
         _ONEROS_FLOATING,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
+        _ONEROS_PROJECT,
+        _ONEROS_RESCUED,
         _ONEROS_SNAP,
         _ONEROS_SNAP_OFFER,
         _ONEROS_SWITCHER,

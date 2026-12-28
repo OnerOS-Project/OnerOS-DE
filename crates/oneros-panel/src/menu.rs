@@ -3,6 +3,7 @@
 
 use chrono::NaiveDate;
 use oneros_core::color::Rgb;
+use oneros_core::displays::Show;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
 
@@ -67,6 +68,8 @@ pub enum Action {
     LogOut,
     /// Restart the shell. Applications stay open.
     RefreshSession,
+    /// Let the monitors show this.
+    Project(Show),
     /// Open the start menu with this list.
     Leave(Group),
     Redraw,

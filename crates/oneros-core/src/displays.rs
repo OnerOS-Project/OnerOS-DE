@@ -363,6 +363,71 @@ pub fn extend(displays: &mut [Display]) {
     tidy(displays, None);
 }
 
+/// Which monitors show what, for a choice between few.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    First,
+    Mirror,
+    Extend,
+    Second,
+}
+
+impl Show {
+    pub const ALL: [Self; 4] = [Self::First, Self::Mirror, Self::Extend, Self::Second];
+}
+
+/// The monitor that belongs to the computer, or else the first one.
+fn first(displays: &[Display]) -> usize {
+    let own = |display: &Display| {
+        let mut names = ["eDP", "LVDS", "DSI"].iter();
+        names.any(|name| display.name.starts_with(name))
+    };
+    displays.iter().position(own).unwrap_or(0)
+}
+
+/// Arrange the monitors like this. Returns whether they can.
+pub fn show(displays: &mut [Display], how: Show) -> bool {
+    let first = first(displays);
+    let only = match how {
+        Show::Extend | Show::Mirror if displays.len() < 2 => return false,
+        Show::Extend => {
+            extend(displays);
+            make_primary(displays, first);
+            return true;
+        }
+        Show::Mirror => return mirror(displays, None),
+        Show::First => (!displays.is_empty()).then_some(first),
+        Show::Second => (0..displays.len()).find(|at| *at != first),
+    };
+    let Some(only) = only else {
+        return false;
+    };
+    if displays[only].on.is_none() {
+        turn_on(displays, only);
+    }
+    for (at, display) in displays.iter_mut().enumerate() {
+        if at != only {
+            display.on = None;
+        }
+    }
+    make_primary(displays, only);
+    tidy(displays, None);
+    true
+}
+
+/// How they are arranged now, if it is one of these.
+pub fn shown(displays: &[Display]) -> Option<Show> {
+    let on = |display: &Display| display.on.is_some();
+    match displays.iter().filter(|display| on(display)).count() {
+        1 if on(&displays[first(displays)]) => Some(Show::First),
+        1 => Some(Show::Second),
+        count if count < displays.len() => None,
+        0 => None,
+        _ if is_mirrored(displays) => Some(Show::Mirror),
+        _ => Some(Show::Extend),
+    }
+}
+
 /// Monitors were connected or taken away. `known` are the identifiers from
 /// before; new monitors are turned on beside the others.
 pub fn adapt(displays: &mut [Display], known: &[String]) {
@@ -684,6 +749,25 @@ mod tests {
         let mut new = vec![display("A", &[(1280, 720)])];
         assert!(profile.apply(&mut new));
         assert_eq!(new[0].on.unwrap().mode.size(), (1280, 720));
+    }
+
+    #[test]
+    fn few_arrangements_can_be_chosen_at_once() {
+        let mut two = vec![
+            display("HDMI-1", &[(1920, 1080), (1280, 720)]),
+            display("eDP-1", &[(1366, 768), (1280, 720)]),
+        ];
+        for how in Show::ALL {
+            assert!(show(&mut two, how));
+            assert_eq!(shown(&two), Some(how));
+            assert_eq!(two.iter().filter(|d| d.primary).count(), 1);
+        }
+        assert!(two[0].on.is_some() && two[1].on.is_none());
+        let mut one = vec![display("A", &[(800, 600)])];
+        extend(&mut one);
+        assert_eq!(shown(&one), Some(Show::First));
+        assert!(!show(&mut one, Show::Second) && !show(&mut one, Show::Extend));
+        assert!(show(&mut one, Show::First) && !show(&mut [], Show::First));
     }
 
     #[test]

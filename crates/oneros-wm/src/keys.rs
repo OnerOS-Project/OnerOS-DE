@@ -16,6 +16,7 @@ const RIGHT: u32 = 0xff53;
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 const F4: u32 = 0xffc1;
+const HOME: u32 = 0xff50;
 const PAGE_UP: u32 = 0xff55;
 const PAGE_DOWN: u32 = 0xff56;
 /// Both Alt keys and both Meta keys, which often share the Alt modifier.
@@ -36,6 +37,13 @@ pub enum Action {
     },
     /// Show all windows.
     Overview,
+    /// Choose which monitors show what.
+    Project,
+    /// Show the desktop, or the windows again.
+    Desktop,
+    MinimizeAll,
+    MinimizeOthers,
+    RestoreAll,
     LockScreen,
     Close,
     /// To a part of the screen, over all of it, or out of sight.
@@ -85,6 +93,11 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
         (SUPER, UP, Action::Snap(Direction::Up)),
         (SUPER, DOWN, Action::Snap(Direction::Down)),
         (SUPER, u32::from(b'f'), Action::ToggleFullscreen),
+        (SUPER, u32::from(b'd'), Action::Desktop),
+        (SUPER, u32::from(b'm'), Action::MinimizeAll),
+        (SUPER, HOME, Action::MinimizeOthers),
+        (SUPER | ModMask::SHIFT, u32::from(b'm'), Action::RestoreAll),
+        (SUPER, u32::from(b'p'), Action::Project),
     ];
     for (held, kind) in [(ALT, Switch::Applications), (SUPER, Switch::Windows)] {
         for (modifiers, forward) in [(held, true), (held | ModMask::SHIFT, false)] {

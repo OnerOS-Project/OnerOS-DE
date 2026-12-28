@@ -237,7 +237,10 @@ impl Shell {
             _ if !self.appearance.animations => 0,
             Content::Start(_) => rise,
             Content::Finder(_) | Content::Quick(_) | Content::Notice(_) => -rise,
-            Content::Desktop(_) | Content::Overview(_) | Content::Offer(_) => 0,
+            Content::Desktop(_)
+            | Content::Overview(_)
+            | Content::Offer(_)
+            | Content::Project(_) => 0,
         };
         Area {
             y: area.y + from,

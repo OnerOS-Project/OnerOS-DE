@@ -3,11 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use oneros_core::displays::{self as model, Display, Profiles};
+use oneros_core::displays::{self as model, Display, Profiles, Show};
 use oneros_x11::{Result, displays};
 
-use super::Shell;
+use super::{Content, Shell};
 use crate::preferences::{Page, Preferences};
+use crate::project::Project;
 use crate::screens::Screens;
 
 /// Seconds to answer. If nothing can be seen, waiting is all that is left.
@@ -107,6 +108,36 @@ impl Shell {
         view.screens = Screens::new(now, Profiles::load());
         view.screens.left = self.question.as_ref().map(|question| question.left);
         Ok(())
+    }
+
+    /// The choice of Win+P, in the middle of the screen.
+    pub(super) fn open_project(&mut self) -> Result<()> {
+        self.close_menu()?;
+        // A monitor may have come that nobody told about.
+        displays::probe(&self.conn, self.root)?;
+        let now = displays::read(&self.conn, self.root)?;
+        let Some(bar) = Project::new(self.scale, &now) else {
+            return Ok(());
+        };
+        let area = self.middle(bar.picture());
+        self.open_popup(Content::Project(bar), area)
+    }
+
+    /// Let the monitors show this, and remember it. There is no question: the
+    /// same keys lead back, also where nothing can be seen.
+    pub(super) fn project(&mut self, how: Show) -> Result<()> {
+        self.close_menu()?;
+        let mut wanted = displays::read(&self.conn, self.root)?;
+        if !model::show(&mut wanted, how) {
+            let detail = "Ekrany nie mają wspólnej rozdzielczości".to_owned();
+            return self.notify("Nie udało się".to_owned(), detail, None);
+        }
+        if let Err(error) = displays::apply(&self.conn, self.root, &wanted) {
+            report(&error);
+            return self.notify("Nie udało się".to_owned(), error.to_string(), None);
+        }
+        self.question = None;
+        self.keep_screens()
     }
 
     /// Use what was planned in the settings, and ask whether it is right.

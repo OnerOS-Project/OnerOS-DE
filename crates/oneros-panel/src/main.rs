@@ -20,6 +20,7 @@ mod offer;
 mod overview;
 mod preferences;
 mod previews;
+mod project;
 mod quick;
 mod screens;
 mod search;

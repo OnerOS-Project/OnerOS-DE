@@ -54,6 +54,7 @@ use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
+use crate::project::{self, Project};
 use crate::quick::{self, Quick, Switch};
 use crate::search::{self, News, Search};
 use crate::switcher::Switcher;
@@ -106,6 +107,7 @@ x11rb::atom_manager! {
         _ONEROS_BAR_TOUCHED,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
+        _ONEROS_PROJECT,
         _ONEROS_SNAP,
         _ONEROS_SNAP_OFFER,
         _ONEROS_SWITCHER,
@@ -120,6 +122,7 @@ enum Content {
     Quick(Quick),
     Overview(Overview),
     Offer(Offer),
+    Project(Project),
 }
 
 impl Content {
@@ -132,6 +135,7 @@ impl Content {
             Self::Quick(menu) => menu.picture(),
             Self::Overview(menu) => menu.picture(),
             Self::Offer(menu) => menu.picture(),
+            Self::Project(menu) => menu.picture(),
         }
     }
 
@@ -143,6 +147,7 @@ impl Content {
             Self::Quick(_) => quick::RADIUS,
             Self::Overview(_) => 0.0,
             Self::Offer(_) => offer::RADIUS,
+            Self::Project(_) => project::RADIUS,
         }
     }
 
@@ -155,6 +160,7 @@ impl Content {
             Self::Quick(menu) => menu.prepare(look, backdrop),
             Self::Overview(menu) => menu.prepare(look, backdrop),
             Self::Offer(menu) => menu.prepare(look, backdrop),
+            Self::Project(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -167,6 +173,7 @@ impl Content {
             Self::Quick(menu) => menu.draw(fonts, look, &chrono::Local::now()),
             Self::Overview(menu) => menu.draw(fonts, look),
             Self::Offer(menu) => menu.draw(fonts, look),
+            Self::Project(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -179,6 +186,7 @@ impl Content {
             Self::Quick(menu) => menu.point(x, y),
             Self::Overview(menu) => menu.point(x, y),
             Self::Offer(menu) => menu.point(x, y),
+            Self::Project(menu) => menu.point(x, y),
         }
     }
 
@@ -191,6 +199,7 @@ impl Content {
             Self::Quick(menu) => menu.click(x, y),
             Self::Overview(menu) => Some(menu.click(x, y)),
             Self::Offer(menu) => Some(menu.click(x, y)),
+            Self::Project(menu) => menu.click(x, y),
         }
     }
 
@@ -212,6 +221,7 @@ impl Content {
             Self::Quick(menu) => menu.key(key),
             Self::Overview(menu) => menu.key(key),
             Self::Offer(menu) => menu.key(key),
+            Self::Project(menu) => menu.key(key),
         }
     }
 
@@ -844,6 +854,9 @@ impl Shell {
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
                 self.open_overview()?;
             }
+            Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_PROJECT => {
+                self.open_project()?;
+            }
             Event::ClientMessage(e)
                 if e.type_ == self.atoms.WM_PROTOCOLS && self.is_settings(e.window) =>
             {
@@ -998,7 +1011,12 @@ impl Shell {
                 }
             }
             Event::KeyPress(e) => {
-                if let Some(key) = self.key(e)?
+                let mut e = *e;
+                if matches!(&self.popup, Some(p) if matches!(p.menu, Content::Project(_))) {
+                    // The key of the shortcut may still be held.
+                    e.state = (u16::from(e.state) & !u16::from(KeyButMask::MOD4)).into();
+                }
+                if let Some(key) = self.key(&e)?
                     && let Some(popup) = &mut self.popup
                     && let Some(action) = popup.menu.key(key, &self.apps)
                 {
@@ -2063,6 +2081,7 @@ impl Shell {
             }
             Action::Create(kind) => self.create(kind),
             Action::Settings(page) => self.open_settings(page),
+            Action::Project(show) => self.project(show),
             // Only the settings offer these, and handle them there.
             Action::ArrangeScreens
             | Action::KeepScreens

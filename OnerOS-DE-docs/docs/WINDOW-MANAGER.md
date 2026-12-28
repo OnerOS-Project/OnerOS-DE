@@ -12,6 +12,10 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 | Super+Tab, Super+Shift+Tab | Switch the windows of the current application |
 | Ctrl+Alt+Tab, Alt+Super+Tab | Show all windows |
 | Alt+F4 | Close |
+| Super+D | Show the desktop, and the windows again |
+| Super+M, Super+Shift+M | Minimize all windows of the workspace, bring them back |
+| Super+Home | Minimize all but the active window |
+| Super+P | [Choose which monitors show what](PANEL-AND-DOCK.md#implemented-oneros-panel) |
 | Ctrl+Alt+Shift+End | [Restart a shell that hangs](SESSION.md#when-the-shell-hangs); applications stay |
 | Super+L | [Lock the screen](LOCK-SCREEN.md) |
 | Super+Left, Super+Right | Left or right half of the screen |

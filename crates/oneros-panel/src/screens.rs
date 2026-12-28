@@ -2,7 +2,7 @@
 //! modes, and stored profiles. Changes are planned here and applied together.
 
 use oneros_core::color::Rgb;
-use oneros_core::displays::{self, Display, Mode, Profiles, Turn};
+use oneros_core::displays::{self, Display, Mode, Profiles, Show, Turn};
 use oneros_core::geometry::Rect;
 use oneros_core::timing::{self, Timing};
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, STRONG, TextStyle};
@@ -12,6 +12,7 @@ use oneros_ui::look::{Look, Place, TEXT};
 use oneros_ui::parts::{Question, Text, field};
 
 use crate::menu::Action;
+use crate::project;
 
 const MAP: f32 = 226.0;
 const LINE: f32 = 46.0;
@@ -33,7 +34,9 @@ pub enum Row {
     Problem(String),
     On,
     Main,
-    Mirror,
+    Show,
+    /// There is only one monitor.
+    Alone,
     Sizes,
     Rates,
     Turns,
@@ -51,7 +54,7 @@ pub enum Hit {
     Keep,
     On,
     Main,
-    Mirror(bool),
+    Show(Show),
     Size(u32, u32),
     MoreSizes,
     /// Type a size.
@@ -240,6 +243,8 @@ impl Screens {
         }
         first.extend(self.problem.clone().map(Row::Problem));
         let mut groups = vec![(None, first)];
+        let show = if several { Row::Show } else { Row::Alone };
+        groups.push((Some("Kilka ekranów".to_owned()), vec![show]));
         let mut rows = Vec::new();
         if several {
             rows.push(Row::On);
@@ -257,9 +262,6 @@ impl Screens {
             }
         }
         groups.push((Some(current.label.clone()), rows));
-        if several && !displays::common_sizes(&self.plan).is_empty() {
-            groups.push((Some("Kilka ekranów".to_owned()), vec![Row::Mirror]));
-        }
         let mut rows: Vec<Row> = (0..self.profiles.named().count())
             .map(Row::Profile)
             .collect();
@@ -329,7 +331,7 @@ impl Screens {
                 let turns = self.current().map_or(0, |display| display.turns.len());
                 (0..turns).map(Hit::Turn).collect()
             }
-            Row::Mirror => vec![Hit::Mirror(false), Hit::Mirror(true)],
+            Row::Show => Show::ALL.map(Hit::Show).to_vec(),
             _ => Vec::new(),
         }
     }
@@ -370,7 +372,7 @@ impl Screens {
                 let bin = Place::new(right - 32.0, middle - 16.0, 32.0, 32.0);
                 let mut hits = Vec::new();
                 let profile = self.profiles.named().nth(*at);
-                if profile.is_some_and(|p| p.fits(&self.now) && !p.is_used(&self.now)) {
+                if profile.is_some_and(|p| p.fits(&self.now)) {
                     let x = bin.x - GAP - BUTTON.0;
                     let place = Place::new(x, middle - BUTTON.1 / 2.0, BUTTON.0, BUTTON.1);
                     hits.push((Hit::Use(*at), place));
@@ -607,12 +609,15 @@ impl Screens {
                 }
             }
             Hit::Main => displays::make_primary(&mut self.plan, at),
-            Hit::Mirror(true) => {
-                displays::mirror(&mut self.plan, None);
-            }
-            Hit::Mirror(false) => {
-                if displays::is_mirrored(&self.plan) {
-                    displays::extend(&mut self.plan);
+            Hit::Show(how) if displays::shown(&self.plan) == Some(how) => {}
+            Hit::Show(how) => {
+                if displays::show(&mut self.plan, how) {
+                    self.check_room();
+                    // The settings below are about one that can be seen.
+                    let on = self.plan.iter().position(|display| display.on.is_some());
+                    self.chosen = on.unwrap_or(0);
+                } else {
+                    self.problem = Some("Ekrany nie mają wspólnej rozdzielczości.".to_owned());
                 }
             }
             Hit::Size(width, height) if displays::is_mirrored(&self.plan) => {
@@ -693,7 +698,12 @@ impl Screens {
             Row::Problem(problem) => return (problem.clone(), String::new()),
             Row::On => ("Włączony", String::new()),
             Row::Main => ("Główny ekran", "Z paskiem i dokiem".to_owned()),
-            Row::Mirror => ("Obraz", String::new()),
+            Row::Show => ("Pokazuj (Win + P)", String::new()),
+            Row::Alone => (
+                "Podłączony jest jeden ekran",
+                "Z drugim wybierzesz: tylko 1, duplikuj, rozszerz, tylko 2. Także Win + P."
+                    .to_owned(),
+            ),
             Row::Sizes => {
                 let best = current.map(|display| display.best);
                 let hint = best.map(|best| format!("Zalecana {} × {}", best.width, best.height));
@@ -705,16 +715,21 @@ impl Screens {
                 let Some(profile) = self.profiles.named().nth(*at) else {
                     return Default::default();
                 };
-                let hint = if profile.fits(&self.now) {
+                let hint = if profile.is_used(&self.now) {
+                    format!("Używany teraz: {}", profile.summary())
+                } else if profile.fits(&self.now) {
                     profile.summary()
                 } else {
-                    format!("{} – dla innych ekranów", profile.summary())
+                    format!(
+                        "{} – podłącz ekrany, z którymi go zapisano",
+                        profile.summary()
+                    )
                 };
                 return (profile.name.clone(), hint);
             }
             Row::Store => (
                 "Zapisz układ",
-                "Wybrane rozdzielczości i ustawienie".to_owned(),
+                "Rozdzielczości, obrót i położenie wczytasz potem jednym kliknięciem.".to_owned(),
             ),
             Row::Map => ("", String::new()),
         };
@@ -781,20 +796,12 @@ impl Screens {
             painter.text_within(fonts, &name, left, middle - shift, NORMAL, color, room);
             painter.text_within(fonts, &hint, left, middle + gap, SMALL, look.muted, room);
         }
-        if let Row::Profile(at) = row
-            && let Some(profile) = self.profiles.named().nth(*at)
-            && profile.is_used(&self.now)
-        {
-            let center = x + w - 14.0 - 32.0 - GAP - BUTTON.0 / 2.0;
-            painter.centered(fonts, "Używany", center, y + h / 2.0, SMALL, look.accent);
-        }
     }
 
     fn label(&self, hit: Hit) -> String {
         match hit {
             Hit::Which(at) => self.plan[at].label.clone(),
-            Hit::Mirror(false) => "Osobny".to_owned(),
-            Hit::Mirror(true) => "Taki sam".to_owned(),
+            Hit::Show(show) => project::name(show).to_owned(),
             Hit::Size(width, height) => format!("{width} × {height}"),
             Hit::MoreSizes if self.all_sizes => "Mniej".to_owned(),
             Hit::MoreSizes => format!("Wszystkie ({})", self.sizes().len()),
@@ -809,7 +816,8 @@ impl Screens {
                 turn.map_or("", |turn| turn_name(*turn)).to_owned()
             }
             Hit::Discard => "Odrzuć".to_owned(),
-            Hit::Apply | Hit::Use(_) => "Zastosuj".to_owned(),
+            Hit::Apply => "Zastosuj".to_owned(),
+            Hit::Use(_) => "Wczytaj".to_owned(),
             Hit::Restore => format!("Przywróć ({})", self.left.unwrap_or(0)),
             Hit::Keep => "Zachowaj".to_owned(),
             Hit::Name => "Zapisz…".to_owned(),
@@ -824,7 +832,7 @@ impl Screens {
         let used = current.and_then(|display| display.on);
         match hit {
             Hit::Which(at) | Hit::Monitor(at) => at == self.chosen,
-            Hit::Mirror(on) => displays::is_mirrored(&self.plan) == on,
+            Hit::Show(show) => displays::shown(&self.plan) == Some(show),
             Hit::Size(width, height) => used.is_some_and(|u| u.mode.size() == (width, height)),
             Hit::Rate(rate) => used.is_some_and(|used| used.mode.rate == rate),
             Hit::Turn(at) => {
@@ -1084,11 +1092,11 @@ pub mod tests {
                 .iter()
                 .any(|row| matches!(row, Row::Problem(_)))
         );
-        screens.activate(Hit::Mirror(true));
+        screens.activate(Hit::Show(Show::Mirror));
         assert!(displays::is_mirrored(&screens.plan));
         screens.activate(Hit::Size(1024, 768));
         assert!(displays::is_mirrored(&screens.plan));
-        screens.activate(Hit::Mirror(false));
+        screens.activate(Hit::Show(Show::Extend));
         assert_eq!(places(&screens), [(0, 0), (1920, 0)]);
     }
 
@@ -1114,9 +1122,9 @@ pub mod tests {
         }
         assert_eq!(screens.key(Key::Enter), Some(Some(Action::StoreProfiles)));
         assert_eq!(screens.key(Key::Enter), None);
-        // It is used already, so there is nothing to apply.
+        // It can be loaded, and changes nothing yet.
         let row = Place::new(0.0, 0.0, 500.0, LINE);
-        assert_eq!(screens.controls(&Row::Profile(0), row).len(), 1);
+        assert_eq!(screens.controls(&Row::Profile(0), row).len(), 2);
         let mut now = screens.now.clone();
         displays::turn_off(&mut now, 1);
         screens.update(now);

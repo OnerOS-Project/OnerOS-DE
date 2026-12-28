@@ -281,9 +281,28 @@ impl Wm {
         };
         wm.update_monitors()?;
         wm.adopt_existing()?;
+        wm.uncover()?;
         wm.announce()?;
         wm.sync()?;
         Ok(wm)
+    }
+
+    /// After the shortcut for a shell that hangs, nothing may cover the screen:
+    /// perhaps it was an application that did not let go of it.
+    fn uncover(&mut self) -> Result<()> {
+        let (name, kind) = (self.atoms._ONEROS_RESCUED, AtomEnum::ANY);
+        let rescued = self
+            .conn
+            .get_property(true, self.root, name, kind, 0, 1)?
+            .reply()?;
+        if rescued.type_ != x11rb::NONE {
+            let covers = |id: &Window| self.desktop.window(*id).is_some_and(|w| w.fullscreen);
+            let all: Vec<Window> = self.clients.iter().map(|c| c.window).collect();
+            for window in all.into_iter().filter(covers).collect::<Vec<_>>() {
+                self.desktop.minimize(window);
+            }
+        }
+        Ok(())
     }
 
     pub fn run(mut self) -> Result<()> {
@@ -1254,7 +1273,20 @@ impl Wm {
         };
         match action {
             Action::Switch { kind, forward } => return self.start_switching(kind, forward),
-            Action::Overview => return self.ask_for_overview(),
+            Action::Overview => return self.ask_panel(self.atoms._ONEROS_OVERVIEW),
+            Action::Project => return self.ask_panel(self.atoms._ONEROS_PROJECT),
+            Action::Desktop => {
+                self.desktop.toggle_desktop();
+                return Ok(());
+            }
+            Action::MinimizeAll => {
+                self.desktop.minimize_all(None);
+                return Ok(());
+            }
+            Action::RestoreAll => {
+                self.desktop.restore_all();
+                return Ok(());
+            }
             Action::LockScreen => {
                 self.lock_screen();
                 return Ok(());
@@ -1281,8 +1313,13 @@ impl Wm {
             Action::Snap(direction) => self.snap(window, direction)?,
             Action::ToggleFullscreen => self.set_fullscreen(window, !fullscreen),
             Action::SendToWorkspace(index) => self.desktop.send_to_workspace(window, index),
+            Action::MinimizeOthers => self.desktop.minimize_all(Some(window)),
             Action::Switch { .. }
             | Action::Overview
+            | Action::Project
+            | Action::Desktop
+            | Action::MinimizeAll
+            | Action::RestoreAll
             | Action::LockScreen
             | Action::Beside { .. }
             | Action::Workspace(_) => {}
@@ -1363,11 +1400,10 @@ impl Wm {
         self.desktop.move_to(window, place);
     }
 
-    /// Ask the panel to show all windows. It needs the keyboard, which belongs
+    /// Ask the panel to show all windows, or the choice of monitors. It needs the keyboard, which belongs
     /// to us as long as the keys of the shortcut are down.
-    fn ask_for_overview(&self) -> Result<()> {
+    fn ask_panel(&self, kind: Atom) -> Result<()> {
         self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
-        let kind = self.atoms._ONEROS_OVERVIEW;
         let message = ClientMessageEvent::new(32, self.root, kind, [0; 5]);
         self.conn
             .send_event(false, self.root, EventMask::STRUCTURE_NOTIFY, message)?;

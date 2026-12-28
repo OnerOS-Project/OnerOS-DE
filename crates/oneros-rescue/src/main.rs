@@ -13,8 +13,9 @@ use oneros_x11::{Result, lock_owner};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{ConnectionExt as _, Device, EventMask, XIEventMask};
-use x11rb::protocol::xproto::{ConnectionExt as _, Keycode};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Keycode, PropMode};
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// End itself, and where it is on a number pad.
 const END: [u32; 2] = [0xff57, 0xff9c];
@@ -80,6 +81,7 @@ fn run() -> Result<()> {
         mask: vec![XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_KEY_RELEASE],
     };
     conn.xinput_xi_select_events(root, &[events])?.check()?;
+    let rescued = conn.intern_atom(false, b"_ONEROS_RESCUED")?.reply()?.atom;
     let mut keys = Keys::read(&conn)?;
     loop {
         match conn.wait_for_event()? {
@@ -88,6 +90,10 @@ fn run() -> Result<()> {
                 if keys.press(e.detail as Keycode) && !lock_owner(&conn, None)? =>
             {
                 println!("oneros-rescue: restarting the shell");
+                // The next window manager then minimizes what fills the screen.
+                let kind = AtomEnum::CARDINAL;
+                conn.change_property32(PropMode::REPLACE, root, rescued, kind, &[1])?;
+                conn.flush()?;
                 kill(Pid::from_raw(session), Signal::SIGUSR1)?;
             }
             Event::XinputRawKeyRelease(e) => keys.release(e.detail as Keycode),

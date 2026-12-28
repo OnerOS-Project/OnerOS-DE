@@ -57,7 +57,7 @@ Every component gets the process id of the session manager in `ONEROS_SESSION_PI
 
 ## When the shell hangs
 
-"Odśwież sesję" in the menu of the desktop and in Finder sends SIGUSR1. Ctrl+Alt+Shift+End does the same through `oneros-rescue`, a small process that listens to raw key events of XInput 2.1, which arrive even while another program holds the keyboard. `make test-run` stops window manager and panel completely and checks that the shortcut replaces both while a terminal stays open. It does nothing behind the lock screen, and cannot help when the X server itself hangs. The process keeps nothing of what is typed; it wakes up for every key.
+"Odśwież sesję" in the menu of the desktop and in Finder sends SIGUSR1. Ctrl+Alt+Shift+End does the same through `oneros-rescue`, a small process that listens to raw key events of XInput 2.1, which arrive even while another program holds the keyboard. `make test-run` stops window manager and panel completely and checks that the shortcut replaces both while a terminal stays open. Applications that fill the screen are minimized then, because one of them may be what does not let go; a window that no window manager controls, as some old games have, stays. It does nothing behind the lock screen, and cannot help when the X server itself hangs. The process keeps nothing of what is typed; it wakes up for every key.
 
 ## Known gaps
 
