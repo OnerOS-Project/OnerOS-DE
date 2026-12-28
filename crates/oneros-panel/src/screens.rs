@@ -1,6 +1,8 @@
 //! The page of the settings with the monitors: a map to arrange them, their
 //! modes, and stored profiles. Changes are planned here and applied together.
 
+use std::cell::Cell;
+
 use oneros_core::color::Rgb;
 use oneros_core::displays::{self, Display, Mode, Profiles, Show, Turn};
 use oneros_core::geometry::Rect;
@@ -123,7 +125,9 @@ pub struct Screens {
     chosen: usize,
     all_sizes: bool,
     drag: Option<Drag>,
-    naming: Option<Text>,
+    pub naming: Option<Text>,
+    /// Where that is typed, as it was drawn.
+    pub naming_place: Cell<Option<Place>>,
     /// Lies over the whole window.
     pub asking: Option<Question<()>>,
 }
@@ -762,6 +766,7 @@ impl Screens {
         {
             let used = 2.0 * (BUTTON.0 + GAP) + 28.0;
             let place = Place::new(left, middle - 17.0, (w - used).max(40.0), 34.0);
+            self.naming_place.set(Some(place));
             let text = (Icon::Monitors, name, "Nazwa");
             field(painter, fonts, look, place, text, true);
             return;

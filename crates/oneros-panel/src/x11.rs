@@ -7,6 +7,7 @@ pub mod motion;
 mod preferences;
 mod screen;
 mod stages;
+mod typing;
 mod windows;
 
 use std::collections::HashMap;
@@ -30,7 +31,8 @@ use oneros_core::settings;
 use oneros_core::toolkit;
 use oneros_draw::{Fonts, Icon, Pixmap};
 use oneros_ui::clock::MinuteTimer;
-use oneros_ui::{Held, Key, Look, due, timeout};
+use oneros_ui::{Fields, Held, Key, Look, due, timeout};
+use oneros_x11::clipboard::Clipboard;
 use oneros_x11::{
     Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, displays, download, grab,
     keep_picture, next_event, place, read_digit, read_key, read32, round_corners, show_popup,
@@ -70,6 +72,7 @@ use desktop::Icons;
 use monitors::Question;
 use motion::{Bar, Side, Slide};
 use stages::{Route, Stage};
+use typing::Surface;
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
@@ -241,6 +244,15 @@ impl Content {
         }
     }
 
+    fn fields(&mut self) -> Option<&mut dyn Fields> {
+        match self {
+            Self::Start(menu) => Some(menu),
+            Self::Finder(menu) => Some(menu),
+            Self::Naming(menu) => Some(menu),
+            _ => None,
+        }
+    }
+
     /// Whether the pointer holds something that follows it everywhere.
     fn is_held(&self) -> bool {
         match self {
@@ -321,6 +333,8 @@ struct Deadlines {
     lift: Option<Instant>,
     /// The next step from one page of the settings to another.
     turn: Option<Instant>,
+    /// Open the menu of a field that is pressed for long.
+    hold: Option<Instant>,
     /// Show another second of what plays.
     music: Option<Instant>,
     /// See how much the desktop takes, while the settings show it.
@@ -346,6 +360,7 @@ impl Deadlines {
             self.turn,
             self.usage,
             self.music,
+            self.hold,
         ])
     }
 }
@@ -415,6 +430,10 @@ struct Shell {
     workspace_click: Option<Timestamp>,
     deadlines: Deadlines,
     search: Search,
+    clipboard: Clipboard,
+    /// Which of our surfaces wants what is in the clipboard.
+    pasting: Option<Surface>,
+    text_click: Option<(Timestamp, i16, i16)>,
     /// What plays music, while the action center is open.
     player: Option<Player>,
     /// The session manager, if it started us.
@@ -588,6 +607,7 @@ impl Shell {
         displays::watch(&conn, root)?;
         let monitors = displays::monitors(&conn, root)?;
         let stage = monitors[0];
+        let clipboard = Clipboard::new(&conn, panel_window)?;
         let gc = conn.generate_id()?;
         let aux = CreateGCAux::new().graphics_exposures(0);
         conn.create_gc(gc, panel_window, &aux)?;
@@ -654,6 +674,9 @@ impl Shell {
             workspace_click: None,
             deadlines: Deadlines::default(),
             search: Search::new()?,
+            clipboard,
+            pasting: None,
+            text_click: None,
             player: None,
             session,
         })
@@ -857,6 +880,9 @@ impl Shell {
     }
 
     fn handle_here(&mut self, event: &Event, changes: &mut Changes) -> Result<()> {
+        if self.type_event(event)? {
+            return Ok(());
+        }
         if self.calendar_event(event)? {
             return Ok(());
         }
@@ -1165,6 +1191,9 @@ impl Shell {
         }
         if due(&mut self.deadlines.turn) {
             self.turn_page()?;
+        }
+        if due(&mut self.deadlines.hold) {
+            self.hold_text()?;
         }
         if due(&mut self.deadlines.music) {
             self.play_on()?;
@@ -1699,12 +1728,24 @@ impl Shell {
 
     /// Show in the panel what is typed for the search.
     fn show_typing(&mut self) -> Result<()> {
+        if let Some(Popup {
+            menu: Content::Finder(finder),
+            area,
+            ..
+        }) = &self.popup
+        {
+            // It is drawn in the panel, and gets the pointer as seen from here.
+            let by = (self.stage.x - area.x) as f32 / self.scale;
+            finder
+                .text()
+                .shift(if self.view.has_search_text() { by } else { 0.0 });
+        }
         let typing = match &self.popup {
             Some(Popup {
                 menu: Content::Finder(finder),
                 ..
             }) => Some(Typing {
-                text: finder.query().to_owned(),
+                text: finder.text().clone(),
                 hint: finder.hint(),
             }),
             _ => None,

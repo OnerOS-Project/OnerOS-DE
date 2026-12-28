@@ -13,8 +13,8 @@ use crate::files::Kind;
 use crate::leave::{Abilities, Group, Leave, Reply};
 use crate::preferences::Page;
 use crate::system::{Power, Toggle};
-use oneros_ui::Key;
-use oneros_ui::look::{Look, TEXT};
+use oneros_ui::look::{Look, Place, TEXT};
+use oneros_ui::{Editing, Fields, Held, Key, Text};
 
 const PADDING: f32 = 6.0;
 const WIDTH: f32 = 420.0;
@@ -139,7 +139,8 @@ pub struct Menu {
     scale: f32,
     width: f32,
     height: f32,
-    query: String,
+    query: Text,
+    editing: Editing,
     strip: Strip,
     /// Whether the wheel turns above the categories.
     over_strip: bool,
@@ -155,6 +156,29 @@ pub struct Menu {
     holding: Option<f32>,
     abilities: Abilities,
     leave: Option<Leave>,
+}
+
+impl Fields for Menu {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        let here = Place::new(0.0, 0.0, self.width, FIELD).has(at.0, at.1);
+        self.field().filter(|_| here)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        self.leave.is_none().then_some(&mut self.query)
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
 }
 
 impl Menu {
@@ -176,7 +200,8 @@ impl Menu {
             scale,
             width,
             height,
-            query: String::new(),
+            query: Text::default().with_most(MAX_QUERY),
+            editing: Editing::default(),
             strip: Strip::new(fonts, scale, width, apps.iter().map(|app| &app.entry)),
             over_strip: false,
             matches: (0..apps.len()).collect(),
@@ -195,12 +220,12 @@ impl Menu {
     }
 
     pub fn query(&self) -> &str {
-        &self.query
+        self.query.as_str()
     }
 
     fn extras(&self) -> impl Iterator<Item = Extra> {
         let all = (self.elsewhere > 0).then_some(Extra::AllCategories);
-        let everywhere = (!self.query.trim().is_empty()).then_some(Extra::Everywhere);
+        let everywhere = (!self.query.as_str().trim().is_empty()).then_some(Extra::Everywhere);
         all.into_iter().chain(everywhere)
     }
 
@@ -471,15 +496,10 @@ impl Menu {
                 self.query.clear();
                 self.filter(apps);
             }
-            Key::Backspace => {
-                self.query.pop()?;
-                self.filter(apps);
-            }
-            Key::Character(c) => {
-                if c.is_control() || self.query.chars().count() >= MAX_QUERY {
+            Key::Backspace | Key::Character(_) => {
+                if !self.query.typed(key, Held::default())? {
                     return None;
                 }
-                self.query.push(c);
                 self.filter(apps);
             }
             Key::Delete | Key::Function(_) | Key::Command(_) => return None,
@@ -491,11 +511,12 @@ impl Menu {
         Some(Action::Redraw)
     }
 
-    fn filter(&mut self, apps: &[App]) {
+    /// Look again what matches the text.
+    pub fn filter(&mut self, apps: &[App]) {
         let found = |category| -> Vec<usize> {
             let fits = |index: &usize| {
                 let entry = &apps[*index].entry;
-                entry.matches(&self.query) && categories::holds(category, entry)
+                entry.matches(self.query.as_str()) && categories::holds(category, entry)
             };
             (0..apps.len()).filter(fits).collect()
         };
@@ -566,6 +587,7 @@ impl Menu {
             let corner = self.corner();
             leave.draw(&mut self.painter, fonts, look, corner);
         }
+        self.editing.draw(&mut self.painter, fonts, look);
     }
 
     fn draw_field(&mut self, fonts: &mut Fonts, look: &Look) {
@@ -574,14 +596,12 @@ impl Menu {
         painter.icon(Icon::Search, 14.0, middle - 8.0, 16.0, look.muted);
         let (x, room) = (40.0, self.width - 56.0);
         let style = TextStyle::normal(14.0);
-        let mut cursor = x;
         if self.query.is_empty() {
             let hint = "Znajdź aplikacje";
             painter.text(fonts, hint, x + 4.0, middle, style, look.muted);
-        } else {
-            cursor += 1.0 + painter.text_within(fonts, &self.query, x, middle, style, TEXT, room);
         }
-        painter.fill(cursor, middle - 9.0, 1.0, 18.0, TEXT);
+        self.query
+            .draw_as(painter, fonts, look, (x, middle), room, style);
     }
 
     fn draw_row(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps, row: usize) {
@@ -641,7 +661,7 @@ impl Menu {
             ),
             Extra::Everywhere => (
                 Icon::Search,
-                format!("Szukaj wszędzie: „{}”", self.query.trim()),
+                format!("Szukaj wszędzie: „{}”", self.query.as_str().trim()),
             ),
         };
         painter.icon(icon, PADDING + 18.0, middle - 8.0, 16.0, look.muted);
@@ -688,6 +708,7 @@ impl Menu {
 mod tests {
     use super::*;
     use crate::apps::tests::sample;
+    use oneros_ui::{Button, Clip, Input, Outcome, Request};
 
     const NAMES: [(&str, &str); 14] = [
         ("Sieć", "WebBrowser"),
@@ -863,6 +884,42 @@ mod tests {
             assert!(menu.rows() >= 1);
             assert!(menu.picture().pixels().iter().all(|p| p.is_opaque()));
         }
+    }
+
+    #[test]
+    fn the_text_has_a_menu() {
+        let apps = sample(&NAMES);
+        let mut menu = menu(&apps);
+        let mut requests = Vec::new();
+        for c in "kot".chars() {
+            menu.key(Key::Character(c), &apps.list);
+        }
+        let press = |at| Input::Press {
+            at,
+            button: Button::Menu,
+            twice: false,
+            held: Held::default(),
+        };
+        assert_eq!(
+            menu.edit(&press((60.0, 300.0)), &mut requests),
+            Outcome::Ignored,
+            "the applications have their own"
+        );
+        let mut key =
+            |menu: &mut Menu, key| menu.edit(&Input::Key(key, Held::default()), &mut requests);
+        assert_eq!(key(&mut menu, Key::Command('a')), Outcome::Redraw);
+        assert_eq!(key(&mut menu, Key::Command('x')), Outcome::Edited);
+        assert_eq!(menu.query(), "");
+        assert_eq!(
+            menu.edit(&press((60.0, 20.0)), &mut requests),
+            Outcome::Redraw
+        );
+        assert!(menu.editing.is_open());
+        let escape = Input::Key(Key::Escape, Held::default());
+        menu.edit(&escape, &mut requests);
+        assert!(!menu.editing.is_open());
+        let cut = Request::Copy(Clip::Text("kot".to_owned()));
+        assert_eq!(requests, [cut]);
     }
 
     #[test]

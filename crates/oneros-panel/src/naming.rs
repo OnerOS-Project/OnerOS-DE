@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use oneros_draw::{Fonts, Painter, Pixmap};
 use oneros_ui::look::Look;
 use oneros_ui::parts::{Answer, Question};
-use oneros_ui::{Held, Key};
+use oneros_ui::{Editing, Fields, Held, Key, Text};
 use oneros_x11::Backdrop;
 
 use crate::menu::Action;
@@ -17,6 +17,29 @@ pub struct Naming {
     painter: Painter,
     scale: f32,
     question: Question<PathBuf>,
+    editing: Editing,
+}
+
+impl Fields for Naming {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        SIZE
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        self.question.field_at(at, SIZE)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        self.question.text.as_mut()
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
 }
 
 impl Naming {
@@ -30,6 +53,7 @@ impl Naming {
             painter: Painter::new(scale, (size(SIZE.0), size(SIZE.1)))?,
             scale,
             question: question.with_name(name, path.is_dir()).alone(),
+            editing: Editing::default(),
         })
     }
 
@@ -88,5 +112,6 @@ impl Naming {
     pub fn draw(&mut self, fonts: &mut Fonts, look: &Look) {
         self.painter.clear(0.0, 0.0, SIZE.0, SIZE.1);
         self.question.draw(&mut self.painter, fonts, look, SIZE);
+        self.editing.draw(&mut self.painter, fonts, look);
     }
 }

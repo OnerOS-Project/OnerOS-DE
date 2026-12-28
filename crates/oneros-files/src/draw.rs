@@ -400,6 +400,7 @@ impl Browser {
         let filter = self.now().filter.clone();
         if let Some(text) = filter {
             let texts = (Icon::Search, &text, "Szukaj w tym folderze");
+            self.spots.push((Control::Filter, place));
             return field(painter, fonts, look, place, texts, true);
         }
         let Place { x, y, w, h } = place;
@@ -1387,8 +1388,16 @@ mod tests {
             ["Łódź.txt"],
             "the others cannot be deleted"
         );
+        // While typing, this marks the text. After an arrow, the files.
+        window.key(Key::Command('a'));
+        window.type_text("zi");
+        assert_eq!(window.names(), ["zima.txt"]);
         window.key(Key::Escape);
         assert_eq!(window.names().len(), 3);
+        window.type_text("t");
+        window.key(Key::Down);
+        window.key(Key::Command('a'));
+        assert_eq!(window.chosen().len(), 3);
     }
 
     #[test]

@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
-use oneros_ui::Text;
 use oneros_ui::parts::Scroll;
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
+use oneros_ui::{Editing, Fields, Outcome, Text};
 
 use crate::reader::Reader;
 use crate::record::Record;
@@ -41,6 +41,7 @@ pub struct Viewer {
     /// An index of `records`.
     pub selected: Option<usize>,
     pub search: Text,
+    pub editing: Editing,
     pub scroll: Scroll,
     /// Stay at the newest entry.
     end: bool,
@@ -66,6 +67,7 @@ impl Viewer {
             shown: Vec::new(),
             selected: None,
             search: Text::default(),
+            editing: Editing::default(),
             scroll: Scroll::default(),
             end: true,
             reader: None,
@@ -286,7 +288,6 @@ impl Viewer {
                 self.arrange();
             }
             Key::Command('c') => self.copy(requests),
-            Key::Command('v') => requests.push(Request::Paste),
             Key::Command('w') => requests.push(Request::Close),
             Key::Command('r') | Key::Function(5) => self.load(),
             key => {
@@ -303,6 +304,28 @@ impl Viewer {
     }
 }
 
+impl Fields for Viewer {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        (self.at(at) == Some(Control::Search)).then_some(&mut self.search)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        Some(&mut self.search)
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
+}
+
 impl App for Viewer {
     fn title(&self) -> String {
         "Dzienniki".to_owned()
@@ -314,6 +337,14 @@ impl App for Viewer {
     }
 
     fn input(&mut self, input: Input, requests: &mut Vec<Request>) -> bool {
+        match self.edit(&input, requests) {
+            Outcome::Ignored => {}
+            Outcome::Edited => {
+                self.arrange();
+                return true;
+            }
+            outcome => return outcome == Outcome::Redraw,
+        }
         let (track, total, seen) = (self.track(), self.total(), self.list().h);
         match input {
             Input::Point(at) => {
@@ -359,6 +390,7 @@ impl App for Viewer {
 
     fn draw(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         self.paint(painter, fonts, look);
+        self.editing.draw(painter, fonts, look);
     }
 
     fn sources(&self) -> Vec<BorrowedFd<'_>> {
@@ -366,12 +398,13 @@ impl App for Viewer {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        None
+        self.editing.deadline()
     }
 
     fn wake(&mut self) -> bool {
+        let held = self.hold();
         let Some(reader) = &mut self.reader else {
-            return false;
+            return held;
         };
         let before = (reader.complaints.len(), reader.has_ended());
         let records = reader.read();
@@ -383,7 +416,7 @@ impl App for Viewer {
         if changed {
             self.listen();
         }
-        changed
+        changed || held
     }
 
     fn may_close(&mut self) -> bool {

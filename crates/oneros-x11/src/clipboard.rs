@@ -76,6 +76,11 @@ impl Clipboard {
         })
     }
 
+    /// The window that events of the clipboard are for.
+    pub fn window(&self) -> Window {
+        self.window
+    }
+
     pub fn keep(&mut self, conn: &RustConnection, clip: Clip) -> Result<()> {
         self.ours = Some(clip);
         conn.set_selection_owner(self.window, self.atoms.CLIPBOARD, x11rb::CURRENT_TIME)?;

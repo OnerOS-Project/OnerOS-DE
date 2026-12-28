@@ -171,6 +171,8 @@ pub struct Popup<T> {
     pictures: Vec<Option<Rc<Pixmap>>>,
     /// The entry that is in use now.
     chosen: Option<usize>,
+    /// Entries that cannot be used now.
+    missing: Vec<bool>,
     current: Option<usize>,
 }
 
@@ -187,6 +189,7 @@ impl<T: Clone> Popup<T> {
             items,
             pictures: Vec::new(),
             chosen: None,
+            missing: Vec::new(),
             current: None,
         }
     }
@@ -203,6 +206,16 @@ impl<T: Clone> Popup<T> {
         self
     }
 
+    /// Which entries cannot be used now, in their order.
+    pub fn with_missing(mut self, missing: Vec<bool>) -> Self {
+        self.missing = missing;
+        self
+    }
+
+    fn is_missing(&self, at: usize) -> bool {
+        self.missing.get(at) == Some(&true)
+    }
+
     /// The entry at a point. `None` outside.
     pub fn at(&self, x: f32, y: f32) -> Option<T> {
         self.index(x, y).map(|at| self.items[at].2.clone())
@@ -214,8 +227,9 @@ impl<T: Clone> Popup<T> {
 
     fn index(&self, x: f32, y: f32) -> Option<usize> {
         let row = ((y - self.place.y - 6.0) / MENU_ROW).floor();
-        (self.place.has(x, y) && row >= 0.0 && (row as usize) < self.items.len())
-            .then_some(row as usize)
+        let inside = self.place.has(x, y) && row >= 0.0;
+        let row = Some(row as usize).filter(|row| inside && *row < self.items.len());
+        row.filter(|row| !self.is_missing(*row))
     }
 
     pub fn point(&mut self, x: f32, y: f32) -> bool {
@@ -225,14 +239,18 @@ impl<T: Clone> Popup<T> {
 
     /// Move with the keyboard, or choose with Enter.
     pub fn key(&mut self, key: Key) -> Option<T> {
-        let count = self.items.len();
+        let usable = |at: &usize| !self.is_missing(*at);
+        let list: Vec<usize> = (0..self.items.len()).filter(usable).collect();
+        let last = list.len().checked_sub(1)?;
+        let at = self
+            .current
+            .and_then(|at| list.iter().position(|i| *i == at));
         match key {
             Key::Down | Key::Tab => {
-                self.current = Some(self.current.map_or(0, |at| (at + 1) % count));
+                self.current = Some(list[at.map_or(0, |at| (at + 1) % list.len())]);
             }
             Key::Up => {
-                let last = count - 1;
-                self.current = Some(self.current.map_or(last, |at| (at + last) % count));
+                self.current = Some(list[at.map_or(last, |at| (at + last) % list.len())]);
             }
             Key::Enter => return self.current.map(|at| self.items[at].2.clone()),
             _ => {}
@@ -247,6 +265,11 @@ impl<T: Clone> Popup<T> {
         for (row, (icon, text, _)) in self.items.iter().enumerate() {
             let top = y + 6.0 + row as f32 * MENU_ROW;
             let middle = top + MENU_ROW / 2.0;
+            let color = if self.is_missing(row) {
+                look.muted
+            } else {
+                TEXT
+            };
             if self.current == Some(row) {
                 painter.rounded(x + 6.0, top, w - 12.0, MENU_ROW, 7.0, look.raised);
             }
@@ -254,14 +277,14 @@ impl<T: Clone> Popup<T> {
                 Some(picture) => {
                     painter.thumbnail(x + 14.0, middle - 11.0, 22.0, 22.0, 0.0, picture);
                 }
-                None => painter.icon(*icon, x + 17.0, middle - 8.0, 16.0, TEXT),
+                None => painter.icon(*icon, x + 17.0, middle - 8.0, 16.0, color),
             }
             let mut room = w - 57.0;
             if self.chosen == Some(row) {
                 painter.icon(Icon::Check, x + w - 30.0, middle - 7.0, 14.0, look.accent);
                 room -= 24.0;
             }
-            painter.text_within(fonts, text, x + 45.0, middle, NORMAL, TEXT, room);
+            painter.text_within(fonts, text, x + 45.0, middle, NORMAL, color, room);
         }
     }
 }
@@ -366,6 +389,12 @@ impl<T> Question<T> {
     fn at(&self, (x, y): (f32, f32), window: (f32, f32)) -> Option<bool> {
         let buttons = self.buttons(window);
         buttons.iter().find(|b| b.1.has(x, y)).map(|b| b.0)
+    }
+
+    /// The text at a place, if there is a field.
+    pub fn field_at(&mut self, at: (f32, f32), window: (f32, f32)) -> Option<&mut Text> {
+        let inside = self.field(window).has(at.0, at.1);
+        self.text.as_mut().filter(|_| inside)
     }
 
     pub fn point(&mut self, at: (f32, f32), window: (f32, f32)) -> bool {

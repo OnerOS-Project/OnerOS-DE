@@ -9,10 +9,10 @@ use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
 use crate::agenda::{Agenda, Event, holiday, is_free, weeks};
-use oneros_ui::Key;
 use oneros_ui::clock::{day_month, month_name, weekday_name};
-use oneros_ui::controls::{WARNING, cursor, typed};
+use oneros_ui::controls::WARNING;
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
+use oneros_ui::{Editing, Fields, Held, Key, Text};
 
 pub const SIZE: (f32, f32) = (980.0, 584.0);
 pub const LEAST: (f32, f32) = (640.0, 440.0);
@@ -80,10 +80,10 @@ enum Control {
 /// A new event that is being described.
 struct Draft {
     day: NaiveDate,
-    name: String,
+    name: Text,
     whole_day: bool,
-    from: String,
-    to: String,
+    from: Text,
+    to: Text,
     remind: usize,
     problem: &'static str,
 }
@@ -102,7 +102,8 @@ pub struct Calendar {
     year: i32,
     half: bool,
     selected: NaiveDate,
-    text: String,
+    text: Text,
+    editing: Editing,
     problem: &'static str,
     /// Events that are scrolled away.
     skip: usize,
@@ -153,6 +154,35 @@ fn distance(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+impl Fields for Calendar {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        let list = match &self.draft {
+            Some(draft) => self.draft_controls(draft),
+            None => vec![(Control::Field, self.field_place())],
+        };
+        let fields = [Control::Field, Control::Name, Control::From, Control::To];
+        let here = |c: &(Control, Place)| c.1.has(at.0, at.1) && fields.contains(&c.0);
+        self.focus = Some(list.into_iter().find(here)?.0);
+        self.typing()
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        self.typing()
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
+}
+
 impl Calendar {
     /// `size` is in device pixels.
     pub fn new(
@@ -174,7 +204,8 @@ impl Calendar {
             year: day.year() - 6,
             half: false,
             selected: day,
-            text: String::new(),
+            text: Text::default().with_most(MAX_TEXT),
+            editing: Editing::default(),
             problem: "",
             skip: 0,
             draft: None,
@@ -298,6 +329,12 @@ impl Calendar {
         ((height / EVENT) as usize).max(1)
     }
 
+    /// Where a new event is typed.
+    fn field_place(&self) -> Place {
+        let y = self.size.1 - EDGE - FIELD;
+        Place::new(self.split() + 16.0, y, self.side() - 72.0, FIELD)
+    }
+
     fn event_place(&self, row: usize) -> Place {
         let y = EVENTS + row as f32 * EVENT;
         Place::new(self.split() + 16.0, y, self.side() - 32.0, EVENT)
@@ -400,7 +437,7 @@ impl Calendar {
         }
         let y = self.size.1 - EDGE - FIELD;
         let (x, w) = (split + 16.0, self.side() - 32.0);
-        list.push((Control::Field, Place::new(x, y, w - 40.0, FIELD)));
+        list.push((Control::Field, self.field_place()));
         list.push((Control::Add, Place::new(x + w - 40.0, y, 40.0, FIELD)));
         list
     }
@@ -445,13 +482,14 @@ impl Calendar {
     fn describe(&mut self) {
         self.draft = Some(Draft {
             day: self.selected,
-            name: std::mem::take(&mut self.text),
+            name: self.text.clone(),
             whole_day: false,
-            from: "18:00".to_owned(),
-            to: "19:00".to_owned(),
+            from: Text::new("18:00").with_most(5),
+            to: Text::new("19:00").with_most(5),
             remind: 1,
             problem: "",
         });
+        self.text.clear();
         self.hover = None;
         self.focus = Some(Control::Name);
     }
@@ -545,7 +583,7 @@ impl Calendar {
 
     /// Add what was typed at the right, or ask for it.
     fn add(&mut self, agenda: &mut Agenda) {
-        let text = self.text.trim();
+        let text = self.text.as_str().trim();
         if text.is_empty() {
             return self.describe();
         }
@@ -567,7 +605,7 @@ impl Calendar {
         let Some(draft) = &mut self.draft else {
             return;
         };
-        let name = draft.name.trim();
+        let name = draft.name.as_str().trim();
         if name.is_empty() {
             draft.problem = "Wpisz nazwę wydarzenia.";
             self.focus = Some(Control::Name);
@@ -576,7 +614,7 @@ impl Calendar {
         let mut event = Event::new(name, draft.day);
         event.remind = REMINDERS[draft.remind].1;
         if !draft.whole_day {
-            let (from, to) = (time(&draft.from), time(&draft.to));
+            let (from, to) = (time(draft.from.as_str()), time(draft.to.as_str()));
             let (Some(start), Some(end)) = (from, to) else {
                 draft.problem = "Wpisz godzinę tak: 18:00.";
                 let wrong = if from.is_none() {
@@ -626,13 +664,13 @@ impl Calendar {
         std::mem::replace(&mut self.skip, skip) != skip
     }
 
-    /// The text that typing changes, and how long it may be.
-    fn typing(&mut self) -> Option<(&mut String, usize)> {
+    /// The text that typing changes.
+    fn typing(&mut self) -> Option<&mut Text> {
         match (&mut self.draft, self.focus) {
-            (None, _) => Some((&mut self.text, MAX_TEXT)),
-            (Some(draft), Some(Control::Name)) => Some((&mut draft.name, MAX_TEXT)),
-            (Some(draft), Some(Control::From)) => Some((&mut draft.from, 5)),
-            (Some(draft), Some(Control::To)) => Some((&mut draft.to, 5)),
+            (None, _) => Some(&mut self.text),
+            (Some(draft), Some(Control::Name)) => Some(&mut draft.name),
+            (Some(draft), Some(Control::From)) => Some(&mut draft.from),
+            (Some(draft), Some(Control::To)) => Some(&mut draft.to),
             _ => None,
         }
     }
@@ -653,23 +691,13 @@ impl Calendar {
                 self.text.clear();
                 self.focus = None;
             }
-            (Key::Backspace, _) => {
-                let Some((text, _)) = self.typing() else {
-                    return false;
-                };
-                if text.pop().is_none() {
-                    return false;
-                }
-            }
-            (Key::Character(c), _) => {
+            (Key::Backspace | Key::Character(_), _) => {
                 if self.draft.is_none() {
                     self.focus = None;
                 }
-                match self.typing() {
-                    Some((text, most)) if !c.is_control() && text.chars().count() < most => {
-                        text.push(c);
-                    }
-                    _ => return false,
+                let typed = |text: &mut Text| text.typed(key, Held::default());
+                if self.typing().and_then(typed) != Some(true) {
+                    return false;
                 }
                 if let Some(draft) = &mut self.draft {
                     draft.problem = "";
@@ -738,6 +766,7 @@ impl Calendar {
         self.draft = draft;
         (self.hover, self.focus) = (hover, focus);
         self.draw_draft(fonts, look);
+        self.editing.draw(&mut self.painter, fonts, look);
     }
 
     fn title(&self) -> String {
@@ -1019,8 +1048,8 @@ impl Calendar {
                     if self.text.is_empty() {
                         painter.text(fonts, "18:00 kino", left, middle, NORMAL, look.muted);
                     } else {
-                        let end = typed(painter, fonts, &self.text, (left, middle), w - 18.0);
-                        cursor(painter, end, middle);
+                        self.text
+                            .draw(painter, fonts, look, (left, middle), w - 18.0);
                     }
                 }
                 Control::Add => {
@@ -1087,14 +1116,16 @@ impl Calendar {
                     };
                     let mut left = x + 13.0;
                     if control != Control::Name {
-                        left = center - fonts.width(text, NORMAL, painter.scale()) / 2.0;
+                        left = center - fonts.width(text.as_str(), NORMAL, painter.scale()) / 2.0;
                     }
                     if text.is_empty() && !focus {
                         painter.text(fonts, "Nazwa", left, middle, NORMAL, look.muted);
                     }
-                    let end = typed(painter, fonts, text, (left, middle), w - 26.0);
+                    let room = w - 26.0;
                     if focus {
-                        cursor(painter, end, middle);
+                        text.draw(painter, fonts, look, (left, middle), room);
+                    } else {
+                        painter.text_within(fonts, text.as_str(), left, middle, NORMAL, TEXT, room);
                     }
                 }
                 Control::DayBefore | Control::DayAfter => {

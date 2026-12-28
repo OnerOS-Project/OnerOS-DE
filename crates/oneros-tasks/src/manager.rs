@@ -10,9 +10,9 @@ use nix::unistd::{Pid, getuid};
 use oneros_core::appearance::Appearance;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
-use oneros_ui::Text;
 use oneros_ui::parts::Scroll;
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
+use oneros_ui::{Editing, Fields, Outcome, Text};
 
 use crate::names::{Application, Names};
 use crate::process::{Id, Process, Processes, is_alive};
@@ -61,6 +61,7 @@ pub struct Manager {
     pub column: Column,
     pub down: bool,
     pub filter: Text,
+    pub editing: Editing,
     pub closed: HashSet<Id>,
     pub resource: Resource,
     pub resources: Resources,
@@ -126,6 +127,7 @@ impl Manager {
             column: Column::Processor,
             down: true,
             filter: Text::default(),
+            editing: Editing::default(),
             closed: HashSet::new(),
             resource: Resource::Processor,
             processes: Processes::new(resources.processors.len()),
@@ -435,7 +437,6 @@ impl Manager {
                     requests.push(Request::Copy(Clip::Text(number)));
                 }
             }
-            Key::Command('v') => requests.push(Request::Paste),
             Key::Command('r') | Key::Function(5) => self.look(),
             key => {
                 if self.view != View::Resources && self.filter.key(key, held) {
@@ -448,6 +449,31 @@ impl Manager {
     fn at(&self, (x, y): (f32, f32)) -> Option<Control> {
         let spot = self.spots.iter().rev().find(|spot| spot.1.has(x, y));
         spot.map(|spot| spot.0)
+    }
+}
+
+impl Fields for Manager {
+    /// With a process chosen, Delete ends it.
+    fn is_mostly_text(&self) -> bool {
+        self.selected.is_none() && !self.filter.is_empty()
+    }
+
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        let here = self.at(at) == Some(Control::Filter);
+        self.field().filter(|_| here)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        let usable = self.ask.is_none() && self.view != View::Resources;
+        usable.then_some(&mut self.filter)
     }
 }
 
@@ -471,6 +497,14 @@ impl App for Manager {
     }
 
     fn input(&mut self, input: Input, requests: &mut Vec<Request>) -> bool {
+        match self.edit(&input, requests) {
+            Outcome::Ignored => {}
+            Outcome::Edited => {
+                self.arrange();
+                return true;
+            }
+            outcome => return outcome == Outcome::Redraw,
+        }
         let (track, total, seen) = (self.track(), self.total(), self.list().h);
         match input {
             Input::Point(at) => {
@@ -544,13 +578,18 @@ impl App for Manager {
 
     fn draw(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         self.paint(painter, fonts, look);
+        self.editing.draw(painter, fonts, look);
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.next
+        self.next.into_iter().chain(self.editing.deadline()).min()
     }
 
     fn wake(&mut self) -> bool {
+        let held = self.hold();
+        if self.next.is_none_or(|next| next > Instant::now()) {
+            return held;
+        }
         self.look();
         self.next = Some(Instant::now() + Duration::from_secs(self.seconds()));
         true

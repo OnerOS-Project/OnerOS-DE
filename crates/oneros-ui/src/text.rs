@@ -3,8 +3,9 @@
 
 use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
-use oneros_draw::{Fonts, Ink, NORMAL, Painter};
+use oneros_draw::{Fonts, Ink, NORMAL, Painter, TextStyle};
 
 use crate::look::{Look, TEXT};
 use crate::{Held, Key};
@@ -15,6 +16,8 @@ const LONGEST: usize = 1024;
 #[derive(Clone, Debug, Default)]
 struct Drawn {
     left: f32,
+    /// From there to where the pointer is counted from.
+    shift: f32,
     /// What is left out at the start, in pixels.
     hidden: f32,
     /// Places in the text and how far from its start they are.
@@ -30,8 +33,21 @@ pub struct Text {
     anchor: usize,
     /// The pointer is held down.
     dragging: bool,
-    drawn: RefCell<Drawn>,
+    /// A copy that is drawn elsewhere tells this one too.
+    drawn: Rc<RefCell<Drawn>>,
+    /// How many letters it may have, or 0 for the usual limit.
+    most: usize,
 }
+
+impl PartialEq for Text {
+    /// Whether both look the same.
+    fn eq(&self, other: &Self) -> bool {
+        let state = |text: &Self| (text.cursor, text.anchor);
+        self.text == other.text && state(self) == state(other)
+    }
+}
+
+impl Eq for Text {}
 
 impl Text {
     /// With the cursor at the end.
@@ -45,6 +61,12 @@ impl Text {
         }
     }
 
+    /// Take at most this many letters.
+    pub fn with_most(mut self, most: usize) -> Self {
+        self.most = most;
+        self
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
@@ -54,7 +76,10 @@ impl Text {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            most: self.most,
+            ..Self::default()
+        };
     }
 
     fn range(&self) -> Range<usize> {
@@ -79,9 +104,15 @@ impl Text {
     pub fn insert(&mut self, text: &str) {
         let range = self.range();
         let mut room = LONGEST.saturating_sub(self.text.len() - range.len());
+        let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
+        let most = match self.most {
+            0 => usize::MAX,
+            most => most.saturating_sub(kept),
+        };
         let letters = text.lines().next().unwrap_or_default().chars();
         let new: String = letters
             .filter(|letter| !letter.is_control())
+            .take(most)
             .take_while(|letter| {
                 let fits = letter.len_utf8() <= room;
                 room = room.saturating_sub(letter.len_utf8());
@@ -157,10 +188,23 @@ impl Text {
         true
     }
 
+    /// As [`Text::key`]. Returns whether the text is another one now, or `None`
+    /// if the key does not belong to a field.
+    pub fn typed(&mut self, key: Key, held: Held) -> Option<bool> {
+        let before = self.text.clone();
+        self.key(key, held).then(|| self.text != before)
+    }
+
+    /// It is drawn in another window than the one whose pointer it gets. This
+    /// is how far the places there are from those here.
+    pub fn shift(&self, by: f32) {
+        self.drawn.borrow_mut().shift = by;
+    }
+
     /// The place in the text that was drawn closest to the pointer.
     fn near(&self, x: f32) -> usize {
         let drawn = self.drawn.borrow();
-        let x = x - drawn.left + drawn.hidden;
+        let x = x - drawn.left - drawn.shift + drawn.hidden;
         let distance = |stop: &(usize, f32)| (stop.1 - x).abs();
         let stops = drawn.stops.iter();
         let near = stops.min_by(|a, b| distance(a).total_cmp(&distance(b)));
@@ -194,12 +238,24 @@ impl Text {
         painter: &mut Painter,
         fonts: &mut Fonts,
         look: &Look,
+        at: (f32, f32),
+        room: f32,
+    ) {
+        self.draw_as(painter, fonts, look, at, room, NORMAL);
+    }
+
+    pub fn draw_as(
+        &self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        look: &Look,
         (left, middle): (f32, f32),
         room: f32,
+        style: TextStyle,
     ) {
         let mut drawn = self.drawn.borrow_mut();
         drawn.left = left;
-        drawn.stops = fonts.stops(&self.text, NORMAL, painter.scale());
+        drawn.stops = fonts.stops(&self.text, style, painter.scale());
         let place = |at: usize| {
             let stop = drawn.stops.iter().find(|stop| stop.0 >= at);
             stop.or(drawn.stops.last()).map_or(0.0, |stop| stop.1)
@@ -227,7 +283,7 @@ impl Text {
             painter.rounded(from, middle - 10.0, (to - from).max(1.0), 20.0, 3.0, ink);
         }
         let seen = &self.text[first.0..last.0.max(first.0)];
-        painter.text_within(fonts, seen, left, middle, NORMAL, TEXT, room + 8.0);
+        painter.text_within(fonts, seen, left, middle, style, TEXT, room + 8.0);
         let x = spot(cursor);
         painter.fill(x, middle - 8.0, 1.0, 16.0, TEXT);
         drawn.hidden = first.1;
@@ -303,6 +359,20 @@ mod tests {
         assert_eq!(text.as_str().len(), LONGEST - 1);
         text.insert("bc");
         assert_eq!(text.as_str().len(), LONGEST);
+    }
+
+    #[test]
+    fn it_can_be_short() {
+        let mut text = Text::default().with_most(5);
+        text.insert("18:00:30");
+        assert_eq!(text.as_str(), "18:00");
+        assert_eq!(text.typed(Key::Character('1'), NONE), Some(false));
+        text.select(2);
+        text.insert("łąki");
+        assert_eq!(text.as_str(), "łą:00");
+        text.clear();
+        text.insert("1234567");
+        assert_eq!(text.as_str().len(), 5);
     }
 
     #[test]

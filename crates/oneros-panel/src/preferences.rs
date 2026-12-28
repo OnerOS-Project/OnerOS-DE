@@ -21,10 +21,10 @@ use crate::screens::{self, Hit, Screens};
 use crate::system::State;
 use crate::usage::Usage;
 use oneros_icons::{Pictures, Shelf};
-use oneros_ui::Key;
 use oneros_ui::controls::{Touch, button};
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
 use oneros_ui::parts::{Answer, Popup};
+use oneros_ui::{Editing, Fields, Held, Key, Text};
 
 /// Largest size, and the least that window managers should allow.
 pub const SIZE: (f32, f32) = (980.0, 648.0);
@@ -341,7 +341,8 @@ pub struct Preferences {
     look: Look,
     pub state: State,
     facts: Vec<(&'static str, String)>,
-    query: String,
+    query: Text,
+    editing: Editing,
     page: Page,
     back: Vec<Page>,
     forward: Vec<Page>,
@@ -433,6 +434,45 @@ impl Choices {
     }
 }
 
+impl Fields for Preferences {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        if self.screens.asking.is_some() {
+            return self.screens.asking.as_mut()?.field_at(at, self.size);
+        }
+        let place = if self.is_naming() {
+            self.screens.naming_place.get()?
+        } else {
+            Place::new(EDGE + 10.0, EDGE + 10.0, self.side() - 20.0, FIELD)
+        };
+        self.field().filter(|_| place.has(at.0, at.1))
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        if self.offer.is_some() {
+            return None;
+        }
+        if self.is_naming() && self.screens.asking.is_none() {
+            return self.screens.naming.as_mut();
+        }
+        match &mut self.screens.asking {
+            Some(question) => question.text.as_mut(),
+            None => Some(&mut self.query),
+        }
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
+}
+
 impl Preferences {
     /// `size` is in device pixels.
     pub fn new(
@@ -461,7 +501,8 @@ impl Preferences {
             appearance,
             state,
             facts,
-            query: String::new(),
+            query: Text::default().with_most(MAX_QUERY),
+            editing: Editing::default(),
             page,
             back: Vec::new(),
             forward: Vec::new(),
@@ -583,7 +624,7 @@ impl Preferences {
 
     /// Pages that match what was typed.
     fn pages(&self) -> Vec<Page> {
-        let query = fold(self.query.trim());
+        let query = fold(self.query.as_str().trim());
         let mut pages = Page::ALL.to_vec();
         pages.retain(|page| page.matches(&query));
         pages
@@ -1150,6 +1191,17 @@ impl Preferences {
             .then_some(Action::Redraw)
     }
 
+    /// The text of the field in use was changed by its menu.
+    pub fn edited(&mut self) {
+        if self.screens.asking.is_none() && !self.is_naming() {
+            self.type_text();
+        }
+    }
+
+    fn is_naming(&self) -> bool {
+        self.page == Page::Displays && self.screens.naming.is_some()
+    }
+
     fn type_text(&mut self) -> Action {
         self.focus = None;
         let pages = self.pages();
@@ -1164,7 +1216,7 @@ impl Preferences {
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
         if let Some(question) = &mut self.screens.asking {
-            let answer = question.key(key, oneros_ui::Held::default());
+            let answer = question.key(key, Held::default());
             return Some(self.answered(answer));
         }
         if let Some((at, popup)) = &mut self.offer {
@@ -1209,16 +1261,9 @@ impl Preferences {
                 self.query.clear();
                 return Some(self.type_text());
             }
-            (Key::Backspace, _) => {
-                self.query.pop()?;
-                return Some(self.type_text());
-            }
-            (Key::Character(c), _) => {
-                if c.is_control() || self.query.chars().count() >= MAX_QUERY {
-                    return None;
-                }
-                self.query.push(c);
-                return Some(self.type_text());
+            (Key::Backspace | Key::Character(_), _) => {
+                let changed = self.query.typed(key, Held::default())?;
+                return changed.then(|| self.type_text());
             }
             (Key::PageUp | Key::PageDown, _) => return self.scroll(key == Key::PageDown),
             (Key::Tab | Key::Right | Key::Down, Some(at)) if Some(at) != last => at + 1,
@@ -1331,6 +1376,7 @@ impl Preferences {
         if let Some((_, popup)) = &self.offer {
             popup.draw(&mut self.painter, fonts, look);
         }
+        self.editing.draw(&mut self.painter, fonts, look);
     }
 
     fn draw_side(&mut self, fonts: &mut Fonts, look: &Look) {
@@ -1350,8 +1396,7 @@ impl Preferences {
             let hint = "Szukaj w ustawieniach";
             painter.text_within(fonts, hint, x, middle, NORMAL, look.muted, room);
         } else {
-            let end = painter.text_within(fonts, &self.query, x, middle, NORMAL, TEXT, room);
-            painter.fill(x + end + 1.0, middle - 8.0, 1.0, 16.0, TEXT);
+            self.query.draw(painter, fonts, look, (x, middle), room);
         }
         if pages.is_empty() {
             let middle = PAGES + PAGE / 2.0;
@@ -1942,7 +1987,7 @@ mod tests {
         assert_eq!(window.page, Page::Sound);
         click(&mut window, Control::Forward);
         assert_eq!(window.page, Page::Keys);
-        window.query = "qqq".to_owned();
+        window.query = Text::new("qqq");
         assert_eq!(window.key(Key::Enter), None);
         window.draw(&mut Fonts::default());
     }

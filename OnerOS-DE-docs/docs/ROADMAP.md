@@ -31,7 +31,6 @@ Tested on x86_64 in nested X11 sessions only.
 
 Asked for on 2026-12-28 and still to do:
 
-- **Text fields everywhere** with cursor, selection and a menu (cut, copy, paste, select all), except on the lock screen.
 - **Lock screen:** another desktop environment can be chosen in the lower right corner, off by default.
 
 Everything else has a first version. What was not tried yet is named in the documents of each part: real monitors, real drives, the real polkit and real sleep among others.

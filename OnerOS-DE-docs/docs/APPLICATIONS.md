@@ -8,6 +8,8 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 
 **Glass:** with this style all our windows, also settings and calendar, show the blurred wallpaper below them. Nothing composites, so windows behind are not seen, and a moved window gets its new background once it has rested for 0.12 s. An idle window costs nothing more. Glass of windows is tinted a little more than that of the panel, which keeps secondary text at a contrast of 4.5 on every wallpaper. Title bars are not glass.
 
+**Text fields** work the same in all our applications, in the start menu, Finder, settings, calendar and in the questions for a name: a click sets the cursor, dragging, Shift or a double click selects. The right button, or the main one held for 0.55 s, opens a menu: "Wytnij", "Kopiuj", "Wklej", "Zaznacz wszystko". Ctrl+X, Ctrl+C, Ctrl+V and Ctrl+A do the same. In lists with a filter, Ctrl+A and Delete are for the text while typing and for the list after an arrow key or a click there; in the task manager as soon as a process is chosen. The fields for passwords, on the lock screen and in `oneros-agent`, have neither selection nor menu, on purpose. The common part is `Fields` in `oneros-ui`.
+
 ## File manager: `oneros-files [FOLDER]`
 
 - **Six layouts:** list, details (kind, rights, owner), compact, grid, tiles, large icons. They are offered below their button when the pointer rests on it for a quarter of a second, or after a click.

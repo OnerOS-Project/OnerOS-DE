@@ -13,8 +13,8 @@ use crate::menu::Action;
 use crate::preferences::Page;
 use crate::search::Found;
 use oneros_icons::Face;
-use oneros_ui::Key;
 use oneros_ui::look::{Look, Place, TEXT};
+use oneros_ui::{Editing, Fields, Held, Key, Text};
 
 const PADDING: f32 = 14.0;
 pub const RADIUS: f32 = 12.0;
@@ -156,7 +156,8 @@ pub struct Finder {
     size: (f32, f32),
     /// Whether the text is shown here, because the panel has no room for it.
     own_field: bool,
-    query: String,
+    query: Text,
+    editing: Editing,
     scope: Scope,
     /// Icon, text to type and what it finds.
     examples: Vec<(Icon, String, &'static str)>,
@@ -168,6 +169,35 @@ pub struct Finder {
     first: usize,
     hover: Option<Spot>,
     preview: Option<Preview>,
+}
+
+impl Fields for Finder {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    /// The field in the panel is above.
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        let own = Place::new(PADDING, PADDING, self.size.0 - 2.0 * PADDING, FIELD);
+        let here = if self.own_field {
+            own.has(at.0, at.1)
+        } else {
+            at.1 < 0.0
+        };
+        here.then_some(&mut self.query)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        Some(&mut self.query)
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
 }
 
 impl Finder {
@@ -183,7 +213,8 @@ impl Finder {
             scale,
             size: (width, height),
             own_field,
-            query: String::new(),
+            query: Text::default().with_most(MAX_QUERY),
+            editing: Editing::default(),
             scope: Scope::All,
             examples: examples(apps),
             apps: Vec::new(),
@@ -203,8 +234,12 @@ impl Finder {
         self.painter.pixmap()
     }
 
-    pub fn query(&self) -> &str {
+    pub fn text(&self) -> &Text {
         &self.query
+    }
+
+    pub fn query(&self) -> &str {
+        self.query.as_str()
     }
 
     /// What the search field says before the first letter.
@@ -219,14 +254,15 @@ impl Finder {
 
     /// Replace the text. The caller then looks for files.
     pub fn type_text(&mut self, text: &str, apps: &[App]) {
-        self.query = text.chars().take(MAX_QUERY).collect();
+        self.query.clear();
+        self.query.insert(text);
         self.filter(apps);
     }
 
     /// Nothing is typed yet, so examples take the place of results. All
     /// applications and settings are few enough to be listed.
     fn is_empty(&self) -> bool {
-        self.query.trim().is_empty() && matches!(self.scope, Scope::All | Scope::Files)
+        self.query().trim().is_empty() && matches!(self.scope, Scope::All | Scope::Files)
     }
 
     fn list(&self) -> f32 {
@@ -249,13 +285,14 @@ impl Finder {
 
     /// Whether the text is long enough to look for files.
     pub fn wants_files(&self) -> bool {
-        self.query.trim().chars().count() >= LEAST_FOR_FILES
+        self.query().trim().chars().count() >= LEAST_FOR_FILES
     }
 
-    fn filter(&mut self, apps: &[App]) {
-        let query = oneros_core::entry::fold(self.query.trim());
+    /// Look again what matches the text.
+    pub fn filter(&mut self, apps: &[App]) {
+        let query = oneros_core::entry::fold(self.query().trim());
         self.apps = (0..apps.len())
-            .filter(|index| apps[*index].entry.matches(&self.query))
+            .filter(|index| apps[*index].entry.matches(self.query()))
             .collect();
         // Names that begin with the text come first.
         let begins =
@@ -439,25 +476,21 @@ impl Finder {
             Key::PageDown => self.selected = (self.selected + page).min(last),
             Key::Home => self.selected = 0,
             Key::End => self.selected = last,
-            Key::Left | Key::Right | Key::Delete | Key::Function(_) | Key::Command(_) => {
-                return None;
+            Key::Left | Key::Right => {
+                self.query.key(key, Held::default());
+                return Some(Action::Redraw);
             }
+            Key::Delete | Key::Function(_) | Key::Command(_) => return None,
             Key::Tab => {
                 let at = SCOPES.iter().position(|s| s.0 == self.scope).unwrap_or(0);
                 self.show(SCOPES[(at + 1) % SCOPES.len()].0);
             }
             Key::Enter => return self.chosen().map(|_| Action::OpenFound),
             Key::Escape => return Some(Action::Close),
-            Key::Backspace => {
-                self.query.pop()?;
-                self.filter(apps);
-                return Some(Action::Find);
-            }
-            Key::Character(c) => {
-                if c.is_control() || self.query.chars().count() >= MAX_QUERY {
+            Key::Backspace | Key::Character(_) => {
+                if !self.query.typed(key, Held::default())? {
                     return None;
                 }
-                self.query.push(c);
                 self.filter(apps);
                 return Some(Action::Find);
             }
@@ -537,6 +570,11 @@ impl Finder {
     }
 
     pub fn draw(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
+        self.draw_all(fonts, look, apps);
+        self.editing.draw(&mut self.painter, fonts, look);
+    }
+
+    fn draw_all(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
         let (width, height) = self.size;
         self.painter.clear(0.0, 0.0, width, height);
         if self.own_field {
@@ -612,13 +650,11 @@ impl Finder {
         painter.icon(Icon::Search, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
         let (x, room) = (PADDING + 38.0, width - 52.0);
         let style = TextStyle::normal(15.0);
-        let mut cursor = x;
         if self.query.is_empty() {
             painter.text(fonts, hint, x + 4.0, middle, style, look.muted);
-        } else {
-            cursor += 1.0 + painter.text_within(fonts, &self.query, x, middle, style, TEXT, room);
         }
-        painter.fill(cursor, middle - 9.0, 1.0, 18.0, TEXT);
+        self.query
+            .draw_as(painter, fonts, look, (x, middle), room, style);
     }
 
     fn draw_examples(&mut self, fonts: &mut Fonts, look: &Look) {

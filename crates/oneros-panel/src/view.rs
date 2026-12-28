@@ -3,6 +3,7 @@
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
+use oneros_ui::Text;
 use oneros_ui::clock::Clock;
 use oneros_ui::look::{Look, SOFT, TEXT};
 
@@ -29,7 +30,7 @@ pub struct Workspaces {
 /// The search field while the search is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Typing {
-    pub text: String,
+    pub text: Text,
     /// Shown before the first letter.
     pub hint: &'static str,
 }
@@ -251,17 +252,10 @@ impl View {
                 return self.span(x, field);
             };
             let room = field - 33.0 - CROSS;
-            let mut cursor = left;
             if text.is_empty() {
                 painter.text_within(fonts, hint, left + 4.0, middle, NORMAL, look.muted, room);
-            } else {
-                // The end of a long text matters, because it is being typed.
-                let fits = |from: &usize| fonts.width(&text[*from..], NORMAL, self.scale) <= room;
-                let starts = text.char_indices().map(|(at, _)| at);
-                let from = { starts }.find(fits).unwrap_or(text.len());
-                cursor += 1.0 + painter.text(fonts, &text[from..], left, middle, NORMAL, TEXT);
             }
-            painter.fill(cursor, middle - 8.0, 1.0, 16.0, TEXT);
+            text.draw(painter, fonts, &look, (left, middle), room - 8.0);
             let cross = x + field - CROSS + 8.0;
             painter.icon(Icon::Close, cross, middle - 7.0, 14.0, TEXT);
         }
@@ -448,7 +442,7 @@ mod tests {
         let rest = view.picture().data().to_vec();
         let typing = |text: &str| {
             Some(Typing {
-                text: text.to_owned(),
+                text: Text::new(text),
                 hint: "Szukaj w plikach",
             })
         };

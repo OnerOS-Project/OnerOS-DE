@@ -5,6 +5,7 @@
 mod app;
 pub mod clock;
 pub mod controls;
+mod editing;
 mod key;
 pub mod kind;
 pub mod look;
@@ -13,6 +14,7 @@ mod text;
 mod timer;
 
 pub use app::{App, Button, Clip, Held, Input, Request};
+pub use editing::{Editing, Fields, Outcome};
 pub use key::Key;
 pub use look::{Look, Place};
 pub use text::Text;

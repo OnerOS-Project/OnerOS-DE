@@ -17,9 +17,9 @@ use oneros_core::mime::Openers;
 use oneros_core::programs::FILES;
 use oneros_draw::{Fonts, Icon, Painter};
 use oneros_icons::Shelf;
-use oneros_ui::Text;
 use oneros_ui::parts::{Answer, Popup, Question, Scroll};
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
+use oneros_ui::{Editing, Fields, Outcome, Text};
 
 use crate::drives::{self, Change, Drive};
 use crate::job::{Job, Work, explain};
@@ -45,6 +45,8 @@ const PREVIEW: u64 = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
+    /// The filter, in the place of the path.
+    Filter,
     Tab(usize),
     CloseTab(usize),
     NewTab,
@@ -145,6 +147,9 @@ pub struct Browser {
     pub focus: Option<Control>,
     /// The path that is being typed.
     pub path: Option<Text>,
+    /// Keys that mark or remove are for the filter, not for the files.
+    filtering: bool,
+    pub editing: Editing,
     pub popup: Option<Popup<Action>>,
     pub question: Option<Question<Subject>>,
     pub job: Option<Job>,
@@ -204,6 +209,8 @@ impl Browser {
             hover: None,
             focus: None,
             path: None,
+            filtering: false,
+            editing: Editing::default(),
             popup: None,
             question: None,
             job: None,
@@ -607,6 +614,7 @@ impl Browser {
                     Some(_) => None,
                     None => Some(Text::default()),
                 };
+                self.filtering = true;
                 self.arrange();
             }
             Action::Layout(layout) => {
@@ -898,7 +906,7 @@ impl Browser {
         let skip = |control: &Control| {
             matches!(
                 control,
-                Control::Entry(_) | Control::Ground | Control::CloseTab(_)
+                Control::Entry(_) | Control::Ground | Control::CloseTab(_) | Control::Filter
             ) || matches!(control, Control::Do(command) if !self.can(*command))
         };
         let spots = self.spots.iter().map(|spot| spot.0);
@@ -918,21 +926,6 @@ impl Browser {
     }
 
     fn key(&mut self, key: Key, held: Held, requests: &mut Vec<Request>) {
-        let named = self.question.as_ref().is_some_and(|q| q.text.is_some());
-        if key == Key::Command('v') && (named || self.path.is_some()) {
-            return requests.push(Request::Paste);
-        }
-        if let (Key::Command(letter @ ('c' | 'x')), true) = (key, named || self.path.is_some())
-            && let Some(text) = self.typing()
-        {
-            if let Some(selected) = text.selected() {
-                requests.push(Request::Copy(Clip::Text(selected.to_owned())));
-                if letter == 'x' {
-                    text.insert("");
-                }
-            }
-            return;
-        }
         if let Some(question) = &mut self.question {
             match question.key(key, held) {
                 Answer::Yes => self.agree(),
@@ -967,6 +960,9 @@ impl Browser {
             Key::Left if held.alt => self.now_go(Tab::go_back),
             Key::Right if held.alt => self.now_go(Tab::go_forward),
             Key::Up if held.alt => self.go_up(),
+            Key::Up | Key::Down | Key::Tab if std::mem::take(&mut self.filtering) => {
+                self.key(key, held, requests);
+            }
             Key::Up => self.step(-columns, shift),
             Key::Down => self.step(columns, shift),
             // Shift and Tab arrive as this too.
@@ -1005,6 +1001,7 @@ impl Browser {
             Key::Backspace if self.now().filter.is_none() => self.go_up(),
             Key::Command(letter) => self.command(letter, requests),
             Key::Backspace | Key::Character(_) => {
+                self.filtering = true;
                 self.now_mut().filter.get_or_insert_default().key(key, held);
                 let view = self.view;
                 let tab = self.now_mut();
@@ -1104,6 +1101,7 @@ impl Browser {
                     self.go(Location::Folder(path.clone()));
                 }
             }
+            Control::Filter => {}
             Control::Path => self.edit_path(),
             Control::More => {
                 let hidden = if self.view.hidden {
@@ -1245,8 +1243,22 @@ impl Browser {
             return;
         }
         self.focus = None;
-        let control = self.at(at);
-        if control != Some(Control::Path) {
+        self.filtering = false;
+        let mut control = self.at(at);
+        if (button, control) == (Button::Menu, Some(Control::Path)) && self.now().folder().is_some()
+        {
+            // The menu of the text, which is there from now on.
+            self.edit_path();
+            let press = Input::Press {
+                at,
+                button,
+                twice,
+                held,
+            };
+            self.edit(&press, requests);
+            control = None;
+        }
+        if !matches!(control, Some(Control::Path) | None) {
             self.path = None;
         }
         match (button, control) {
@@ -1264,6 +1276,7 @@ impl Browser {
                 let new = self.path.is_none();
                 if new {
                     self.edit_path();
+                    self.editing.press(at);
                 }
                 if let Some(text) = self.path.as_mut().filter(|_| twice || !new) {
                     text.press(at.0, twice, held.shift);
@@ -1334,6 +1347,42 @@ impl Browser {
     }
 }
 
+impl Fields for Browser {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        if self.question.is_some() {
+            return self.question.as_mut()?.field_at(at, self.size);
+        }
+        match self.at(at) {
+            Some(Control::Path) if self.path.is_some() => self.field(),
+            Some(Control::Filter) => {
+                self.filtering = true;
+                self.field()
+            }
+            _ => None,
+        }
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        self.question.is_none() && self.path.is_none() && self.filtering
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        // The other menus are for files.
+        if self.popup.is_some() && self.question.is_none() {
+            return None;
+        }
+        self.typing()
+    }
+}
+
 impl App for Browser {
     fn title(&self) -> String {
         self.now().title()
@@ -1353,6 +1402,14 @@ impl App for Browser {
     }
 
     fn input(&mut self, input: Input, requests: &mut Vec<Request>) -> bool {
+        match self.edit(&input, requests) {
+            Outcome::Ignored => {}
+            Outcome::Edited => {
+                self.arrange();
+                return true;
+            }
+            outcome => return outcome == Outcome::Redraw,
+        }
         match input {
             Input::Point(at) => return self.point(at),
             Input::Release => {
@@ -1393,6 +1450,7 @@ impl App for Browser {
 
     fn draw(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         self.paint(painter, fonts, look);
+        self.editing.draw(painter, fonts, look);
     }
 
     fn sources(&self) -> Vec<BorrowedFd<'_>> {
@@ -1403,11 +1461,12 @@ impl App for Browser {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.read_at, self.offer_at].into_iter().flatten().min()
+        let own = [self.read_at, self.offer_at, self.editing.deadline()];
+        own.into_iter().flatten().min()
     }
 
     fn wake(&mut self) -> bool {
-        let mut changed = self.thumbs.hear();
+        let mut changed = self.thumbs.hear() | self.hold();
         if let Some(outcome) = self.job.as_mut().and_then(Job::hear) {
             self.job = None;
             self.message = match &outcome.problems[..] {
