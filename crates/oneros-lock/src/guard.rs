@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::unistd::Pid;
-use oneros_ui::{due, timeout};
+use oneros_core::adjust::Adjust;
+use oneros_ui::{Key, due, timeout};
 use oneros_x11::app::held;
 use oneros_x11::{Result, grab, lock_owner, read_key, set_class};
 use x11rb::connection::Connection as _;
@@ -66,6 +67,8 @@ struct Guard {
     /// Someone has ended the screensaver.
     awake: bool,
     atom: Atom,
+    /// For the keys of volume and lights.
+    adjust: Atom,
     face: Option<Face>,
     check: Option<Check>,
     failures: u32,
@@ -147,6 +150,7 @@ pub fn run(role: Role, tell: bool) -> Result<()> {
     }
     let (conn, number) = x11rb::connect(None)?;
     let atom = conn.intern_atom(false, b"_ONEROS_LOCK")?.reply()?.atom;
+    let adjust = conn.intern_atom(false, b"_ONEROS_ADJUST")?.reply()?.atom;
     let taken = || -> Result<bool> {
         if !lock_owner(&conn, None)? {
             return Ok(false);
@@ -221,6 +225,7 @@ pub fn run(role: Role, tell: bool) -> Result<()> {
         pointer: (pointer.root_x, pointer.root_y),
         awake: false,
         atom,
+        adjust,
         face: None,
         check: None,
         failures: 0,
@@ -346,7 +351,11 @@ impl Guard {
                 if std::mem::replace(&mut self.caps, caps) != caps {
                     self.tell(Input::Caps(caps));
                 }
-                if let Some(key) = read_key(&self.conn, e)? {
+                let key = read_key(&self.conn, e)?;
+                if let Some(Key::Adjust(adjust)) = key {
+                    return self.adjust(adjust);
+                }
+                if let Some(key) = key {
                     self.tell(Input::Key(key, held(e.state)));
                 }
             }
@@ -368,6 +377,16 @@ impl Guard {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// The window manager does not get the keys now, so we tell the panel in its
+    /// place. It changes the volume or the light, and shows nothing.
+    fn adjust(&self, adjust: Adjust) -> Result<()> {
+        let data = [adjust.number(), 0, 0, 0, 0];
+        let message = ClientMessageEvent::new(32, self.root, self.adjust, data);
+        let mask = EventMask::STRUCTURE_NOTIFY;
+        self.conn.send_event(false, self.root, mask, message)?;
         Ok(())
     }
 
