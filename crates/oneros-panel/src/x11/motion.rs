@@ -240,7 +240,8 @@ impl Shell {
             Content::Desktop(_)
             | Content::Overview(_)
             | Content::Offer(_)
-            | Content::Project(_) => 0,
+            | Content::Project(_)
+            | Content::Naming(_) => 0,
         };
         Area {
             y: area.y + from,

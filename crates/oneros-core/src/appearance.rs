@@ -148,6 +148,8 @@ pub struct Appearance {
     pub switch_everywhere: bool,
     /// Whether windows snap to halves and quarters of the screen.
     pub snapping: bool,
+    /// Whether icons of the desktop lie in a grid.
+    pub desktop_grid: bool,
     /// Warmer colours in the evening.
     pub night_light: bool,
     /// Whether reminders stay silent.
@@ -182,6 +184,7 @@ impl Default for Appearance {
             frames: Frames::Large,
             switch_everywhere: false,
             snapping: true,
+            desktop_grid: true,
             night_light: false,
             do_not_disturb: false,
             animations: true,
@@ -324,7 +327,7 @@ impl Appearance {
                     }
                 }
                 "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations"
-                | "theme-icons" => {
+                | "theme-icons" | "desktop-grid" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -333,6 +336,7 @@ impl Appearance {
                     match key {
                         "lock-on-sleep" => appearance.lock_on_sleep = on,
                         "snapping" => appearance.snapping = on,
+                        "desktop-grid" => appearance.desktop_grid = on,
                         "night-light" => appearance.night_light = on,
                         "do-not-disturb" => appearance.do_not_disturb = on,
                         "theme-icons" => appearance.theme_icons = on,
@@ -432,6 +436,7 @@ impl Appearance {
         for (name, on) in [
             ("lock-on-sleep", self.lock_on_sleep),
             ("snapping", self.snapping),
+            ("desktop-grid", self.desktop_grid),
             ("night-light", self.night_light),
             ("do-not-disturb", self.do_not_disturb),
             ("animations", self.animations),
@@ -581,6 +586,7 @@ mod tests {
         look.frames = Frames::Small;
         look.switch_everywhere = true;
         look.snapping = false;
+        look.desktop_grid = false;
         look.lock_on_sleep = false;
         look.saver_after = 30;
         look.saver = Saver::Programs;

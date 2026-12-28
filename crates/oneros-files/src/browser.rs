@@ -660,16 +660,7 @@ impl Browser {
         let (path, name) = (entry.path.clone(), entry.name.clone());
         let title = "Zmień nazwę".to_owned();
         let question = Question::new(title, name.clone(), "Zmień", Subject::Rename(path));
-        // The ending is kept unless somebody wants to change it too.
-        let ending = match entry.path.extension() {
-            Some(ending) if !entry.path.is_dir() => ending.len() + 1,
-            _ => 0,
-        };
-        let stem = name.len() - ending.min(name.len());
-        let mut question = question.with_text(name);
-        if let Some(text) = &mut question.text {
-            text.select(stem);
-        }
+        let question = question.with_name(name, entry.path.is_dir());
         self.question = Some(question);
     }
 

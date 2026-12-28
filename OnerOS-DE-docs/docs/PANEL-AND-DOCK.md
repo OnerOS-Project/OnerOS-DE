@@ -113,6 +113,8 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Desktop icons:** the desktop shows the files of that folder in columns from the top left: programs, folders, then other files. A double click opens them, files and folders with their default application. The folder is watched, so changes appear after a moment without polling; if the folder itself is missing at start, it is noticed once the shell creates something in it, or after a restart.
 
+- Icons can be dragged anywhere. With "Układaj ikony w siatce" (`desktop-grid = on`, the default) one goes to the free cell that is closest; without it, it stays where it was dropped. From then on all icons keep their places, in `~/.config/oneros/desktop.conf`; "Uporządkuj ikony" in the menu of the desktop forgets them. On a smaller screen they move inside. Only one icon at a time can be dragged, and not into a folder or a window.
+- "Zmień nazwę" gives a file or folder another name, also another ending. Nothing is overwritten. The name of a program comes from inside its file, so it has no such entry.
 - `.desktop` files show the name and the icon of their program. The icon comes from `Icon=`: PNG and SVG files in the theme chosen for GTK, `hicolor`, then all other themes, then `pixmaps`. `index.theme` is not read. Without a picture, the line icon of the category or the first letter stands in. SVG files are drawn once by `resvg` (Rust, Apache-2.0 or MIT, on the same `tiny-skia`), without text, embedded pictures and compressed files. They cannot load other files.
 - A `.desktop` file could start anything, so it only does if it is executable or starts the same command as an installed application. Others keep their file name, and their menu offers to allow them, which makes the file executable.
 - "Dodaj do pulpitu" in the menu of an application, in the dock or by a right click in the start menu, puts a link on the desktop. The start menu stays open below that menu. "Usuń z pulpitu" is offered for links only and never removes a real file.
@@ -183,6 +185,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     frames = large
     switcher = workspace
     snapping = on
+    desktop-grid = on
     night-light = off
     do-not-disturb = off
     animations = on

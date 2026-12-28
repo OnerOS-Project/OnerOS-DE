@@ -112,7 +112,11 @@ impl Page {
                 "personalizacja akcent kolor styl glass motyw ramki okien animacje",
                 Icon::Look,
             ),
-            Self::Wallpaper => ("Tapeta", "tlo obraz pulpit dopasowanie", Icon::Picture),
+            Self::Wallpaper => (
+                "Tapeta",
+                "tlo obraz pulpit dopasowanie ikony siatka",
+                Icon::Picture,
+            ),
             Self::Icons => ("Ikony", "motyw paczka papirus symbole", Icon::Apps),
             Self::Windows => (
                 "Okna",
@@ -254,6 +258,7 @@ enum Switch {
     ThemeIcons,
     LockOnSleep,
     Snapping,
+    DesktopGrid,
     Muted,
     Wifi,
 }
@@ -539,7 +544,13 @@ impl Preferences {
             }
             Page::Wallpaper => {
                 let fit = Row::Options("Dopasowanie", "", Choice::Fit);
-                vec![group(None, vec![Row::Wallpapers]), group(None, vec![fit])]
+                let hint = "Przeciągnięta ikona wskakuje na najbliższe wolne miejsce.";
+                let grid = Row::Switch("Układaj ikony w siatce", hint, Switch::DesktopGrid);
+                vec![
+                    group(None, vec![Row::Wallpapers]),
+                    group(None, vec![fit]),
+                    group(Some("Ikony na pulpicie"), vec![grid]),
+                ]
             }
             Page::Icons => {
                 let hint = "W menu, doku, plikach i zadaniach. Inaczej najpierw symbole OnerOS.";
@@ -967,6 +978,9 @@ impl Preferences {
             Control::Switch(Switch::Snapping) => {
                 self.appearance.snapping = !self.appearance.snapping;
             }
+            Control::Switch(Switch::DesktopGrid) => {
+                self.appearance.desktop_grid = !self.appearance.desktop_grid;
+            }
             Control::Switch(Switch::Muted) => {
                 let volume = self.state.volume.as_mut()?;
                 volume.muted = !volume.muted;
@@ -1371,6 +1385,7 @@ impl Preferences {
                     Switch::ThemeIcons => self.appearance.theme_icons,
                     Switch::LockOnSleep => self.appearance.lock_on_sleep,
                     Switch::Snapping => self.appearance.snapping,
+                    Switch::DesktopGrid => self.appearance.desktop_grid,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),
                 };

@@ -51,6 +51,11 @@ pub enum Action {
     OpenIcon(usize),
     TrustIcon(usize),
     RemoveIcon(usize),
+    /// Ask for another name, and use what was typed.
+    AskName(usize),
+    Rename,
+    /// Forget where icons were put by hand.
+    TidyIcons,
     /// Pin to the dock, or take away.
     ToggleDocked(usize),
     /// Close every window of the application that this window belongs to.

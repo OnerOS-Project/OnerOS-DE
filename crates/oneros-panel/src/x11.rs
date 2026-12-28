@@ -29,7 +29,7 @@ use oneros_core::settings;
 use oneros_core::toolkit;
 use oneros_draw::{Fonts, Icon, Pixmap};
 use oneros_ui::clock::MinuteTimer;
-use oneros_ui::{Key, Look, due, timeout};
+use oneros_ui::{Held, Key, Look, due, timeout};
 use oneros_x11::{
     Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, displays, download, grab,
     keep_picture, next_event, place, read_digit, read_key, read32, round_corners, show_popup,
@@ -52,6 +52,7 @@ use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
 use crate::leave::Abilities;
 use crate::menu::{self, Action, Menu};
+use crate::naming::{self, Naming};
 use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::preferences::{Page, Preferences};
@@ -125,6 +126,7 @@ enum Content {
     Overview(Overview),
     Offer(Offer),
     Project(Project),
+    Naming(Naming),
 }
 
 impl Content {
@@ -138,6 +140,7 @@ impl Content {
             Self::Overview(menu) => menu.picture(),
             Self::Offer(menu) => menu.picture(),
             Self::Project(menu) => menu.picture(),
+            Self::Naming(menu) => menu.picture(),
         }
     }
 
@@ -150,6 +153,7 @@ impl Content {
             Self::Overview(_) => 0.0,
             Self::Offer(_) => offer::RADIUS,
             Self::Project(_) => project::RADIUS,
+            Self::Naming(_) => naming::RADIUS,
         }
     }
 
@@ -163,6 +167,7 @@ impl Content {
             Self::Overview(menu) => menu.prepare(look, backdrop),
             Self::Offer(menu) => menu.prepare(look, backdrop),
             Self::Project(menu) => menu.prepare(look, backdrop),
+            Self::Naming(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -176,6 +181,7 @@ impl Content {
             Self::Overview(menu) => menu.draw(fonts, look),
             Self::Offer(menu) => menu.draw(fonts, look),
             Self::Project(menu) => menu.draw(fonts, look),
+            Self::Naming(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -189,6 +195,7 @@ impl Content {
             Self::Overview(menu) => menu.point(x, y),
             Self::Offer(menu) => menu.point(x, y),
             Self::Project(menu) => menu.point(x, y),
+            Self::Naming(menu) => menu.point(x, y),
         }
     }
 
@@ -202,6 +209,7 @@ impl Content {
             Self::Overview(menu) => Some(menu.click(x, y)),
             Self::Offer(menu) => Some(menu.click(x, y)),
             Self::Project(menu) => menu.click(x, y),
+            Self::Naming(menu) => Some(menu.click(x, y)),
         }
     }
 
@@ -214,7 +222,7 @@ impl Content {
         }
     }
 
-    fn key(&mut self, key: Key, apps: &Apps) -> Option<Action> {
+    fn key(&mut self, key: Key, held: Held, apps: &Apps) -> Option<Action> {
         match self {
             Self::Start(menu) => menu.key(key, &apps.list),
             Self::Desktop(menu) => menu.key(key),
@@ -224,6 +232,7 @@ impl Content {
             Self::Overview(menu) => menu.key(key),
             Self::Offer(menu) => menu.key(key),
             Self::Project(menu) => menu.key(key),
+            Self::Naming(menu) => Some(menu.key(key, held)),
         }
     }
 
@@ -242,6 +251,10 @@ impl Content {
             Self::Start(menu) => menu.release().then_some(Action::Redraw),
             Self::Quick(menu) => menu.release(),
             Self::Overview(menu) => menu.release(),
+            Self::Naming(menu) => {
+                menu.release();
+                None
+            }
             _ => None,
         }
     }
@@ -959,6 +972,10 @@ impl Shell {
                     target => self.dock_click(target, e.detail, e.time)?,
                 }
             }
+            Event::ButtonRelease(e) if e.detail == 1 && self.icons.has(e.event) => {
+                self.drop_icon(e)?;
+            }
+            Event::MotionNotify(e) if self.icons.has(e.event) => self.drag_icon(e)?,
             Event::ButtonRelease(e) if e.detail == 1 => self.release(e)?,
             Event::ButtonPress(e) if self.is_preview(e.event) => self.preview_click(e)?,
             Event::ButtonPress(e) if self.is_switcher(e.event) => self.switcher_click(e)?,
@@ -1018,9 +1035,10 @@ impl Shell {
                     // The key of the shortcut may still be held.
                     e.state = (u16::from(e.state) & !u16::from(KeyButMask::MOD4)).into();
                 }
+                let held = oneros_x11::app::held(e.state);
                 if let Some(key) = self.key(&e)?
                     && let Some(popup) = &mut self.popup
-                    && let Some(action) = popup.menu.key(key, &self.apps)
+                    && let Some(action) = popup.menu.key(key, held, &self.apps)
                 {
                     self.act(action)?;
                 }
@@ -1475,7 +1493,8 @@ impl Shell {
     /// Open the menu of the desktop at the pointer.
     fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
         let can_quit = self.session.is_some() && is_nested();
-        let entries = context::desktop(self.apps.terminal(), self.session.is_some(), can_quit);
+        let can = (self.session.is_some(), can_quit);
+        let entries = context::desktop(self.apps.terminal(), self.has_spots(), can);
         self.open_entries(entries, x, y)
     }
 
@@ -2098,6 +2117,9 @@ impl Shell {
             Action::OpenIcon(index) => self.open_icon(index),
             Action::TrustIcon(index) => self.trust_icon(index),
             Action::RemoveIcon(index) => self.remove_icon(index),
+            Action::AskName(index) => self.ask_name(index),
+            Action::Rename => self.rename_icon(),
+            Action::TidyIcons => self.tidy_icons(),
             Action::ToggleDocked(app) => {
                 self.close_front()?;
                 self.apps.toggle_docked(app);

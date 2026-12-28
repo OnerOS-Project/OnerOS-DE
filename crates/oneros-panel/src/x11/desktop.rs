@@ -3,22 +3,24 @@
 
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
-use oneros_draw::{Icon, Pixmap};
+use oneros_core::folders;
+use oneros_draw::{Icon, Painter, Pixmap};
 use oneros_icons::{file_names, place_names};
 use oneros_x11::Area;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Content, SETTLE, Shell, whole, window};
+use super::{Content, DRAG_THRESHOLD, SETTLE, Shell, whole, window};
 use crate::Result;
 use crate::context::{self, Context};
-use crate::desktop::{self, Item, Kind, PICTURE, State, TILE};
+use crate::desktop::{self, Item, Kind, PICTURE, Space, Spots, State, TILE};
 use crate::files;
+use crate::naming::Naming;
 
 const DOUBLE_CLICK_MS: u32 = 400;
 
@@ -35,6 +37,25 @@ pub struct Icons {
     watch: Inotify,
     tiles: Vec<Tile>,
     last_click: Option<(Window, Timestamp)>,
+    spots: Spots,
+    drag: Option<Drag>,
+}
+
+/// An icon under the pressed button.
+struct Drag {
+    icon: Window,
+    /// Where it was taken, from its corner.
+    grip: (i16, i16),
+    from: (i16, i16),
+    /// What follows the pointer, once it has moved far enough. The icon itself
+    /// stays, because it receives the events.
+    ghost: Option<Window>,
+}
+
+const SPOTS: &str = "desktop.conf";
+
+fn spots_file() -> Option<PathBuf> {
+    Some(oneros_core::settings::directory()?.join(SPOTS))
 }
 
 impl Icons {
@@ -44,6 +65,11 @@ impl Icons {
             watch: Inotify::init(flags)?,
             tiles: Vec::new(),
             last_click: None,
+            spots: spots_file()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .map(|text| Spots::parse(&text))
+                .unwrap_or_default(),
+            drag: None,
         })
     }
 
@@ -53,6 +79,15 @@ impl Icons {
 
     pub fn has(&self, window: Window) -> bool {
         self.tiles.iter().any(|tile| tile.window == window)
+    }
+
+    /// Names of the files, in the order of the icons.
+    fn names(&self) -> Vec<String> {
+        let name = |tile: &Tile| {
+            let name = tile.item.path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        self.tiles.iter().map(name).collect()
     }
 
     fn index(&self, window: Window) -> Option<usize> {
@@ -139,7 +174,11 @@ impl Shell {
     }
 
     fn icon_window(&self) -> Result<Window> {
-        let events = EventMask::BUTTON_PRESS | EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW;
+        let events = EventMask::BUTTON_PRESS
+            | EventMask::BUTTON_RELEASE
+            | EventMask::BUTTON1_MOTION
+            | EventMask::ENTER_WINDOW
+            | EventMask::LEAVE_WINDOW;
         let window = window(&self.conn, self.root, events, false)?;
         let kind = self.atoms._NET_WM_WINDOW_TYPE;
         let desktop = [self.atoms._NET_WM_WINDOW_TYPE_DESKTOP];
@@ -152,15 +191,17 @@ impl Shell {
     /// look or the resolution changed.
     pub(super) fn arrange_icons(&mut self) -> Result<()> {
         let logical = |pixels: u32| pixels as f32 / self.scale;
-        let places = desktop::places(
-            self.icons.tiles.len(),
-            logical(self.stage.width),
-            logical(self.view.size().1),
-            logical((self.dock_area.y - self.stage.y).max(0) as u32),
-        );
+        let space = Space {
+            width: logical(self.stage.width),
+            top: logical(self.view.size().1),
+            bottom: logical((self.dock_area.y - self.stage.y).max(0) as u32),
+        };
+        let names = self.icons.names();
+        let grid = self.appearance.desktop_grid;
+        let places = desktop::arrange(&names, &self.icons.spots, space, grid);
         for index in 0..self.icons.tiles.len() {
             let window = self.icons.tiles[index].window;
-            let Some((x, y)) = places.get(index) else {
+            let Some((x, y)) = &places[index] else {
                 self.conn.unmap_window(window)?;
                 continue;
             };
@@ -178,11 +219,12 @@ impl Shell {
         Ok(())
     }
 
-    fn show_icon(&mut self, index: usize) -> Result<()> {
-        let tile = &self.icons.tiles[index];
-        let backdrop = self.below(tile.area)?;
+    /// An icon as it looks in some place on the wallpaper.
+    fn icon_picture(&mut self, index: usize, area: Area) -> Result<Option<Painter>> {
+        let backdrop = self.below(area)?;
         let below = backdrop.as_ref().map(|backdrop| &backdrop.sharp);
-        let Some(painter) = desktop::draw(
+        let tile = &self.icons.tiles[index];
+        Ok(desktop::draw(
             &mut self.fonts,
             &self.look,
             self.scale,
@@ -190,11 +232,16 @@ impl Shell {
             tile.picture.as_deref(),
             below,
             tile.state,
-        ) else {
+        ))
+    }
+
+    fn show_icon(&mut self, index: usize) -> Result<()> {
+        let (window, area) = (self.icons.tiles[index].window, self.icons.tiles[index].area);
+        let Some(painter) = self.icon_picture(index, area)? else {
             return Ok(());
         };
-        self.keep_picture(tile.window, painter.pixmap())?;
-        self.conn.clear_area(false, tile.window, 0, 0, 0, 0)?;
+        self.keep_picture(window, painter.pixmap())?;
+        self.conn.clear_area(false, window, 0, 0, 0, 0)?;
         Ok(())
     }
 
@@ -241,6 +288,12 @@ impl Shell {
                     return self.open_icon(index);
                 }
                 self.icons.last_click = Some((e.event, e.time));
+                self.icons.drag = Some(Drag {
+                    icon: e.event,
+                    grip: (e.event_x, e.event_y),
+                    from: (e.root_x, e.root_y),
+                    ghost: None,
+                });
                 self.select_icon(Some(e.event))
             }
             3 => {
@@ -250,6 +303,153 @@ impl Shell {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The pointer moves with the button held down.
+    pub(super) fn drag_icon(&mut self, e: &MotionNotifyEvent) -> Result<()> {
+        let far = DRAG_THRESHOLD * self.scale;
+        let Some(drag) = &self.icons.drag else {
+            return Ok(());
+        };
+        let moved = |a: i16, b: i16| (f32::from(a) - f32::from(b)).abs() >= far;
+        if drag.ghost.is_none() && !moved(e.root_x, drag.from.0) && !moved(e.root_y, drag.from.1) {
+            return Ok(());
+        }
+        let (grip, ghost) = (drag.grip, drag.ghost);
+        let Some(index) = self.icons.index(drag.icon) else {
+            return self.stop_drag();
+        };
+        let area = Area {
+            x: i32::from(e.root_x) - i32::from(grip.0),
+            y: i32::from(e.root_y) - i32::from(grip.1),
+            ..self.icons.tiles[index].area
+        };
+        let ghost = match ghost {
+            Some(ghost) => ghost,
+            None => {
+                self.icons.last_click = None;
+                let ghost = window(&self.conn, self.root, EventMask::NO_EVENT, true)?;
+                if let Some(drag) = &mut self.icons.drag {
+                    drag.ghost = Some(ghost);
+                }
+                ghost
+            }
+        };
+        self.place(ghost, area)?;
+        if let Some(painter) = self.icon_picture(index, area)? {
+            self.keep_picture(ghost, painter.pixmap())?;
+            self.conn.clear_area(false, ghost, 0, 0, 0, 0)?;
+        }
+        self.conn.map_window(ghost)?;
+        Ok(())
+    }
+
+    fn stop_drag(&mut self) -> Result<()> {
+        if let Some(ghost) = self.icons.drag.take().and_then(|drag| drag.ghost) {
+            self.conn.destroy_window(ghost)?;
+        }
+        Ok(())
+    }
+
+    /// The button was released: the icon stays here.
+    pub(super) fn drop_icon(&mut self, e: &ButtonReleaseEvent) -> Result<()> {
+        let Some(drag) = &self.icons.drag else {
+            return Ok(());
+        };
+        let (icon, grip, moved) = (drag.icon, drag.grip, drag.ghost.is_some());
+        self.stop_drag()?;
+        let Some(index) = self.icons.index(icon).filter(|_| moved) else {
+            return Ok(());
+        };
+        let logical = |root: i16, grip: i16, start: i32| {
+            (i32::from(root) - i32::from(grip) - start) as f32 / self.scale
+        };
+        let at = (
+            logical(e.root_x, grip.0, self.stage.x),
+            logical(e.root_y, grip.1, self.stage.y),
+        );
+        // All of them, so that no other one moves into the place that is free now.
+        let names = self.icons.names();
+        for (name, tile) in names.iter().zip(&self.icons.tiles) {
+            let place = (
+                (tile.area.x - self.stage.x) as f32 / self.scale,
+                (tile.area.y - self.stage.y) as f32 / self.scale,
+            );
+            self.icons.spots.put(name, place);
+        }
+        // As the last one it takes what the others leave.
+        self.icons.spots.put(&names[index], at);
+        self.icons.spots.keep(&names);
+        self.arrange_icons()?;
+        // Remember the cell and not where the pointer was.
+        let tile = &self.icons.tiles[index];
+        let place = (
+            (tile.area.x - self.stage.x) as f32 / self.scale,
+            (tile.area.y - self.stage.y) as f32 / self.scale,
+        );
+        self.icons.spots.put(&names[index], place);
+        self.save_spots();
+        Ok(())
+    }
+
+    fn save_spots(&self) {
+        let Some(path) = spots_file() else { return };
+        if let Err(error) = oneros_core::settings::replace(&path, &self.icons.spots.text()) {
+            eprintln!("oneros-panel: {}: {error}", path.display());
+        }
+    }
+
+    /// Whether some icons were put somewhere by hand.
+    pub(super) fn has_spots(&self) -> bool {
+        !self.icons.spots.is_empty()
+    }
+
+    pub(super) fn tidy_icons(&mut self) -> Result<()> {
+        self.close_menu()?;
+        self.icons.spots = Spots::default();
+        self.save_spots();
+        self.arrange_icons()
+    }
+
+    pub(super) fn ask_name(&mut self, index: usize) -> Result<()> {
+        self.close_menu()?;
+        let Some(tile) = self.icons.tiles.get(index) else {
+            return Ok(());
+        };
+        let Some(question) = Naming::new(self.scale, &tile.item.path) else {
+            return Ok(());
+        };
+        let area = self.middle(question.picture());
+        self.open_popup(Content::Naming(question), area)
+    }
+
+    /// Give a file on the desktop the name that was typed.
+    pub(super) fn rename_icon(&mut self) -> Result<()> {
+        let Some(Content::Naming(question)) = self.popup.as_mut().map(|p| &mut p.menu) else {
+            return Ok(());
+        };
+        let (from, name) = (question.path().to_owned(), question.name().to_owned());
+        let old = from.file_name().unwrap_or_default().to_string_lossy();
+        if old != name {
+            let renamed = folders::check_name(&name)
+                .map_err(str::to_owned)
+                .and_then(|()| {
+                    folders::rename(&from, &from.with_file_name(&name)).map_err(|error| match error
+                        .kind()
+                    {
+                        std::io::ErrorKind::AlreadyExists => "Taka nazwa już jest.".to_owned(),
+                        _ => error.to_string(),
+                    })
+                });
+            if let Err(problem) = renamed {
+                question.refuse(problem);
+                return self.show_menu();
+            }
+            self.icons.spots.rename(&old, &name);
+            self.save_spots();
+        }
+        self.close_menu()?;
+        self.read_desktop()
     }
 
     pub(super) fn open_icon(&mut self, index: usize) -> Result<()> {

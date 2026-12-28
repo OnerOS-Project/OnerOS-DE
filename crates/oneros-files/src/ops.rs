@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nix::errno::Errno;
-use nix::fcntl::{AT_FDCWD, OFlag, RenameFlags, renameat2};
+use nix::fcntl::OFlag;
 use oneros_core::folders::first_free;
+pub use oneros_core::folders::{check_name, rename};
 
 /// The user has stopped it.
 pub fn stopped() -> io::Error {
@@ -39,33 +40,6 @@ pub fn numbered(name: &OsStr, number: u32, is_folder: bool) -> OsString {
         }
     }
     result
-}
-
-/// Whether a name can be given to a file.
-pub fn check_name(name: &str) -> Result<(), &'static str> {
-    match name {
-        "" => Err("Nazwa nie może być pusta."),
-        "." | ".." => Err("Ta nazwa jest zajęta przez system."),
-        _ if name.contains(['/', '\0']) => Err("Nazwa nie może zawierać ukośnika."),
-        _ if name.len() > 255 => Err("Nazwa jest za długa."),
-        _ => Ok(()),
-    }
-}
-
-/// Give a file another place on the same disk. Fails if the name is taken.
-pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    match renameat2(AT_FDCWD, from, AT_FDCWD, to, RenameFlags::RENAME_NOREPLACE) {
-        Ok(()) => Ok(()),
-        // Some file systems do not know this flag. Then there is a moment
-        // between looking and renaming, which is as good as it gets.
-        Err(Errno::EINVAL | Errno::ENOSYS) => {
-            if to.symlink_metadata().is_ok() {
-                return Err(ErrorKind::AlreadyExists.into());
-            }
-            fs::rename(from, to)
-        }
-        Err(error) => Err(error.into()),
-    }
 }
 
 fn is_other_disk(error: &io::Error) -> bool {

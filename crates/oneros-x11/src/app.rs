@@ -101,7 +101,7 @@ struct Host<'a, A> {
     closed: bool,
 }
 
-fn held(state: KeyButMask) -> Held {
+pub fn held(state: KeyButMask) -> Held {
     let state = u16::from(state);
     let has = |mask: ModMask| state & u16::from(mask) != 0;
     Held {

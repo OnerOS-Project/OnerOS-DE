@@ -6,6 +6,9 @@ use std::io::{self, ErrorKind};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 
+use nix::errno::Errno;
+use nix::fcntl::{AT_FDCWD, RenameFlags, renameat2};
+
 const MAX_ATTEMPTS: u32 = 1000;
 
 /// A folder named in `user-dirs.dirs`, usually translated.
@@ -42,6 +45,33 @@ pub fn short(path: &Path) -> String {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
+    }
+}
+
+/// Whether a name can be given to a file.
+pub fn check_name(name: &str) -> Result<(), &'static str> {
+    match name {
+        "" => Err("Nazwa nie może być pusta."),
+        "." | ".." => Err("Ta nazwa jest zajęta przez system."),
+        _ if name.contains(['/', '\0']) => Err("Nazwa nie może zawierać ukośnika."),
+        _ if name.len() > 255 => Err("Nazwa jest za długa."),
+        _ => Ok(()),
+    }
+}
+
+/// Give a file another place on the same disk. Fails if the name is taken.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    match renameat2(AT_FDCWD, from, AT_FDCWD, to, RenameFlags::RENAME_NOREPLACE) {
+        Ok(()) => Ok(()),
+        // Some file systems do not know this flag. Then there is a moment
+        // between looking and renaming, which is as good as it gets.
+        Err(Errno::EINVAL | Errno::ENOSYS) => {
+            if to.symlink_metadata().is_ok() {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(from, to)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 

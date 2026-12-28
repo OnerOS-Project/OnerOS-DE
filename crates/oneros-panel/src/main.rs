@@ -16,6 +16,7 @@ mod files;
 mod finder;
 mod leave;
 mod menu;
+mod naming;
 mod offer;
 mod overview;
 mod preferences;

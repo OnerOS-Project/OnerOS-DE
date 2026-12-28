@@ -48,8 +48,13 @@ pub struct Context {
 }
 
 /// The menu of the desktop. `terminal` is the index of the terminal
-/// application. `can_refresh` adds a restart of the shell, `can_quit` the way out of a session that runs in a window.
-pub fn desktop(terminal: Option<usize>, can_refresh: bool, can_quit: bool) -> Vec<Vec<Entry>> {
+/// application. `can_tidy` puts icons back into
+/// the grid, `can_refresh` adds a restart of the shell, `can_quit` the way out of a session that runs in a window.
+pub fn desktop(
+    terminal: Option<usize>,
+    can_tidy: bool,
+    (can_refresh, can_quit): (bool, bool),
+) -> Vec<Vec<Entry>> {
     let terminal =
         terminal.map(|index| Entry::new("Otwórz terminal", Icon::Terminal, Action::Start(index)));
     let personal = Entry::new(
@@ -57,6 +62,7 @@ pub fn desktop(terminal: Option<usize>, can_refresh: bool, can_quit: bool) -> Ve
         Icon::Palette,
         Action::Settings(Page::Look),
     );
+    let tidy = can_tidy.then(|| Entry::new("Uporządkuj ikony", Icon::Apps, Action::TidyIcons));
     let refresh = can_refresh.then(|| {
         let icon = Icon::Restart;
         Entry::new("Odśwież sesję", icon, Action::RefreshSession)
@@ -67,7 +73,7 @@ pub fn desktop(terminal: Option<usize>, can_refresh: bool, can_quit: bool) -> Ve
             Entry::new("Nowy plik", Icon::NewFile, Action::Create(Kind::File)),
             Entry::new("Nowy folder", Icon::NewFolder, Action::Create(Kind::Folder)),
         ],
-        terminal.into_iter().chain([personal]).collect(),
+        terminal.into_iter().chain(tidy).chain([personal]).collect(),
         refresh.into_iter().chain(quit).collect(),
     ]
 }
@@ -123,7 +129,13 @@ pub fn on_desktop(index: usize, item: &desktop::Item) -> Vec<Vec<Entry>> {
         desktop::Kind::Untrusted => Action::TrustIcon(index),
         _ => Action::OpenIcon(index),
     };
-    let mut groups = vec![vec![Entry::new(open, icon, action)]];
+    let mut first = vec![Entry::new(open, icon, action)];
+    // The name of a program comes from inside its file.
+    if !matches!(item.kind, desktop::Kind::Program(_)) {
+        let rename = Action::AskName(index);
+        first.push(Entry::new("Zmień nazwę", Icon::Rename, rename));
+    }
+    let mut groups = vec![first];
     if item.link {
         let remove = Entry::new("Usuń z pulpitu", Icon::Close, Action::RemoveIcon(index));
         groups.push(vec![remove]);
@@ -280,7 +292,7 @@ mod tests {
     #[test]
     fn offers_what_is_possible() {
         let create = [Action::Create(Kind::File), Action::Create(Kind::Folder)];
-        let nested = Context::new(1.0, desktop(Some(4), true, true)).unwrap();
+        let nested = Context::new(1.0, desktop(Some(4), false, (true, true))).unwrap();
         let rest = [
             Action::Start(4),
             Action::Settings(Page::Look),
@@ -288,7 +300,7 @@ mod tests {
             Action::LogOut,
         ];
         assert_eq!(actions(&nested), [&create[..], &rest].concat());
-        let real = Context::new(1.0, desktop(None, false, false)).unwrap();
+        let real = Context::new(1.0, desktop(None, false, (false, false))).unwrap();
         assert_eq!(
             actions(&real),
             [&create[..], &[Action::Settings(Page::Look)]].concat()
@@ -297,7 +309,7 @@ mod tests {
 
     #[test]
     fn clicks_reach_the_entries_but_not_the_separator() {
-        let menu = Context::new(2.0, desktop(Some(4), true, true)).unwrap();
+        let menu = Context::new(2.0, desktop(Some(4), false, (true, true))).unwrap();
         for entry in &menu.entries {
             let y = ((entry.top + ROW / 2.0) * 2.0) as i16;
             assert_eq!(menu.click(40, y), Some(entry.action));
@@ -309,7 +321,7 @@ mod tests {
 
     #[test]
     fn works_with_the_keyboard() {
-        let mut menu = Context::new(2.0, desktop(Some(0), true, true)).unwrap();
+        let mut menu = Context::new(2.0, desktop(Some(0), false, (true, true))).unwrap();
         assert_eq!(menu.key(Key::Enter), None);
         assert_eq!(menu.key(Key::Up), Some(Action::Redraw));
         assert_eq!(menu.key(Key::Enter), Some(Action::LogOut));
@@ -359,9 +371,10 @@ mod tests {
         let menu = |item| Context::new(1.0, on_desktop(4, &item)).map(|menu| actions(&menu));
         use desktop::Kind::{File, Untrusted};
         let (open, remove) = (Action::OpenIcon(4), Action::RemoveIcon(4));
-        assert_eq!(menu(item(File, false)), Some(vec![open]));
-        assert_eq!(menu(item(File, true)), Some(vec![open, remove]));
+        let rename = Action::AskName(4);
+        assert_eq!(menu(item(File, false)), Some(vec![open, rename]));
+        assert_eq!(menu(item(File, true)), Some(vec![open, rename, remove]));
         let trust = Action::TrustIcon(4);
-        assert_eq!(menu(item(Untrusted, false)), Some(vec![trust]));
+        assert_eq!(menu(item(Untrusted, false)), Some(vec![trust, rename]));
     }
 }

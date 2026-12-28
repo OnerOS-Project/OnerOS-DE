@@ -248,6 +248,7 @@ pub struct Question<T> {
     pub subject: T,
     yes: bool,
     hover: Option<bool>,
+    alone: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +272,7 @@ impl<T> Question<T> {
             subject,
             yes: false,
             hover: None,
+            alone: false,
         }
     }
 
@@ -280,6 +282,25 @@ impl<T> Question<T> {
         self.ready()
     }
 
+    /// Ask for the name of a file. Its ending is kept unless somebody wants to
+    /// change it too, so it is not selected.
+    pub fn with_name(self, name: String, is_folder: bool) -> Self {
+        let ending = std::path::Path::new(&name).extension();
+        let ending = ending.filter(|_| !is_folder).map_or(0, |e| e.len() + 1);
+        let stem = name.len() - ending;
+        let mut question = self.with_text(name);
+        if let Some(text) = &mut question.text {
+            text.select(stem);
+        }
+        question
+    }
+
+    /// It has a window of its own, with a background.
+    pub fn alone(mut self) -> Self {
+        self.alone = true;
+        self
+    }
+
     /// Enter agrees at once, for what can be taken back.
     pub fn ready(mut self) -> Self {
         self.yes = true;
@@ -287,6 +308,9 @@ impl<T> Question<T> {
     }
 
     fn place(&self, window: (f32, f32)) -> Place {
+        if self.alone {
+            return Place::new(0.0, 0.0, window.0, window.1);
+        }
         let h = if self.text.is_some() { 200.0 } else { 156.0 };
         let w = QUESTION.min(window.0 - 24.0);
         let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
@@ -370,10 +394,12 @@ impl<T> Question<T> {
             color: Rgb::new(0, 0, 0),
             alpha: 0.45,
         };
-        painter.fill(0.0, 0.0, window.0, window.1, veil);
         let Place { x, y, w, h } = self.place(window);
-        painter.rounded(x, y, w, h, 14.0, look.solid);
-        painter.outline(x, y, w, h, 14.0, look.line);
+        if !self.alone {
+            painter.fill(0.0, 0.0, window.0, window.1, veil);
+            painter.rounded(x, y, w, h, 14.0, look.solid);
+            painter.outline(x, y, w, h, 14.0, look.line);
+        }
         let (left, room) = (x + 24.0, w - 48.0);
         let title = TextStyle::strong(16.0);
         painter.text_within(fonts, &self.title, left, y + 32.0, title, TEXT, room);
