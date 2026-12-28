@@ -19,6 +19,8 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 | Super+F | Fullscreen on or off |
 | Super+1…4 | Go to a workspace |
 | Super+Shift+1…4 | Send the window to a workspace |
+| Super+PageUp, Super+PageDown | Go to the workspace before or after |
+| Super+Shift+PageUp, Super+Shift+PageDown | Take the window along there |
 | Alt+left button | Move the window from anywhere inside it |
 | Alt+right button | Resize it from the nearest corner |
 

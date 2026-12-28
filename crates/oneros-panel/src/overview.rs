@@ -16,6 +16,9 @@ pub const VEIL: Ink = Ink {
 const LARGEST: f32 = 290.0;
 const CLOSE: f32 = 28.0;
 const LABEL: f32 = 24.0;
+/// How far a pressed window moves before it is carried, and how wide it is then.
+const FAR: f32 = 8.0;
+const CARRIED: f32 = 150.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spot {
@@ -23,6 +26,14 @@ enum Spot {
     /// Position among the windows shown.
     Window(usize),
     Close(usize),
+}
+
+/// A window under the pressed button.
+struct Held {
+    window: u32,
+    from: (f32, f32),
+    /// Where the pointer is, once it has moved far enough.
+    at: Option<(f32, f32)>,
 }
 
 pub struct Overview {
@@ -36,6 +47,7 @@ pub struct Overview {
     look: u32,
     selected: usize,
     hover: Option<Spot>,
+    held: Option<Held>,
 }
 
 /// Columns, and width of a tile, for so many windows in this space.
@@ -72,6 +84,7 @@ impl Overview {
             look: current,
             selected: 0,
             hover: None,
+            held: None,
         })
     }
 
@@ -82,6 +95,10 @@ impl Overview {
     /// Take over what changed while the overview is open.
     pub fn update(&mut self, windows: Vec<Shown>) {
         self.windows = windows;
+        let there = |held: &Held| self.windows.iter().any(|w| w.window == held.window);
+        if !self.held.as_ref().is_some_and(there) {
+            self.held = None;
+        }
         self.selected = self.selected.min(self.shown().len().saturating_sub(1));
         self.hover = None;
     }
@@ -149,7 +166,23 @@ impl Overview {
         })
     }
 
+    /// Whether the pointer carries a window, or is about to.
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
     pub fn point(&mut self, x: i16, y: i16) -> bool {
+        let at = (f32::from(x) / self.scale, f32::from(y) / self.scale);
+        if let Some(held) = &mut self.held {
+            let far = (at.0 - held.from.0).hypot(at.1 - held.from.1) > FAR;
+            if held.at.is_none() && !far {
+                return false;
+            }
+            held.at = Some(at);
+            let workspace = self.spot(x, y).filter(|s| matches!(s, Spot::Workspace(_)));
+            self.hover = workspace;
+            return true;
+        }
         let hover = self.spot(x, y);
         if hover == self.hover {
             return false;
@@ -164,10 +197,37 @@ impl Overview {
     pub fn click(&mut self, x: i16, y: i16) -> Action {
         match self.spot(x, y) {
             Some(Spot::Workspace(index)) => self.look_at(index),
-            Some(Spot::Window(at)) => Action::ShowWindow(self.shown()[at].window),
+            Some(Spot::Window(at)) => {
+                // Decided on release: it may be carried to a workspace.
+                self.held = Some(Held {
+                    window: self.shown()[at].window,
+                    from: (f32::from(x) / self.scale, f32::from(y) / self.scale),
+                    at: None,
+                });
+                Action::Redraw
+            }
             Some(Spot::Close(at)) => Action::CloseWindow(self.shown()[at].window),
             None => Action::Close,
         }
+    }
+
+    /// The button was released.
+    pub fn release(&mut self) -> Option<Action> {
+        let held = self.held.take()?;
+        if held.at.is_none() {
+            return Some(Action::ShowWindow(held.window));
+        }
+        Some(match self.hover.take() {
+            Some(Spot::Workspace(index)) => Action::MoveWindow(held.window, index),
+            _ => Action::Redraw,
+        })
+    }
+
+    /// Send the chosen window to a workspace, counted from one.
+    pub fn send(&self, number: u32) -> Option<Action> {
+        let window = self.shown().get(self.selected)?.window;
+        let there = (1..=self.workspaces).contains(&number);
+        there.then(|| Action::MoveWindow(window, number - 1))
     }
 
     /// Show the windows of a workspace, or go there the second time.
@@ -183,6 +243,7 @@ impl Overview {
         let (count, columns) = (self.shown().len(), self.grid().0);
         let last = count.saturating_sub(1);
         match key {
+            Key::Escape if self.held.take().is_some() => self.hover = None,
             Key::Escape => return Some(Action::Close),
             Key::Enter => {
                 let window = self.shown().get(self.selected).map(|w| w.window);
@@ -244,10 +305,35 @@ impl Overview {
                 painter.icon(Icon::Close, left + 8.0, top + 8.0, 12.0, TEXT);
             }
         }
+        self.draw_carried(fonts, look);
+    }
+
+    /// The window that follows the pointer.
+    fn draw_carried(&mut self, fonts: &mut Fonts, look: &Look) {
+        let Some((held, (x, y))) = self.held.as_ref().and_then(|h| Some((h, h.at?))) else {
+            return;
+        };
+        let Some(shown) = self.windows.iter().find(|w| w.window == held.window) else {
+            return;
+        };
+        let place = (x - CARRIED / 2.0, y - CARRIED * SHAPE / 2.0);
+        let painter = &mut self.painter;
+        windows::draw_picture(painter, fonts, look, shown, place, CARRIED);
+        let (w, h) = (CARRIED, CARRIED * SHAPE);
+        painter.outline(place.0, place.1, w, h, 6.0, look.accent);
+        painter.outline(
+            place.0 - 1.0,
+            place.1 - 1.0,
+            w + 2.0,
+            h + 2.0,
+            7.0,
+            look.accent,
+        );
     }
 
     fn draw_workspace(&mut self, fonts: &mut Fonts, look: &Look, index: u32) {
         let (x, y, w, h) = self.workspace(index);
+        let target = self.hover == Some(Spot::Workspace(index)) && self.is_held();
         let chosen = index == self.look;
         let painter = &mut self.painter;
         painter.rounded(x, y, w, h, 8.0, look.solid);
@@ -264,7 +350,14 @@ impl Overview {
             };
             painter.thumbnail(place.0, place.1, size.0, size.1, 2.0, picture);
         }
-        let line = if chosen {
+        if target {
+            let veil = Ink {
+                color: look.accent,
+                alpha: 0.3,
+            };
+            painter.rounded(x, y, w, h, 8.0, veil);
+        }
+        let line = if chosen || target {
             look.accent.into()
         } else {
             look.line
@@ -312,7 +405,9 @@ mod tests {
         let at = |x: f32, y: f32| (x as i16, y as i16);
         let (inside, close) = (at(x + 20.0, y + 60.0), at(x + w - 15.0, y + 15.0));
         assert!(view.point(inside.0, inside.1) && view.selected == 1);
-        assert_eq!(view.click(inside.0, inside.1), Action::ShowWindow(3));
+        assert_eq!(view.click(inside.0, inside.1), Action::Redraw);
+        assert_eq!(view.release(), Some(Action::ShowWindow(3)));
+        assert_eq!(view.release(), None);
         assert_eq!(view.click(close.0, close.1), Action::CloseWindow(3));
         assert_eq!(view.click(5, 755), Action::Close);
         let (x, y, ..) = view.workspace(1);
@@ -323,6 +418,36 @@ mod tests {
         view.key(Key::Character('4'));
         assert_eq!(view.key(Key::Enter), Some(Action::GoToWorkspace(3)));
         assert_eq!(view.key(Key::Character('9')), None);
+    }
+
+    #[test]
+    fn windows_are_carried_to_workspaces() {
+        let mut view = overview(&[0, 1, 0], (1280.0, 760.0));
+        let at = |(x, y, ..): (f32, f32, f32, f32)| (x as i16 + 10, y as i16 + 10);
+        let (first, third) = (at(view.workspace(0)), at(view.workspace(2)));
+        let (x, y, _) = view.tile(0);
+        let start = (x as i16 + 20, y as i16 + 60);
+        view.click(start.0, start.1);
+        assert!(view.is_held() && !view.point(start.0 + 3, start.1));
+        assert!(view.point(third.0, third.1));
+        assert_eq!(view.release(), Some(Action::MoveWindow(1, 2)));
+        // Beside the workspaces nothing happens, and Escape gives up.
+        view.click(start.0, start.1);
+        view.point(start.0 + 300, start.1 + 100);
+        assert_eq!(view.release(), Some(Action::Redraw));
+        view.click(start.0, start.1);
+        view.point(first.0, first.1);
+        assert_eq!(view.key(Key::Escape), Some(Action::Redraw));
+        assert_eq!(view.release(), None);
+        // The window may close while it is carried.
+        view.click(start.0, start.1);
+        view.update(sample(&[]));
+        assert!(!view.is_held());
+        view.update(sample(&[0, 0]));
+        view.key(Key::End);
+        assert_eq!(view.send(4), Some(Action::MoveWindow(2, 3)));
+        assert_eq!(view.send(5), None);
+        assert_eq!(view.send(0), None);
     }
 
     #[test]

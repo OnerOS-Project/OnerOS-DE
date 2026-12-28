@@ -28,8 +28,8 @@ use oneros_ui::clock::MinuteTimer;
 use oneros_ui::{Key, Look, due, timeout};
 use oneros_x11::{
     Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, displays, download, grab,
-    keep_picture, next_event, place, read_key, read32, round_corners, show_popup, ungrab, upload,
-    whole,
+    keep_picture, next_event, place, read_digit, read_key, read32, round_corners, show_popup,
+    ungrab, upload, whole,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -218,6 +218,7 @@ impl Content {
         match self {
             Self::Start(menu) => menu.is_scrolling(),
             Self::Quick(menu) => menu.is_held(),
+            Self::Overview(menu) => menu.is_held(),
             _ => false,
         }
     }
@@ -226,6 +227,7 @@ impl Content {
         match self {
             Self::Start(menu) => menu.release().then_some(Action::Redraw),
             Self::Quick(menu) => menu.release(),
+            Self::Overview(menu) => menu.release(),
             _ => None,
         }
     }
@@ -937,6 +939,16 @@ impl Shell {
                     if (popup.window == e.event || held) && popup.menu.point(x, y, &self.apps) {
                         self.show_menu()?;
                     }
+                }
+            }
+            // As outside of the overview, with or without Super.
+            Event::KeyPress(e)
+                if e.state.contains(KeyButMask::SHIFT)
+                    && let Some(Content::Overview(view)) = self.popup.as_ref().map(|p| &p.menu)
+                    && let Some(digit) = read_digit(&self.conn, e)? =>
+            {
+                if let Some(action) = view.send(digit) {
+                    self.act(action)?;
                 }
             }
             Event::KeyPress(e) => {
@@ -2028,6 +2040,14 @@ impl Shell {
             }
             Action::Fill(window) => self.fill_half(window),
             Action::CloseWindow(window) => self.ask_to_close(window, x11rb::CURRENT_TIME),
+            Action::MoveWindow(window, index) => {
+                self.ask(
+                    window,
+                    self.atoms._NET_WM_DESKTOP,
+                    [index, FROM_PAGER, 0, 0, 0],
+                )?;
+                self.show_menu()
+            }
             Action::GoToWorkspace(index) => {
                 self.close_menu()?;
                 let data = [index, x11rb::CURRENT_TIME, 0, 0, 0];

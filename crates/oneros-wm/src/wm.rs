@@ -1262,6 +1262,10 @@ impl Wm {
                 self.desktop.switch_workspace(index);
                 return Ok(());
             }
+            Action::Beside { forward, carry } => {
+                self.desktop.go_beside(forward, carry);
+                return Ok(());
+            }
             _ => {}
         }
         let Some(window) = self.desktop.active() else {
@@ -1279,6 +1283,7 @@ impl Wm {
             Action::Switch { .. }
             | Action::Overview
             | Action::LockScreen
+            | Action::Beside { .. }
             | Action::Workspace(_) => {}
         }
         Ok(())

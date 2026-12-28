@@ -16,6 +16,8 @@ const RIGHT: u32 = 0xff53;
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 const F4: u32 = 0xffc1;
+const PAGE_UP: u32 = 0xff55;
+const PAGE_DOWN: u32 = 0xff56;
 /// Both Alt keys and both Meta keys, which often share the Alt modifier.
 const ALT_KEYS: [u32; 4] = [0xffe9, 0xffea, 0xffe7, 0xffe8];
 
@@ -41,6 +43,12 @@ pub enum Action {
     ToggleFullscreen,
     Workspace(usize),
     SendToWorkspace(usize),
+    /// The workspace before or after this one.
+    Beside {
+        forward: bool,
+        /// The active window comes along.
+        carry: bool,
+    },
 }
 
 /// What a key does while windows are being switched.
@@ -81,6 +89,11 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
     for (held, kind) in [(ALT, Switch::Applications), (SUPER, Switch::Windows)] {
         for (modifiers, forward) in [(held, true), (held | ModMask::SHIFT, false)] {
             list.push((modifiers, TAB, Action::Switch { kind, forward }));
+        }
+    }
+    for (key, forward) in [(PAGE_UP, false), (PAGE_DOWN, true)] {
+        for (modifiers, carry) in [(SUPER, false), (SUPER | ModMask::SHIFT, true)] {
+            list.push((modifiers, key, Action::Beside { forward, carry }));
         }
     }
     for (index, digit) in (b'1'..=b'9').enumerate().take(workspaces) {

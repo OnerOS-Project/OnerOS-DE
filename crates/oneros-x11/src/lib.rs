@@ -24,7 +24,8 @@ pub use round::{coverage, inset, round_corners};
 pub use wallpaper::{Glass, Wallpaper, WallpaperAtoms};
 
 pub use window::{
-    create_window, grab, keep_picture, place, read_key, set_class, show_popup, ungrab, whole,
+    create_window, grab, keep_picture, place, read_digit, read_key, set_class, show_popup, ungrab,
+    whole,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

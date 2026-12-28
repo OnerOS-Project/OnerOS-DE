@@ -57,6 +57,8 @@ pub enum Action {
     /// For the overview of windows.
     ShowWindow(u32),
     CloseWindow(u32),
+    /// To a workspace.
+    MoveWindow(u32, u32),
     /// Put a window into the half that is offered.
     Fill(u32),
     GoToWorkspace(u32),

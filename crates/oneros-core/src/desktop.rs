@@ -415,6 +415,25 @@ impl<I: Copy + Eq> Desktop<I> {
         }
     }
 
+    /// Go to the next workspace or the one before, and take the active window
+    /// along if wanted.
+    pub fn go_beside(&mut self, forward: bool, carry: bool) {
+        let next = self
+            .workspace
+            .checked_add_signed(if forward { 1 } else { -1 });
+        let Some(next) = next.filter(|next| *next < self.workspaces) else {
+            return;
+        };
+        let carried = self.active().filter(|_| carry);
+        if let Some(window) = carried {
+            self.send_to_workspace(window, next);
+        }
+        self.switch_workspace(next);
+        if let Some(window) = carried {
+            self.activate(window);
+        }
+    }
+
     /// Move a window and its dialogs to another workspace.
     pub fn send_to_workspace(&mut self, id: I, workspace: usize) {
         if workspace >= self.workspaces {
@@ -693,6 +712,23 @@ mod tests {
         d.send_to_workspace(2, 99);
         assert_eq!(d.workspace(), 1);
         assert!(d.visible(2));
+    }
+
+    #[test]
+    fn windows_come_along_to_the_workspace_beside() {
+        let mut d = desktop(2);
+        d.go_beside(false, true);
+        assert_eq!((d.workspace(), d.active()), (0, Some(2)));
+        d.go_beside(true, true);
+        assert_eq!((d.workspace(), d.active()), (1, Some(2)));
+        d.go_beside(false, false);
+        assert_eq!((d.workspace(), d.active()), (0, Some(1)));
+        for _ in 0..9 {
+            d.go_beside(true, false);
+        }
+        assert_eq!(d.workspace(), d.workspaces() - 1);
+        d.go_beside(false, true);
+        assert_eq!(d.workspace(), d.workspaces() - 2);
     }
 
     #[test]

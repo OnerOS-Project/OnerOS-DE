@@ -116,6 +116,13 @@ pub fn ungrab(conn: &RustConnection) -> Result<()> {
 }
 
 /// What a key press means on the current layout.
+/// The digit of a key, whether it needs Shift or not.
+pub fn read_digit(conn: &RustConnection, e: &KeyPressEvent) -> Result<Option<u32>> {
+    let map = conn.get_keyboard_mapping(e.detail, 1)?.reply()?;
+    let digit = |symbol: &u32| char::from_u32(*symbol).and_then(|c| c.to_digit(10));
+    Ok(map.keysyms.iter().take(2).find_map(digit))
+}
+
 pub fn read_key(conn: &RustConnection, e: &KeyPressEvent) -> Result<Option<Key>> {
     let map = conn.get_keyboard_mapping(e.detail, 1)?.reply()?;
     let state = u16::from(e.state);
