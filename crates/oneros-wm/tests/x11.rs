@@ -573,6 +573,86 @@ fn applications_can_ask_for_geometry_and_no_frame() {
 }
 
 #[test]
+fn gtk_windows_with_their_own_title_get_the_line() {
+    let s = Session::new();
+    let open = |shadow: u32| {
+        let w = s.create(300, 200);
+        s.set(w, "_MOTIF_WM_HINTS", AtomEnum::CARDINAL, &[2, 0, 0, 0, 0]);
+        s.set(w, "_GTK_THEME_VARIANT", AtomEnum::CARDINAL, &[0]);
+        s.set(w, "_GTK_FRAME_EXTENTS", AtomEnum::CARDINAL, &[shadow; 4]);
+        let kind = s.atom("_NET_WM_WINDOW_TYPE_NORMAL");
+        s.set(w, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &[kind]);
+        s.map(w);
+        s.wait_active(w);
+        w
+    };
+    let w = open(0);
+    assert_eq!(s.get(w, "_NET_FRAME_EXTENTS"), [BORDER as u32; 4]);
+    let (x, y, ..) = s.geometry(w);
+    // The corners are cut off, the edge resizes.
+    let frame = s.conn.query_tree(w).unwrap().reply().unwrap().parent;
+    let kind = SK::BOUNDING;
+    let shape = s.conn.shape_get_rectangles(frame, kind).unwrap();
+    assert!(shape.reply().unwrap().rectangles.len() > 8);
+    s.drag(LEFT, (x + 150, y - 1), (0, -40));
+    s.wait((x, y - 40, 300, 240), || s.geometry(w));
+    // Maximized, nothing is left around it.
+    let states = ["HORZ", "VERT"].map(|s| format!("_NET_WM_STATE_MAXIMIZED_{s}"));
+    let [a, b] = states.map(|name| s.atom(&name));
+    s.message(w, "_NET_WM_STATE", [1, a, b, 0, 0]);
+    s.wait(vec![0; 4], || s.get(w, "_NET_FRAME_EXTENTS"));
+    // GTK does not always say in time what it is.
+    let late = s.create(300, 200);
+    let kind = s.atom("_NET_WM_WINDOW_TYPE_NORMAL");
+    s.set(
+        late,
+        "_MOTIF_WM_HINTS",
+        AtomEnum::CARDINAL,
+        &[2, 0, 0, 0, 0],
+    );
+    s.set(late, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &[kind]);
+    s.map(late);
+    s.wait_active(late);
+    assert_eq!(s.get(late, "_NET_FRAME_EXTENTS"), [0; 4]);
+    s.set(late, "_GTK_THEME_VARIANT", AtomEnum::CARDINAL, &[0]);
+    s.wait(vec![BORDER as u32; 4], || s.get(late, "_NET_FRAME_EXTENTS"));
+    // With a shadow, a line around it would be in the wrong place.
+    assert_eq!(s.get(open(20), "_NET_FRAME_EXTENTS"), [0; 4]);
+}
+
+#[test]
+fn menus_of_applications_get_round_corners() {
+    let s = Session::new();
+    let open = |kind: Option<&str>| {
+        let menu = s.conn.generate_id().unwrap();
+        let aux = CreateWindowAux::new().override_redirect(1);
+        let class = WindowClass::INPUT_OUTPUT;
+        s.conn
+            .create_window(0, menu, s.root, 10, 10, 120, 80, 0, class, 0, &aux)
+            .unwrap();
+        if let Some(kind) = kind {
+            let kind = s.atom(kind);
+            s.set(menu, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM, &[kind]);
+        }
+        s.conn.map_window(menu).unwrap();
+        menu
+    };
+    let rows = |window| {
+        let kind = SK::BOUNDING;
+        let shape = s.conn.shape_get_rectangles(window, kind).unwrap();
+        let rows = shape.reply().unwrap().rectangles;
+        (rows.len() > 4, rows.iter().map(|r| r.width).max())
+    };
+    let other = open(None);
+    let menu = open(Some("_NET_WM_WINDOW_TYPE_POPUP_MENU"));
+    s.wait((true, Some(120)), || rows(menu));
+    let aux = ConfigureWindowAux::new().width(200);
+    s.conn.configure_window(menu, &aux).unwrap();
+    s.wait((true, Some(200)), || rows(menu));
+    assert_eq!(rows(other), (false, Some(120)));
+}
+
+#[test]
 fn dialogs_are_centred_on_their_parent_and_stay_above() {
     let s = Session::new();
     let parent = s.open(400, 300);
@@ -662,7 +742,8 @@ fn an_idle_window_manager_never_wakes_up() {
         let line = text.lines().find(|l| l.starts_with("voluntary_ctxt"));
         line.map(str::to_owned)
     };
-    sleep(Duration::from_millis(300));
+    // Corners get their last look about a second after a window appears.
+    sleep(Duration::from_millis(1500));
     let before = switches();
     // Moving the pointer over the content concerns only the application.
     let (x, y) = s.center(w);

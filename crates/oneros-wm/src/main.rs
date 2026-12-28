@@ -5,6 +5,7 @@
 mod cutout;
 mod frame;
 mod keys;
+mod popups;
 mod props;
 mod wm;
 

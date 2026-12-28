@@ -8,6 +8,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::Result;
+use crate::frame::Decoration;
 
 x11rb::atom_manager! {
     pub Atoms: AtomsCookie {
@@ -17,6 +18,8 @@ x11rb::atom_manager! {
         WM_PROTOCOLS,
         WM_STATE,
         WM_TAKE_FOCUS,
+        _GTK_FRAME_EXTENTS,
+        _GTK_THEME_VARIANT,
         _MOTIF_WM_HINTS,
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST,
@@ -41,9 +44,16 @@ x11rb::atom_manager! {
         _NET_WM_STRUT,
         _NET_WM_STRUT_PARTIAL,
         _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_COMBO,
         _NET_WM_WINDOW_TYPE_DESKTOP,
+        _NET_WM_WINDOW_TYPE_DIALOG,
         _NET_WM_WINDOW_TYPE_DOCK,
+        _NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+        _NET_WM_WINDOW_TYPE_MENU,
+        _NET_WM_WINDOW_TYPE_NORMAL,
+        _NET_WM_WINDOW_TYPE_POPUP_MENU,
         _NET_WM_WINDOW_TYPE_SPLASH,
+        _NET_WM_WINDOW_TYPE_TOOLTIP,
         _NET_WORKAREA,
         _ONEROS_APPEARANCE_CHANGED,
         _XROOTPMAP_ID,
@@ -185,11 +195,38 @@ impl Props<'_> {
         Ok(value.first().copied())
     }
 
-    /// Whether the application draws its own title bar.
-    pub fn wants_no_frame(&self, window: Window) -> Result<bool> {
+    /// What the application leaves to us.
+    pub fn decoration(&self, window: Window) -> Result<Decoration> {
         const DECORATIONS: u32 = 1 << 1;
         let hints = self.read32(window, self.atoms._MOTIF_WM_HINTS, 5)?;
-        Ok(matches!(hints[..], [flags, _, 0, ..] if flags & DECORATIONS != 0))
+        if !matches!(hints[..], [flags, _, 0, ..] if flags & DECORATIONS != 0) {
+            return Ok(Decoration::Full);
+        }
+        // Splash screens, games and the like want nothing at all. Windows of GTK
+        // have a title bar of their own, and no edges without a compositing
+        // manager. With one they draw a shadow, for which they reserve space.
+        let gtk = self.exists(window, self.atoms._GTK_THEME_VARIANT)?;
+        let shadow = self.read32(window, self.atoms._GTK_FRAME_EXTENTS, 4)?;
+        let kinds = self.read32(window, self.atoms._NET_WM_WINDOW_TYPE, 8)?;
+        let ordinary = [
+            self.atoms._NET_WM_WINDOW_TYPE_NORMAL,
+            self.atoms._NET_WM_WINDOW_TYPE_DIALOG,
+        ];
+        let ordinary = kinds.first().is_some_and(|kind| ordinary.contains(kind));
+        Ok(if gtk && ordinary && shadow.iter().all(|size| *size == 0) {
+            Decoration::Line
+        } else {
+            Decoration::None
+        })
+    }
+
+    fn exists(&self, window: Window, property: Atom) -> Result<bool> {
+        let request = self
+            .conn
+            .get_property(false, window, property, AtomEnum::ANY, 0, 0)?;
+        Ok(request
+            .reply()
+            .is_ok_and(|reply| reply.type_ != x11rb::NONE))
     }
 
     pub fn struts(&self, window: Window) -> Result<Vec<Strut>> {

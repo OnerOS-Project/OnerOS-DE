@@ -35,14 +35,16 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
 
 - An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
-- The SHAPE extension cuts the corners. It only knows whole pixels, so the pixels on the curve are mixed with what lies behind, which is read from the screen next to them. This happens when a window moves, resizes or changes its place in the stack, and once more 80 ms later. If something behind changes by itself, those few pixels keep the old colour until then. On a server without SHAPE the corners are square.
+- The SHAPE extension cuts the corners. It only knows whole pixels, so the pixels on the curve are mixed with what lies behind, which is read from the screen next to them. This happens when a window moves, resizes or changes its place in the stack, and again 80 ms and about a second later. If something behind changes by itself, those few pixels keep the old colour until then. On a server without SHAPE the corners are square.
+- Windows of GTK that draw their own title bar get the line and the corners, but no title bar. They are recognized by `_GTK_THEME_VARIANT`, the type normal or dialog, and no space reserved for a shadow. Other windows that ask for no frame, such as games and splash screens, get nothing. Programs that draw their own title bar without GTK therefore stay square.
+- Menus and tooltips of applications get round corners by SHAPE alone, without smoothing, unless they have a shape or transparent parts.
 - Titles use the font of the shell. On screens with other than 24 bits per pixel the title bar stays empty, but its buttons work.
 
 ## Transparent windows
 
 Some applications draw a shadow around their menus and need a compositing manager to show it. Without one (D-016), the X server shows it in black. `oneros-wm` therefore cuts off the parts of such windows that are more than half transparent: there is no shadow, but no black edge either.
 
-This applies to windows with an alpha channel that have no frame of ours, and not to those that set their own shape. The window is read again when it changes, at most once a second if it keeps changing. A menu that grows by animation without resizing its window could be cut too early; none has been seen so far.
+This applies to windows with an alpha channel that have no frame of ours, and not to those that set their own shape. The window is read again when it changes, at most once a second if it keeps changing. A menu that has drawn nothing yet stays hidden for up to 3 seconds: GTK 4 needed over one for its first menu with software rendering. A menu that grows by animation without resizing its window could be cut too early; none has been seen so far.
 
 Menus stay invisible until they have drawn something, or for a quarter of a second at most, so that no black flashes up. This uses the Composite extension for the moment of opening only. While a compositing manager runs, all of this is off. Tried with Audacity 4, which uses Qt.
 

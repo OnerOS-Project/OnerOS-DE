@@ -21,8 +21,9 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::Result;
 use crate::cutout::Cutouts;
-use crate::frame::{self, Around, Look, Painter, Part};
+use crate::frame::{self, Around, Decoration, Look, Painter, Part};
 use crate::keys::{Action, Keys};
+use crate::popups::{self, Popups};
 use crate::props::{Atoms, Props};
 
 const WORKSPACES: usize = 4;
@@ -32,6 +33,8 @@ const DRAG_THRESHOLD: i32 = 4;
 /// How long the windows behind may take to draw themselves again before the
 /// corners of frames are matched with them for good.
 const SETTLE: Duration = Duration::from_millis(80);
+/// The same for applications that are slow to draw their window at the start.
+const LAST_LOOK: Duration = Duration::from_secs(1);
 /// Smallest content of a framed window, so that its title bar stays usable.
 const MIN_CONTENT: (i32, i32) = (80, 20);
 
@@ -44,15 +47,15 @@ type Written = HashMap<Atom, Vec<u32>>;
 struct Client {
     window: Window,
     frame: Window,
-    /// Lies in the frame above the content, see [`Painter::shape`].
-    corners: Window,
+    /// Lie in the frame above the content, see [`Painter::shape`].
+    corners: [Window; 2],
     /// Invisible and larger than the frame, so that its thin edges can be
     /// grabbed.
     grip: Window,
     title: String,
     limits: SizeLimits,
     static_gravity: bool,
-    undecorated: bool,
+    decoration: Decoration,
     /// `_NET_WM_STATE` entries that this window manager does not act on.
     other_states: Vec<Atom>,
 
@@ -113,9 +116,12 @@ pub struct Wm {
     clients: Vec<Client>,
     fixtures: Vec<Fixture>,
     cutouts: Cutouts,
+    popups: Popups,
     /// Something moved, so the corners need another look, now and once more.
     moved: bool,
     settled_at: Option<Instant>,
+    /// Whether to look once more after that.
+    last_look: bool,
 
     queue: VecDeque<Event>,
     drag: Option<Drag>,
@@ -222,8 +228,10 @@ impl Wm {
             clients: Vec::new(),
             fixtures: Vec::new(),
             cutouts,
+            popups: Popups::default(),
             moved: false,
             settled_at: None,
+            last_look: false,
             queue: VecDeque::new(),
             drag: None,
             pressed: None,
@@ -274,14 +282,17 @@ impl Wm {
             .is_some();
         if std::mem::take(&mut self.moved) {
             self.settled_at = Some(Instant::now() + SETTLE);
+            self.last_look = true;
         } else if !settled {
             return Ok(());
+        } else if std::mem::take(&mut self.last_look) {
+            self.settled_at = Some(Instant::now() + LAST_LOOK);
         }
         let screen = self.conn.get_geometry(self.root)?.reply()?;
         let screen = (screen.width.into(), screen.height.into());
         for client in &mut self.clients {
-            let edges = client.extents.is_some_and(|extents| extents.bottom > 0);
-            if client.visible != Some(true) || !edges {
+            let extents = client.extents.unwrap_or_default();
+            if client.visible != Some(true) || extents.bottom == 0 {
                 continue;
             }
             let around = self
@@ -418,6 +429,11 @@ impl Wm {
             return Ok(());
         };
 
+        // Before reading, so that no later change is missed.
+        self.conn.change_window_attributes(
+            window,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )?;
         let normal = props.normal(window)?;
         let states = props.read32(window, self.atoms._NET_WM_STATE, 32)?;
         let known = [
@@ -426,13 +442,12 @@ impl Wm {
             self.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
             self.atoms._NET_WM_STATE_MAXIMIZED_VERT,
         ];
-        let undecorated =
-            props.wants_no_frame(window)? || kinds.contains(&self.atoms._NET_WM_WINDOW_TYPE_SPLASH);
-        let extents = if undecorated {
-            frame::NONE
+        let decoration = if kinds.contains(&self.atoms._NET_WM_WINDOW_TYPE_SPLASH) {
+            Decoration::None
         } else {
-            frame::NORMAL
+            props.decoration(window)?
         };
+        let extents = decoration.extents(false);
 
         let parent = props.transient_for(window)?.filter(|&p| p != window);
         let content = Rect::new(
@@ -503,20 +518,22 @@ impl Wm {
         self.conn
             .configure_window(window, &ConfigureWindowAux::new().border_width(0))?;
         self.conn.reparent_window(window, frame, 0, 0)?;
-        let corners = self.conn.generate_id()?;
-        self.conn.create_window(
-            x11rb::COPY_DEPTH_FROM_PARENT,
-            corners,
-            frame,
-            0,
-            0,
-            1,
-            1,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            0,
-            &CreateWindowAux::new(),
-        )?;
+        let corners = [self.conn.generate_id()?, self.conn.generate_id()?];
+        for corners in corners {
+            self.conn.create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                corners,
+                frame,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new(),
+            )?;
+        }
         let grip = self.conn.generate_id()?;
         let pointer =
             EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
@@ -574,7 +591,7 @@ impl Wm {
             title,
             limits: normal.limits,
             static_gravity: normal.static_gravity,
-            undecorated,
+            decoration,
             other_states: states.into_iter().filter(|s| !known.contains(s)).collect(),
             rect: Rect::default(),
             extents: None,
@@ -588,7 +605,7 @@ impl Wm {
             around: Around::default(),
         });
         self.desktop.add(model);
-        if undecorated {
+        if decoration == Decoration::None {
             self.cutouts.add(&self.conn, window, frame)?;
         }
         Ok(())
@@ -768,7 +785,11 @@ impl Wm {
                 self.cutouts.popup_created(&self.conn, e.window)?;
             }
             Event::MapNotify(e) if e.event == self.root && e.override_redirect => {
-                self.cutouts.popup_mapped(&self.conn, e.window)?;
+                let menu = popups::is_menu(&self.conn, &self.atoms, e.window)?;
+                self.cutouts.popup_mapped(&self.conn, e.window, menu)?;
+                if menu {
+                    self.popups.mapped(&self.conn, e.window)?;
+                }
             }
             Event::DamageNotify(e) => self.cutouts.changed(e.drawable),
             Event::UnmapNotify(e) => {
@@ -793,6 +814,7 @@ impl Wm {
             }
             Event::DestroyNotify(e) => {
                 self.cutouts.remove(&self.conn, e.window)?;
+                self.popups.remove(e.window);
                 if self.fixtures.iter().any(|f| f.window == e.window) {
                     self.remove_fixture(e.window)?;
                 }
@@ -801,6 +823,8 @@ impl Wm {
             Event::ConfigureNotify(e) if e.window == self.root => self.update_monitors()?,
             Event::ConfigureNotify(e) => {
                 self.cutouts
+                    .resized(&self.conn, e.window, (e.width, e.height))?;
+                self.popups
                     .resized(&self.conn, e.window, (e.width, e.height))?;
             }
             Event::RandrScreenChangeNotify(_) => self.update_monitors()?,
@@ -874,16 +898,26 @@ impl Wm {
         } else if property == AtomEnum::WM_TRANSIENT_FOR.into() {
             let parent = self.props().transient_for(window)?;
             self.desktop.set_parent(window, parent);
-        } else if property == self.atoms._MOTIF_WM_HINTS {
-            let undecorated = self.props().wants_no_frame(window)?;
+        } else if [
+            self.atoms._MOTIF_WM_HINTS,
+            // GTK may set these only after its window has appeared.
+            self.atoms._GTK_THEME_VARIANT,
+            self.atoms._GTK_FRAME_EXTENTS,
+            self.atoms._NET_WM_WINDOW_TYPE,
+        ]
+        .contains(&property)
+        {
+            let decoration = self.props().decoration(window)?;
             let client = &mut self.clients[index];
-            if undecorated != client.undecorated {
-                client.undecorated = undecorated;
-                let (old, new) = if undecorated {
-                    (frame::NORMAL, frame::NONE)
+            if decoration != client.decoration {
+                let old = client.decoration.extents(false);
+                let new = decoration.extents(false);
+                client.decoration = decoration;
+                if decoration == Decoration::None {
+                    self.cutouts.add(&self.conn, window, client.frame)?;
                 } else {
-                    (frame::NONE, frame::NORMAL)
-                };
+                    self.cutouts.remove(&self.conn, window)?;
+                }
                 if let Some(model) = self.desktop.window(window) {
                     // The content keeps its place unless the title would be lost.
                     let mut rect = new.outer(old.inner(model.floating));
@@ -913,11 +947,7 @@ impl Wm {
         if dragging || model.maximized || model.fullscreen {
             return Ok(());
         }
-        let extents = if client.undecorated {
-            frame::NONE
-        } else {
-            frame::NORMAL
-        };
+        let extents = client.decoration.extents(false);
         let mut content = extents.inner(model.floating);
         if e.value_mask.contains(ConfigWindow::WIDTH) {
             content.width = e.width.into();
@@ -961,11 +991,7 @@ impl Wm {
             self.desktop.switch_workspace(data[0] as usize);
         } else if kind == self.atoms._NET_REQUEST_FRAME_EXTENTS {
             // Asked before the window is shown, to plan its size.
-            let extents = if self.props().wants_no_frame(window)? {
-                frame::NONE
-            } else {
-                frame::NORMAL
-            };
+            let extents = self.props().decoration(window)?.extents(false);
             self.write_extents(window, extents)?;
         }
         if !self.clients.iter().any(|c| c.window == window) {
@@ -1377,7 +1403,7 @@ impl Wm {
                 };
                 let extents = client.extents.unwrap_or_default();
                 let mut limits = client.limits;
-                if !client.undecorated {
+                if client.decoration == Decoration::Full {
                     limits.min.0 = limits.min.0.max(MIN_CONTENT.0);
                     limits.min.1 = limits.min.1.max(MIN_CONTENT.1);
                 }
@@ -1439,12 +1465,10 @@ impl Wm {
         let highlighted = self.desktop.highlighted() == Some(window);
         let visible = highlighted || self.desktop.visible(window);
         let client = &mut self.clients[index];
-        let extents = if model.fullscreen || client.undecorated {
-            frame::NONE
-        } else if model.maximized {
-            frame::MAXIMIZED
+        let extents = if model.fullscreen {
+            Decoration::None.extents(false)
         } else {
-            frame::NORMAL
+            client.decoration.extents(model.maximized)
         };
         let rect = sane(rect);
 

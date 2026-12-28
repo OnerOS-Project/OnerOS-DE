@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use oneros_x11::round_corners;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::composite::{self, ConnectionExt as _, Redirect};
 use x11rb::protocol::damage::{self, ConnectionExt as _, ReportLevel};
@@ -18,6 +19,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
 use crate::Result;
+use crate::popups::RADIUS;
 
 /// The only depth with transparency.
 const DEPTH: u8 = 32;
@@ -25,8 +27,9 @@ const DEPTH: u8 = 32;
 const VISIBLE: u8 = 128;
 /// Time between two looks at a window that keeps changing. It doubles each time.
 const PAUSES: (Duration, Duration) = (Duration::from_millis(50), Duration::from_secs(1));
-/// How long a mapped popup may stay hidden while it draws nothing visible.
-const PATIENCE: Duration = Duration::from_millis(250);
+/// How long a mapped popup may stay hidden while it draws nothing visible. It
+/// would be black. Software rendering can take over a second for the first one.
+const PATIENCE: Duration = Duration::from_secs(3);
 /// A more complicated shape costs more than it helps.
 const MOST_RECTANGLES: usize = 8192;
 
@@ -38,6 +41,8 @@ struct Cut {
     due: Option<Instant>,
     last: Option<Instant>,
     pause: Duration,
+    /// A menu or tooltip, which gets round corners if it has none.
+    menu: bool,
     /// Kept off the screen until there is something to see.
     hidden: bool,
     /// When to show it anyway.
@@ -87,10 +92,16 @@ impl Cutouts {
         Ok(())
     }
 
-    pub fn popup_mapped(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+    pub fn popup_mapped(
+        &mut self,
+        conn: &RustConnection,
+        window: Window,
+        menu: bool,
+    ) -> Result<()> {
         self.add(conn, window, window)?;
         if let Some(cut) = self.windows.get_mut(&window) {
             let now = Instant::now();
+            cut.menu = menu;
             (cut.due, cut.last, cut.pause) = (Some(now), None, PAUSES.0);
             cut.reveal = cut.hidden.then(|| now + PATIENCE);
         }
@@ -134,6 +145,7 @@ impl Cutouts {
             due: Some(Instant::now()),
             last: None,
             pause: PAUSES.0,
+            menu: false,
             hidden: false,
             reveal: None,
             shaped: false,
@@ -231,16 +243,22 @@ impl Cutouts {
             let Some(rows) = opaque_parts(&image.data, width.into(), alpha) else {
                 continue;
             };
-            conn.shape_rectangles(
-                SO::SET,
-                SK::BOUNDING,
-                ClipOrdering::YX_BANDED,
-                cut.target,
-                0,
-                0,
-                &rows,
-            )?
-            .ignore_error();
+            let is_whole = matches!(rows[..], [r] if (r.width, r.height) == cut.size);
+            if cut.menu && is_whole {
+                let size = (width.into(), height.into());
+                round_corners(conn, cut.target, size, RADIUS)?;
+            } else {
+                conn.shape_rectangles(
+                    SO::SET,
+                    SK::BOUNDING,
+                    ClipOrdering::YX_BANDED,
+                    cut.target,
+                    0,
+                    0,
+                    &rows,
+                )?
+                .ignore_error();
+            }
             cut.shaped = true;
             show(conn, *window, cut)?;
         }

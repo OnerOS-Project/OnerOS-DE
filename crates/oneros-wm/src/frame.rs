@@ -35,18 +35,44 @@ pub const NORMAL: Extents = Extents {
     bottom: BORDER,
 };
 /// Maximized windows need no edges to grab.
-pub const MAXIMIZED: Extents = Extents {
+const MAXIMIZED: Extents = Extents {
     left: 0,
     right: 0,
     top: TITLE,
     bottom: 0,
 };
-pub const NONE: Extents = Extents {
+/// Only the line, around windows that draw their own title bar.
+const LINE_ONLY: Extents = Extents {
+    left: BORDER,
+    right: BORDER,
+    top: BORDER,
+    bottom: BORDER,
+};
+const NONE: Extents = Extents {
     left: 0,
     right: 0,
     top: 0,
     bottom: 0,
 };
+
+/// What we draw around a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decoration {
+    Full,
+    Line,
+    None,
+}
+
+impl Decoration {
+    pub fn extents(self, maximized: bool) -> Extents {
+        match self {
+            Self::Full if maximized => MAXIMIZED,
+            Self::Full => NORMAL,
+            Self::Line if !maximized => LINE_ONLY,
+            Self::Line | Self::None => NONE,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -188,13 +214,13 @@ impl Painter {
 
     /// Round the corners of a frame that has edges, and only of such.
     ///
-    /// The content reaches into the lower corners. `corners` lies above it and
-    /// shows the line there.
+    /// The content reaches into the lower corners, and into the upper ones if we
+    /// draw no title. `corners` lie above it and show the line there.
     pub fn shape(
         &self,
         conn: &RustConnection,
         frame: Window,
-        corners: Window,
+        [upper, lower]: [Window; 2],
         (width, height): (i32, i32),
         extents: Extents,
     ) -> Result<()> {
@@ -204,13 +230,14 @@ impl Painter {
         let kind = shape::SK::BOUNDING;
         if extents.bottom == 0 || width < 2 * RADIUS || height < 2 * RADIUS {
             conn.shape_mask(shape::SO::SET, kind, frame, 0, 0, x11rb::NONE)?;
-            conn.unmap_window(corners)?;
+            conn.unmap_window(upper)?;
+            conn.unmap_window(lower)?;
             return Ok(());
         }
         round_corners(conn, frame, (width, height), RADIUS)?;
-        let line: Vec<_> = (0..RADIUS)
-            .flat_map(|y| {
-                let row = RADIUS - 1 - y;
+        let line = |upper: bool| -> Vec<_> {
+            let rows = (0..RADIUS).flat_map(|y| {
+                let row = if upper { y } else { RADIUS - 1 - y };
                 let (start, end) = drawn_part(row);
                 [start, width - end].map(|x| Rectangle {
                     x: x as i16,
@@ -218,25 +245,32 @@ impl Painter {
                     width: (end - start) as u16,
                     height: 1,
                 })
-            })
-            .collect();
-        let order = ClipOrdering::UNSORTED;
-        conn.shape_rectangles(shape::SO::SET, kind, order, corners, 0, 0, &line)?;
-        conn.configure_window(
-            corners,
-            &ConfigureWindowAux::new()
-                .y(height - RADIUS)
-                .width(width as u32)
-                .height(RADIUS as u32),
-        )?;
-        conn.map_window(corners)?;
+            });
+            rows.collect()
+        };
+        for (corners, is_upper, y) in [(upper, true, 0), (lower, false, height - RADIUS)] {
+            if is_upper && extents.top > BORDER {
+                conn.unmap_window(corners)?;
+                continue;
+            }
+            let (order, line) = (ClipOrdering::UNSORTED, line(is_upper));
+            conn.shape_rectangles(shape::SO::SET, kind, order, corners, 0, 0, &line)?;
+            conn.configure_window(
+                corners,
+                &ConfigureWindowAux::new()
+                    .y(y)
+                    .width(width as u32)
+                    .height(RADIUS as u32),
+            )?;
+            conn.map_window(corners)?;
+        }
         Ok(())
     }
 
     pub fn draw(
         &mut self,
         conn: &RustConnection,
-        (frame, corners): (Window, Window),
+        (frame, [upper, lower]): (Window, [Window; 2]),
         (width, height): (i32, i32),
         look: &Look,
     ) -> Result<()> {
@@ -249,7 +283,9 @@ impl Painter {
             return Ok(());
         }
         let line = if look.active { self.accent } else { LINE };
-        if self.pictures
+        let has_title = extents.top == TITLE;
+        if has_title
+            && self.pictures
             && let Some(bar) = self.title_bar(width, look, line)
         {
             let area = Area {
@@ -269,43 +305,50 @@ impl Painter {
             width: width.max(0) as u16,
             height: height.max(0) as u16,
         };
-        let side = height - TITLE;
+        let top = if has_title { TITLE } else { 0 };
+        let side = height - top;
         conn.change_gc(self.gc, &ChangeGCAux::new().foreground(pixel(line)))?;
         let outline = [
-            rectangle(0, TITLE, BORDER, side),
-            rectangle(width - BORDER, TITLE, BORDER, side),
+            rectangle(0, top, BORDER, side),
+            rectangle(width - BORDER, top, BORDER, side),
             rectangle(0, height - BORDER, width, BORDER),
+            rectangle(0, 0, width, if has_title { 0 } else { BORDER }),
         ];
         conn.poly_fill_rectangle(frame, self.gc, &outline)?;
         if self.pictures {
-            self.draw_lower_corners(conn, frame, corners, width, line, &look.around)?;
+            let [a, b, c, d] = &look.around.0;
+            self.draw_corners(conn, lower, false, width, line, [c, d])?;
+            if !has_title {
+                self.draw_corners(conn, upper, true, width, line, [a, b])?;
+            }
         }
         Ok(())
     }
 
     /// A picture that the server shows by itself whenever it has to.
-    fn draw_lower_corners(
+    fn draw_corners(
         &self,
         conn: &RustConnection,
-        frame: Window,
         corners: Window,
+        upper: bool,
         width: i32,
         line: Rgb,
-        around: &Around,
+        around: [&Corner; 2],
     ) -> Result<()> {
         let Some(mut canvas) = Canvas::new(1.0, (width as u32, RADIUS as u32)) else {
             return Ok(());
         };
         canvas.fill(0.0, 0.0, width as f32, RADIUS as f32, line);
-        for (side, corner) in around.0[2..].iter().enumerate() {
+        for (side, corner) in around.into_iter().enumerate() {
             for (x, y) in square() {
                 let color = corner.mix(x, y, line);
                 let across = if side == 0 { x } else { width - 1 - x };
-                canvas.fill(across as f32, (RADIUS - 1 - y) as f32, 1.0, 1.0, color);
+                let down = if upper { y } else { RADIUS - 1 - y };
+                canvas.fill(across as f32, down as f32, 1.0, 1.0, color);
             }
         }
         let pixmap = conn.generate_id()?;
-        conn.create_pixmap(24, pixmap, frame, width as u16, RADIUS as u16)?;
+        conn.create_pixmap(24, pixmap, corners, width as u16, RADIUS as u16)?;
         let area = Area {
             x: 0,
             y: 0,
@@ -377,7 +420,8 @@ impl Painter {
                     .find(|(x, y)| *x < 0 || *y < 0 || *x < inset(*y, RADIUS))
                     .and_then(|(x, y)| at(x.max(0), y.max(0)));
             }
-            // At the lower corners the line also borders on the content.
+            // At the lower corners the line also borders on the content. Above, it
+            // borders on a title bar: ours, or one that has its colour from us.
             if bottom {
                 corner.content = at(RADIUS - 1, RADIUS - 1);
             }
@@ -551,6 +595,21 @@ mod tests {
         assert_eq!(part_at((299, 0), SIZE, MAXIMIZED), Part::Close);
         assert_eq!(part_at((0, 0), SIZE, MAXIMIZED), Part::Title);
         assert_eq!(part_at((5, 5), SIZE, NONE), Part::Nothing);
+    }
+
+    #[test]
+    fn a_line_alone_is_only_an_edge() {
+        let extents = Decoration::Line.extents(false);
+        assert_eq!(
+            part_at((100, 1), SIZE, extents),
+            edge(false, false, true, false)
+        );
+        assert_eq!(part_at((100, 12), SIZE, extents), Part::Nothing);
+        assert_eq!(
+            part_at((299, 199), SIZE, extents),
+            edge(false, true, false, true)
+        );
+        assert_eq!(Decoration::Line.extents(true), NONE);
     }
 
     #[test]
