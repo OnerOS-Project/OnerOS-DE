@@ -8,10 +8,10 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps};
-use crate::face::Face;
 use crate::menu::Action;
 use crate::preferences::Page;
 use crate::search::Found;
+use oneros_icons::Face;
 use oneros_ui::Key;
 use oneros_ui::look::{Look, Place, TEXT};
 

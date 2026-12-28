@@ -5,8 +5,8 @@ use std::rc::Rc;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
-use crate::face::Face;
 use crate::windows;
+use oneros_icons::Face;
 use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Largest size of a picture.

@@ -45,13 +45,18 @@ impl Settings {
         }))
     }
 
-    pub fn publish(&mut self, conn: &RustConnection, accent: Rgb, font: &str) -> Result<()> {
+    pub fn publish(
+        &mut self,
+        conn: &RustConnection,
+        accent: Rgb,
+        font: &str,
+        icons: Option<&str>,
+    ) -> Result<()> {
         self.serial += 1;
         let (font, theme) = (
             format!("{font} {}", toolkit::FONT_SIZE),
             toolkit::theme_name(accent),
         );
-        let icons = toolkit::icon_theme();
         let mut settings = vec![
             (
                 "Gtk/DecorationLayout",
@@ -66,7 +71,7 @@ impl Settings {
             ("Xft/RGBA", Value::Text("none")),
         ];
         // Otherwise GTK decides.
-        if let Some(icons) = &icons {
+        if let Some(icons) = icons {
             settings.push(("Net/IconThemeName", Value::Text(icons)));
         }
         let data = encode(self.serial, &settings);

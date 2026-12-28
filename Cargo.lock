@@ -621,9 +621,19 @@ dependencies = [
  "nix 0.32.0",
  "oneros-core",
  "oneros-draw",
+ "oneros-icons",
  "oneros-ui",
  "oneros-x11",
  "png",
+]
+
+[[package]]
+name = "oneros-icons"
+version = "0.0.0"
+dependencies = [
+ "oneros-core",
+ "oneros-draw",
+ "resvg",
 ]
 
 [[package]]
@@ -661,9 +671,9 @@ dependencies = [
  "nix 0.32.0",
  "oneros-core",
  "oneros-draw",
+ "oneros-icons",
  "oneros-ui",
  "oneros-x11",
- "resvg",
  "x11rb",
 ]
 
@@ -683,6 +693,7 @@ dependencies = [
  "nix 0.32.0",
  "oneros-core",
  "oneros-draw",
+ "oneros-icons",
  "oneros-ui",
  "oneros-x11",
 ]

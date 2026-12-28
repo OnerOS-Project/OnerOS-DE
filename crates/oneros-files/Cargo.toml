@@ -20,5 +20,6 @@ png = "0.18"
 libc = "0.2"
 oneros-core.workspace = true
 oneros-draw.workspace = true
+oneros-icons.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true

@@ -5,10 +5,10 @@ use oneros_x11::Backdrop;
 
 use crate::desktop;
 use crate::dock::Item;
-use crate::face::Face;
 use crate::files::Kind;
 use crate::menu::Action;
 use crate::preferences::Page;
+use oneros_icons::Face;
 use oneros_ui::Key;
 use oneros_ui::look::{Look, SOFT, TEXT};
 

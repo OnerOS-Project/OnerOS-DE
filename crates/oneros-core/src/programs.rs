@@ -9,32 +9,41 @@ use crate::entry::Entry;
 /// Our file manager.
 pub const FILES: &str = "oneros-files";
 const MAX_ENTRY: u64 = 256 * 1024;
-/// Our own programs: file name, name, comment and category.
-const OWN: [(&str, &str, &str, &str); 3] = [
-    (FILES, "Pliki", "Foldery, dyski i Kosz", "FileManager"),
-    (
+/// Our own programs: file name, name, comment, category and icon in a theme.
+const OWN: [[&str; 5]; 3] = [
+    [
+        FILES,
+        "Pliki",
+        "Foldery, dyski i Kosz",
+        "FileManager",
+        "system-file-manager",
+    ],
+    [
         "oneros-logs",
         "Dzienniki",
         "Wpisy systemu i pulpitu",
         "Monitor",
-    ),
-    (
+        "utilities-log-viewer",
+    ],
+    [
         "oneros-tasks",
         "Menedżer zadań",
         "Aplikacje, procesy i zasoby",
         "TaskManager",
-    ),
+        "utilities-system-monitor",
+    ],
 ];
 
 /// Entries for our own programs, as far as they are installed.
 pub fn own() -> Vec<Entry> {
-    let entry = |(id, name, comment, category): (&str, &str, &str, &str)| {
+    let entry = |[id, name, comment, category, icon]: [&str; 5]| {
         Some(Entry {
             id: id.to_owned(),
             name: name.to_owned(),
             comment: comment.to_owned(),
             command: vec![crate::program(id)?],
             categories: vec!["System".to_owned(), category.to_owned()],
+            icon: Some(icon.to_owned()),
             ..Entry::default()
         })
     };

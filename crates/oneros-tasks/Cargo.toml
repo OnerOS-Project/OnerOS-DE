@@ -12,5 +12,6 @@ workspace = true
 nix = { workspace = true, features = ["feature", "process", "signal", "user"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
+oneros-icons.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true

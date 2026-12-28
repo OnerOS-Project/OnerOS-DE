@@ -1,6 +1,5 @@
 //! The installed applications: finding, pinning and starting them.
 
-use std::cell::OnceCell;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -8,14 +7,13 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use oneros_core::appearance::Appearance;
 use oneros_core::entry::{Entry, fold};
 pub use oneros_core::programs::language;
 use oneros_core::programs::{self, directories, entries};
-use oneros_draw::{Icon, Pixmap};
+use oneros_draw::Icon;
+use oneros_icons::{Face, Shelf};
 pub use oneros_ui::kind::icon;
-
-use crate::face::Face;
-use crate::pictures::Pictures;
 
 /// Pinned to the start menu at most.
 pub const MAX_PINS: usize = 5;
@@ -31,36 +29,29 @@ pub struct App {
     pub entry: Entry,
     /// Ours, for a kind of application that we know.
     pub icon: Option<Icon>,
-    /// From the icon themes. Loaded when it is first shown: looking for it
-    /// takes time, and most are never seen.
-    picture: OnceCell<Option<Rc<Pixmap>>>,
-    themes: Rc<OnceCell<Pictures>>,
+    shelf: Rc<Shelf>,
 }
 
 impl App {
+    /// Our own symbol, then the icon of the theme, then a letter. The first two
+    /// change places if the user wants that.
     pub fn face(&self) -> Face {
-        if let Some(icon) = self.icon {
-            return Face::Icon(icon);
-        }
-        let load = || {
+        let own = self.icon.map(Face::Icon);
+        let theme = || {
             let name = self.entry.icon.as_ref()?;
-            let picture = self.themes.get_or_init(pictures).load(name, PICTURE)?;
-            Some(Rc::new(picture))
+            Some(Face::Picture(self.shelf.get(name, PICTURE)?))
         };
-        match self.picture.get_or_init(load) {
-            Some(picture) => Face::Picture(picture.clone()),
-            None => Face::letter(&self.entry.name),
-        }
+        let found = if self.shelf.is_first() {
+            theme().or(own)
+        } else {
+            own.or_else(theme)
+        };
+        found.unwrap_or_else(|| Face::letter(&self.entry.name))
     }
 }
 
-/// The installed icon themes, the chosen one first.
-pub fn pictures() -> Pictures {
-    let data = oneros_core::settings::data_directories();
-    Pictures::new(&data, oneros_core::toolkit::icon_theme().as_deref())
-}
-
 pub struct Apps {
+    pub shelf: Rc<Shelf>,
     /// Sorted by name.
     pub list: Vec<App>,
     /// Indices of what the dock always shows.
@@ -153,6 +144,7 @@ impl Apps {
             id: SETTINGS.to_owned(),
             name: "Ustawienia".to_owned(),
             comment: "Wygląd, okna i urządzenia".to_owned(),
+            icon: Some("preferences-system".to_owned()),
             command: vec![SETTINGS.to_owned()],
             categories: vec!["Settings".to_owned()],
             ..Entry::default()
@@ -176,14 +168,13 @@ impl Apps {
 
     fn new(mut entries: Vec<Entry>) -> Self {
         entries.sort_by_cached_key(|entry| (fold(&entry.name), entry.id.clone()));
-        let themes = Rc::default();
+        let shelf = Rc::new(Shelf::new(&Appearance::default()));
         let list: Vec<App> = entries
             .into_iter()
             .map(|entry| App {
                 icon: icon(&entry),
                 entry,
-                picture: OnceCell::new(),
-                themes: Rc::clone(&themes),
+                shelf: Rc::clone(&shelf),
             })
             .collect();
         // One application of each kind.
@@ -212,6 +203,7 @@ impl Apps {
         ]);
         let pins = choose(&[Icon::Files, Icon::Web, Icon::Terminal, Icon::Music]);
         Self {
+            shelf,
             terminal: terminal.map(|index| list[index].entry.command[0].clone()),
             list,
             docked,
@@ -228,8 +220,26 @@ impl Apps {
             return false;
         }
         let running = std::mem::take(&mut self.running);
+        let shelf = Rc::clone(&self.shelf);
         *self = Self::load();
         self.running = running;
+        self.take_shelf(shelf);
+        true
+    }
+
+    fn take_shelf(&mut self, shelf: Rc<Shelf>) {
+        for app in &mut self.list {
+            app.shelf = Rc::clone(&shelf);
+        }
+        self.shelf = shelf;
+    }
+
+    /// Use the icons that these settings want. Returns whether they are others.
+    pub fn style(&mut self, appearance: &Appearance) -> bool {
+        if self.shelf.is_for(appearance) {
+            return false;
+        }
+        self.take_shelf(Rc::new(Shelf::new(appearance)));
         true
     }
 

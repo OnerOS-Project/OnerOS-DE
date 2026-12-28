@@ -132,9 +132,12 @@ pub fn theme_name(accent: Rgb) -> String {
     format!("OnerOS-{:02x}{:02x}{:02x}", accent.r, accent.g, accent.b)
 }
 
-/// The icon theme for applications and the shell: the one that the user chose
-/// for GTK, or ours if it is installed.
-pub fn icon_theme() -> Option<String> {
+/// The icon theme for applications and the shell: the one chosen in our
+/// settings, or for GTK, or ours if it is installed.
+pub fn icon_theme(own: Option<&str>) -> Option<String> {
+    if let Some(own) = own {
+        return Some(own.to_owned());
+    }
     let chosen = base_directory("XDG_CONFIG_HOME", ".config")
         .and_then(|path| std::fs::read_to_string(path.join("gtk-3.0/settings.ini")).ok());
     icons(chosen.as_deref(), &data_directories())
@@ -154,8 +157,8 @@ fn icons(gtk_settings: Option<&str>, data: &[PathBuf]) -> Option<String> {
     chosen.or_else(installed)
 }
 
-/// Write the files for this accent and font.
-pub fn write(accent: Rgb, font: &str) -> io::Result<()> {
+/// Write the files for this accent, font and icon theme.
+pub fn write(accent: Rgb, font: &str, icons: Option<&str>) -> io::Result<()> {
     let Some(directory) = directory() else {
         return Ok(());
     };
@@ -177,10 +180,9 @@ pub fn write(accent: Rgb, font: &str) -> io::Result<()> {
         replace(&theme.join(version).join("gtk.css"), &css)?;
         replace(&theme.join(version).join("gtk-dark.css"), &css)?;
     }
-    let icons = icon_theme().unwrap_or_else(|| "breeze-dark".to_owned());
     replace(
         &directory.join("config/kdeglobals"),
-        &kde(accent, font, &icons),
+        &kde(accent, font, icons.unwrap_or("breeze-dark")),
     )?;
     if let Some(file) = adwaita_file()
         && is_ours(&file)

@@ -13,7 +13,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nix = { workspace = true, features = ["inotify", "poll", "signal", "time"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
+oneros-icons.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true
-resvg = { version = "0.51", default-features = false }
 x11rb = { workspace = true, features = ["composite", "randr", "render"] }

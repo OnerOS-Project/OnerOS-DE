@@ -3,10 +3,13 @@
 
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::rc::Rc;
 use std::time::Instant;
 
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
-use oneros_draw::Pixmap;
+use oneros_draw::{Icon, Pixmap};
+use oneros_icons::{file_names, place_names};
 use oneros_x11::Area;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
@@ -23,7 +26,7 @@ struct Tile {
     window: Window,
     area: Area,
     item: Item,
-    picture: Option<Pixmap>,
+    picture: Option<Rc<Pixmap>>,
     state: State,
 }
 
@@ -93,7 +96,7 @@ impl Shell {
         {
             self.close_menu()?;
         }
-        let pictures = crate::apps::pictures();
+        let shelf = Rc::clone(&self.apps.shelf);
         let side = self.pixels(PICTURE);
         let mut old = std::mem::take(&mut self.icons.tiles);
         for item in items {
@@ -104,11 +107,16 @@ impl Shell {
                     window: self.icon_window()?,
                     area: whole(self.view.picture()),
                     picture: match &item.kind {
-                        Kind::Program(entry) => entry
-                            .icon
-                            .as_ref()
-                            .and_then(|name| pictures.load(name, side)),
-                        _ => None,
+                        Kind::Program(entry) => {
+                            entry.icon.as_ref().and_then(|name| shelf.get(name, side))
+                        }
+                        Kind::Folder => shelf.instead(place_names(Icon::Files), side),
+                        Kind::File => {
+                            let ending = Path::new(&item.name).extension();
+                            let ending = ending.unwrap_or_default().to_string_lossy();
+                            shelf.instead(file_names(&ending.to_lowercase()), side)
+                        }
+                        Kind::Untrusted => None,
                     },
                     item,
                     state: State::default(),
@@ -120,6 +128,14 @@ impl Shell {
             self.conn.destroy_window(tile.window)?;
         }
         self.arrange_icons()
+    }
+
+    /// Draw all of them again, with other icons.
+    pub(super) fn forget_tiles(&mut self) -> Result<()> {
+        for tile in std::mem::take(&mut self.icons.tiles) {
+            self.conn.destroy_window(tile.window)?;
+        }
+        Ok(())
     }
 
     fn icon_window(&self) -> Result<Window> {
@@ -171,7 +187,7 @@ impl Shell {
             &self.look,
             self.scale,
             &tile.item,
-            tile.picture.as_ref(),
+            tile.picture.as_deref(),
             below,
             tile.state,
         ) else {

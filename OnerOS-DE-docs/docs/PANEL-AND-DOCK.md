@@ -149,6 +149,8 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 
 **Animations:** panel and dock slide for 160 ms, the start menu, search, action center and notices for as long, the calendar fades. Only the window moves, its content is not drawn again. Afterwards nothing runs. `animations = off` turns all of it off. Closing, context menus, the overview and windows are not animated.
 
+**Icons:** our own line symbols come first, then the icon of the theme, then a letter. "Najpierw ikony z paczki" (`theme-icons = on`) puts the theme first: in the dock, the menus, on the desktop, and in the file manager and task manager. The page "Ikony" lists the installed themes with some of their icons; GTK and Qt applications get the same theme. `icons = automatic` takes the theme chosen for GTK, or else Papirus-Dark. A theme is searched together with those it names in `Inherits`, then hicolor, then all others. Lookup and drawing are in `oneros-icons`.
+
 **Several monitors:** panel, dock, desktop icons, menus and the overview are on the main one. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
@@ -179,6 +181,8 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     night-light = off
     do-not-disturb = off
     animations = on
+    icons = automatic
+    theme-icons = off
     panel-hiding = never
     dock-hiding = never
     lock-after = 10

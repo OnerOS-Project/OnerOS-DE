@@ -1,10 +1,12 @@
 //! How the window looks.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use chrono::Local;
 use oneros_core::folders::{home, short};
-use oneros_draw::{Fonts, Icon, NORMAL, Painter, STRONG, TextStyle};
+use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
+use oneros_icons::{file_names, place_names};
 use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed};
 use oneros_ui::look::{SOFT, TEXT};
 use oneros_ui::parts::{GROUND, Text, Tool, field, side_row, tool};
@@ -12,9 +14,12 @@ use oneros_ui::{Look, Place};
 
 use crate::browser::{Action, Browser, Control};
 use crate::cache::Size;
-use crate::listing::{self, Order};
+use crate::listing::{self, Entry, Order};
 use crate::places::Location;
 use crate::thumbs::Thumb;
+
+/// Pixels of icons from the theme: for lists and for larger places.
+const ICONS: (u32, u32) = (24, 64);
 
 const TABS: f32 = 46.0;
 const HEAD: f32 = 96.0;
@@ -45,7 +50,24 @@ fn show(painter: &mut Painter, thumb: &Thumb, place: Place, radius: f32) -> f32 
     h
 }
 
+/// Draw an icon of the theme in a square.
+fn picture(painter: &mut Painter, icon: &Pixmap, x: f32, y: f32, side: f32) {
+    painter.thumbnail(x, y, side, side, 0.0, icon);
+}
+
 impl Browser {
+    // Icons
+
+    /// The icon of the theme for an entry, if the user wants those.
+    fn themed(&self, entry: &Entry, side: u32) -> Option<Rc<Pixmap>> {
+        let names = if entry.is_folder {
+            place_names(self.icon_of(&Location::Folder(entry.path.clone())))
+        } else {
+            file_names(entry.ending())
+        };
+        self.shelf.instead(names, side)
+    }
+
     // Places
 
     fn side(&self) -> f32 {
@@ -431,7 +453,10 @@ impl Browser {
             } else {
                 Icon::Drive
             };
-            painter.icon(icon, row.x + 11.0, y + 14.0, 18.0, SOFT);
+            match self.shelf.instead(place_names(icon), ICONS.0) {
+                Some(icon) => picture(painter, &icon, row.x + 8.0, y + 12.0, 24.0),
+                None => painter.icon(icon, row.x + 11.0, y + 14.0, 18.0, SOFT),
+            }
             let (left, room) = (row.x + 41.0, row.w - 51.0);
             painter.text_within(fonts, &disk.name, left, y + 11.0, NORMAL, SOFT, room);
             let used = 1.0 - disk.free as f32 / disk.total.max(1) as f32;
@@ -617,6 +642,8 @@ impl Browser {
         if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
             let place = Place::new(x + 6.0, y + 4.0, 32.0, h - 9.0);
             show(painter, &thumb, place, 3.0);
+        } else if let Some(icon) = self.themed(entry, ICONS.0) {
+            picture(painter, &icon, x + 10.0, middle - 12.5, 24.0);
         } else {
             painter.icon(icon, x + 13.0, middle - 9.0, 18.0, color);
         }
@@ -666,6 +693,9 @@ impl Browser {
         if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
             let place = Place::new(center - PICTURE.0 / 2.0, y + 10.0, PICTURE.0, PICTURE.1);
             show(painter, &thumb, place, 5.0);
+        } else if let Some(icon) = self.themed(entry, ICONS.1) {
+            let top = y + 10.0 + (PICTURE.1 - 64.0) / 2.0;
+            picture(painter, &icon, center - 32.0, top, 64.0);
         } else {
             let top = y + 10.0 + (PICTURE.1 - 44.0) / 2.0;
             painter.icon(entry.kind().0, center - 22.0, top, 44.0, color);
@@ -735,7 +765,14 @@ impl Browser {
             show(painter, &thumb, Place::new(left, y, LARGE.0, high), 6.0);
             y += high + 24.0;
         } else {
-            painter.icon(icon, left, y, 46.0, look.accent);
+            let themed = match tab.single() {
+                Some(entry) => self.themed(entry, ICONS.1),
+                None => self.shelf.instead(place_names(icon), ICONS.1),
+            };
+            match themed {
+                Some(icon) => picture(painter, &icon, left - 4.0, y - 8.0, 64.0),
+                None => painter.icon(icon, left, y, 46.0, look.accent),
+            }
             y += 72.0;
         }
         let style = TextStyle::strong(16.0);

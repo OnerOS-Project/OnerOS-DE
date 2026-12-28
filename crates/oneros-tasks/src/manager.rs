@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getuid};
+use oneros_core::appearance::Appearance;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
 use oneros_ui::parts::{Scroll, Text};
@@ -60,7 +61,7 @@ pub struct Manager {
     pub resources: Resources,
     processes: Processes,
     all: Vec<Process>,
-    names: Names,
+    pub names: Names,
     pub applications: HashMap<u32, Application>,
     guard: Guard,
     pub rows: Vec<Row>,
@@ -426,6 +427,10 @@ impl App for Manager {
     fn resized(&mut self, size: (f32, f32)) {
         self.size = size;
         self.scroll.by(0.0, self.list().h, self.total());
+    }
+
+    fn styled(&mut self, appearance: &Appearance) {
+        self.names.style(appearance);
     }
 
     fn shown(&mut self, shown: bool) {

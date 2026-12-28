@@ -1,0 +1,15 @@
+[package]
+name = "oneros-icons"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oneros-core.workspace = true
+oneros-draw.workspace = true
+# Draws SVG icons, which most themes consist of.
+resvg = { version = "0.51", default-features = false }

@@ -2,15 +2,20 @@
 //! applies at once. This is an ordinary window with a frame.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::rc::Rc;
 
 use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
+use oneros_core::settings::data_directories;
+use oneros_core::toolkit::icon_theme;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
 use crate::menu::Action;
 use crate::screens::{self, Hit, Screens};
 use crate::system::State;
+use oneros_icons::Pictures;
 use oneros_ui::Key;
 use oneros_ui::controls::Touch;
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
@@ -71,6 +76,7 @@ const WALLPAPERS: [(&str, &str, &[u8]); 6] = [
 pub enum Page {
     Look,
     Wallpaper,
+    Icons,
     Windows,
     Displays,
     Network,
@@ -81,9 +87,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Look,
         Self::Wallpaper,
+        Self::Icons,
         Self::Windows,
         Self::Displays,
         Self::Network,
@@ -102,6 +109,7 @@ impl Page {
                 Icon::Look,
             ),
             Self::Wallpaper => ("Tapeta", "tlo obraz pulpit dopasowanie", Icon::Picture),
+            Self::Icons => ("Ikony", "motyw paczka papirus symbole", Icon::Apps),
             Self::Windows => (
                 "Okna",
                 "przyciaganie krawedzie przelaczanie alt tab obszary panel dok pasek ukrywanie",
@@ -226,6 +234,7 @@ impl Choice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Switch {
     Animations,
+    ThemeIcons,
     LockOnSleep,
     Snapping,
     Muted,
@@ -249,6 +258,8 @@ enum Row {
     Fact(&'static str, String),
     Keys(&'static str, &'static [&'static str]),
     Screens(screens::Row),
+    /// An icon theme. The first is the automatic choice.
+    Theme(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +273,7 @@ enum Control {
     Switch(Switch),
     Slider(Slider),
     Screens(Hit),
+    Theme(usize),
 }
 
 /// Rows with one background, and the title above them.
@@ -297,6 +309,55 @@ pub struct Preferences {
     holding: Option<Slider>,
     thumbnails: Vec<Option<Pixmap>>,
     pub screens: Screens,
+    themes: Vec<Choices>,
+}
+
+/// An icon theme with some of its icons.
+struct Choices {
+    /// `None` for the automatic choice.
+    id: Option<String>,
+    name: String,
+    /// Loaded when they are first seen.
+    samples: OnceCell<Vec<Rc<Pixmap>>>,
+}
+
+/// What themes are shown by, each with other names for the same.
+const SAMPLES: [&[&str]; 6] = [
+    &["folder"],
+    &["internet-web-browser", "web-browser", "firefox"],
+    &["utilities-terminal", "terminal"],
+    &["accessories-text-editor", "text-editor"],
+    &["multimedia-audio-player", "audio-x-generic"],
+    &["image-x-generic"],
+];
+const SAMPLE: f32 = 26.0;
+
+impl Choices {
+    fn all() -> Vec<Self> {
+        let automatic = Self {
+            id: None,
+            name: "Automatycznie".to_owned(),
+            samples: OnceCell::new(),
+        };
+        let themes = oneros_icons::themes(&data_directories());
+        let themes = themes.into_iter().map(|theme| Self {
+            id: Some(theme.id),
+            name: theme.name,
+            samples: OnceCell::new(),
+        });
+        std::iter::once(automatic).chain(themes).collect()
+    }
+
+    fn samples(&self, side: u32) -> &[Rc<Pixmap>] {
+        self.samples.get_or_init(|| {
+            let Some(theme) = icon_theme(self.id.as_deref()) else {
+                return Vec::new();
+            };
+            let pictures = Pictures::only(&data_directories(), &theme);
+            let load = |names: &&[&str]| names.iter().find_map(|name| pictures.load(name, side));
+            SAMPLES.iter().filter_map(load).map(Rc::new).collect()
+        })
+    }
 }
 
 impl Preferences {
@@ -335,6 +396,7 @@ impl Preferences {
             holding: None,
             thumbnails: WALLPAPERS.iter().map(decode).collect(),
             screens: Screens::default(),
+            themes: Choices::all(),
         })
     }
 
@@ -431,6 +493,12 @@ impl Preferences {
             Page::Wallpaper => {
                 let fit = Row::Options("Dopasowanie", "", Choice::Fit);
                 vec![group(None, vec![Row::Wallpapers]), group(None, vec![fit])]
+            }
+            Page::Icons => {
+                let hint = "W menu, doku, plikach i zadaniach. Inaczej najpierw symbole OnerOS.";
+                let first = Row::Switch("Najpierw ikony z paczki", hint, Switch::ThemeIcons);
+                let themes = (0..self.themes.len()).map(Row::Theme).collect();
+                vec![group(None, vec![first]), group(Some("Paczka ikon"), themes)]
             }
             Page::Windows => {
                 let hint = "Do krawędzi i rogów ekranu, także klawiszem Win i strzałkami.";
@@ -739,6 +807,10 @@ impl Preferences {
             Control::Switch(Switch::Animations) => {
                 self.appearance.animations = !self.appearance.animations;
             }
+            Control::Switch(Switch::ThemeIcons) => {
+                self.appearance.theme_icons = !self.appearance.theme_icons;
+            }
+            Control::Theme(at) => self.appearance.icons = self.themes.get(at)?.id.clone(),
             Control::Switch(Switch::LockOnSleep) => {
                 self.appearance.lock_on_sleep = !self.appearance.lock_on_sleep;
             }
@@ -986,6 +1058,7 @@ impl Preferences {
             Row::Slider(name, _) | Row::Fact(name, _) | Row::Keys(name, _) => (*name, ""),
             Row::Accents => ("Kolor akcentu", ""),
             Row::Wallpapers => return,
+            Row::Theme(at) => return self.draw_theme(fonts, look, *at, place),
             Row::Screens(row) => {
                 let painter = &mut self.painter;
                 return self.screens.draw_row(painter, fonts, look, row, place);
@@ -1125,6 +1198,7 @@ impl Preferences {
             Control::Switch(switch) => {
                 let on = match switch {
                     Switch::Animations => self.appearance.animations,
+                    Switch::ThemeIcons => self.appearance.theme_icons,
                     Switch::LockOnSleep => self.appearance.lock_on_sleep,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
@@ -1159,7 +1233,44 @@ impl Preferences {
                 let spot = (hit, place);
                 self.screens.draw_control(painter, fonts, look, spot, touch);
             }
+            Control::Theme(_) => {
+                if focus {
+                    let (x, w) = (x + 4.0, w - 8.0);
+                    self.painter.outline(x, y + 4.0, w, h - 8.0, 8.0, TEXT);
+                }
+            }
             Control::Page(_) | Control::Back | Control::Forward => {}
+        }
+    }
+
+    fn draw_theme(&mut self, fonts: &mut Fonts, look: &Look, at: usize, place: Place) {
+        let Place { x, y, w, h } = place;
+        // Loading icons takes time.
+        if y + h < HEAD || y > self.size.1 {
+            return;
+        }
+        let Some(theme) = self.themes.get(at) else {
+            return;
+        };
+        let painter = &mut self.painter;
+        let middle = y + h / 2.0;
+        if self.hover == Some(Control::Theme(at)) {
+            painter.rounded(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 8.0, look.highlight);
+        }
+        if theme.id == self.appearance.icons {
+            painter.icon(Icon::Check, x + 14.0, middle - 7.0, 14.0, look.accent);
+        }
+        let wide = SAMPLE + 10.0;
+        let used = SAMPLES.len() as f32 * wide;
+        let room = (w - used - 60.0).max(40.0);
+        painter.text_within(fonts, &theme.name, x + 38.0, middle, NORMAL, TEXT, room);
+        for (at, sample) in theme
+            .samples((SAMPLE * self.scale) as u32)
+            .iter()
+            .enumerate()
+        {
+            let left = x + w - 14.0 - used + at as f32 * wide;
+            painter.thumbnail(left, middle - SAMPLE / 2.0, SAMPLE, SAMPLE, 0.0, sample);
         }
     }
 
@@ -1272,6 +1383,7 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
             let place = Place::new(x, middle - 14.0, SLIDER, 28.0);
             controls.push((Control::Slider(*slider), place));
         }
+        Row::Theme(at) => controls.push((Control::Theme(*at), place)),
         Row::Fact(..) | Row::Keys(..) | Row::Screens(_) => {}
     }
 }

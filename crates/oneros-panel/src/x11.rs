@@ -258,7 +258,8 @@ struct Press {
 /// What applications were last told.
 struct Toolkits {
     settings: Option<Settings>,
-    accent: Option<Rgb>,
+    /// Accent and icon theme.
+    look: Option<(Rgb, Option<String>)>,
 }
 
 /// Things to do later. Each happens once, so nothing runs while idle.
@@ -526,7 +527,7 @@ impl Shell {
         let toolkits = if session.is_some() {
             Some(Toolkits {
                 settings: Settings::new(&conn, number, root)?,
-                accent: None,
+                look: None,
             })
         } else {
             None
@@ -597,23 +598,29 @@ impl Shell {
         let Some(toolkits) = &mut self.toolkits else {
             return Ok(());
         };
-        if toolkits.accent == Some(accent) {
+        let icons = toolkit::icon_theme(self.appearance.icons.as_deref());
+        let look = (accent, icons.clone());
+        if toolkits.look.as_ref() == Some(&look) {
             return Ok(());
         }
-        toolkits.accent = Some(accent);
+        toolkits.look = Some(look);
         let font = self.fonts.family();
-        if let Err(error) = toolkit::write(accent, font) {
+        if let Err(error) = toolkit::write(accent, font, icons.as_deref()) {
             eprintln!("oneros-panel: cannot write the look of applications: {error}");
             return Ok(());
         }
         if let Some(settings) = &mut toolkits.settings {
-            settings.publish(&self.conn, accent, font)?;
+            settings.publish(&self.conn, accent, font, icons.as_deref())?;
         }
         Ok(())
     }
 
     fn refresh(&mut self) -> Result<()> {
         self.update_toolkits()?;
+        if self.apps.style(&self.appearance) {
+            self.forget_tiles()?;
+            self.deadlines.icons = Some(Instant::now());
+        }
         self.apply_night_light()?;
         self.hide_previews()?;
         // What changes the look stays, to show it.

@@ -537,7 +537,12 @@ impl Manager {
                 } else {
                     look.muted
                 };
-                painter.icon(row.icon, left, middle - 8.0, 16.0, color);
+                match self.names.picture(&row.process.name, row.icon) {
+                    Some(icon) => {
+                        painter.thumbnail(left - 2.0, middle - 10.0, 20.0, 20.0, 0.0, &icon);
+                    }
+                    None => painter.icon(row.icon, left, middle - 8.0, 16.0, color),
+                }
                 left += 30.0;
                 let lock = if row.locked { 24.0 } else { 0.0 };
                 let room = (slot.x + slot.w - left - 10.0 - lock).max(20.0);

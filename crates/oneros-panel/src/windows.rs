@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use oneros_draw::{Fonts, NORMAL, Painter, Pixmap};
 
-use crate::face::Face;
+use oneros_icons::Face;
 use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Proportions of the space for a picture: height for each width.

@@ -136,6 +136,8 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
     conn.create_gc(gc, window, &CreateGCAux::new().graphics_exposures(0))?;
 
     app.resized((size.0 as f32, size.1 as f32));
+    let appearance = settings::appearance(frame.name, None);
+    app.styled(&appearance);
     let mut host = Host {
         clipboard: Clipboard::new(&conn, window)?,
         conn,
@@ -146,7 +148,7 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         name: frame.name,
         painter: Painter::new(1.0, size).ok_or("invalid window size")?,
         fonts: Fonts::default(),
-        look: Look::new(&settings::appearance(frame.name, None), None),
+        look: Look::new(&appearance, None),
         title: String::new(),
         last_click: None,
         changed: true,
@@ -336,7 +338,9 @@ impl<A: App> Host<'_, A> {
                 self.see(covered.first() != Some(&1));
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
-                self.look = Look::new(&settings::appearance(self.name, None), None);
+                let appearance = settings::appearance(self.name, None);
+                self.look = Look::new(&appearance, None);
+                self.app.styled(&appearance);
                 self.changed = true;
             }
             Event::ClientMessage(e)

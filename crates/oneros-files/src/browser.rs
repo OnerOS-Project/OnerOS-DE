@@ -8,8 +8,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
+use oneros_core::appearance::Appearance;
 use oneros_core::folders::{create, first_free, home, short};
 use oneros_draw::{Fonts, Icon, Painter};
+use oneros_icons::Shelf;
 use oneros_ui::parts::{Answer, Popup, Question, Text};
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
 
@@ -105,6 +107,8 @@ pub struct Browser {
     pub message: Option<String>,
     /// The start of the selected text file.
     pub preview: Option<(PathBuf, Vec<String>)>,
+    /// Icons of the theme.
+    pub shelf: Shelf,
     pub thumbs: Thumbs,
     watcher: Inotify,
     watched: Option<(PathBuf, WatchDescriptor)>,
@@ -145,6 +149,7 @@ impl Browser {
             job: None,
             message: None,
             preview: None,
+            shelf: Shelf::new(&Appearance::default()),
             thumbs: Thumbs::new()?,
             watcher: Inotify::init(flags)?,
             watched: None,
@@ -976,6 +981,12 @@ impl Browser {
 impl App for Browser {
     fn title(&self) -> String {
         self.now().title()
+    }
+
+    fn styled(&mut self, appearance: &Appearance) {
+        if !self.shelf.is_for(appearance) {
+            self.shelf = Shelf::new(appearance);
+        }
     }
 
     fn resized(&mut self, size: (f32, f32)) {

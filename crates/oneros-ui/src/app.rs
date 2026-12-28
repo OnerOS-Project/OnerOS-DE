@@ -5,6 +5,7 @@ use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use oneros_core::appearance::Appearance;
 use oneros_draw::{Fonts, Painter};
 
 use crate::{Key, Look};
@@ -66,6 +67,9 @@ pub trait App {
     fn title(&self) -> String;
 
     fn resized(&mut self, size: (f32, f32));
+
+    /// The settings of the look, at the start and after every change.
+    fn styled(&mut self, _appearance: &Appearance) {}
 
     /// The window is minimized or on another workspace, or comes back.
     fn shown(&mut self, _shown: bool) {}

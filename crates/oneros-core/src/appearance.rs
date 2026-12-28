@@ -14,6 +14,8 @@
 //! night-light = off
 //! do-not-disturb = off
 //! animations = on
+//! icons = Papirus-Dark
+//! theme-icons = off
 //! panel-hiding = never
 //! dock-hiding = overlap
 //! ```
@@ -122,6 +124,8 @@ impl Saver {
     }
 }
 
+/// No icon theme was chosen.
+const AUTOMATIC: &str = "automatic";
 /// Minutes.
 const LONGEST_LOCK: u8 = 240;
 
@@ -146,6 +150,11 @@ pub struct Appearance {
     pub do_not_disturb: bool,
     /// Whether changes may be shown in several steps.
     pub animations: bool,
+    /// The chosen icon theme, by the name of its directory. Otherwise the one of
+    /// GTK or one that fits.
+    pub icons: Option<String>,
+    /// Whether icons of the theme come before our own symbols.
+    pub theme_icons: bool,
     pub panel_hiding: Hiding,
     pub dock_hiding: Hiding,
     /// Minutes without input until the screen is locked. Zero for never.
@@ -170,6 +179,8 @@ impl Default for Appearance {
             night_light: false,
             do_not_disturb: false,
             animations: true,
+            icons: None,
+            theme_icons: false,
             panel_hiding: Hiding::Never,
             dock_hiding: Hiding::Never,
             lock_after: 10,
@@ -279,6 +290,14 @@ impl Appearance {
                             .find(|saver| saver.name() == value)
                             .ok_or_else(|| error("saver is clock, black or programs".to_owned()))?;
                 }
+                "icons" => {
+                    if value.is_empty() || value.starts_with('.') || value.contains('/') {
+                        return Err(error(
+                            "icons is the name of a theme, or automatic".to_owned(),
+                        ));
+                    }
+                    appearance.icons = (value != AUTOMATIC).then(|| value.to_owned());
+                }
                 "panel-hiding" | "dock-hiding" => {
                     let hiding = Hiding::ALL
                         .into_iter()
@@ -290,7 +309,8 @@ impl Appearance {
                         appearance.dock_hiding = hiding;
                     }
                 }
-                "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations" => {
+                "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations"
+                | "theme-icons" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -301,6 +321,7 @@ impl Appearance {
                         "snapping" => appearance.snapping = on,
                         "night-light" => appearance.night_light = on,
                         "do-not-disturb" => appearance.do_not_disturb = on,
+                        "theme-icons" => appearance.theme_icons = on,
                         _ => appearance.animations = on,
                     }
                 }
@@ -345,6 +366,10 @@ impl Appearance {
             ("lock-after", self.lock_after.to_string()),
             ("saver-after", self.saver_after.to_string()),
             ("saver", self.saver.name().to_owned()),
+            (
+                "icons",
+                self.icons.as_deref().unwrap_or(AUTOMATIC).to_owned(),
+            ),
             ("panel-hiding", self.panel_hiding.name().to_owned()),
             ("dock-hiding", self.dock_hiding.name().to_owned()),
             ("wallpaper", self.wallpaper.clone()),
@@ -381,6 +406,7 @@ impl Appearance {
             ("night-light", self.night_light),
             ("do-not-disturb", self.do_not_disturb),
             ("animations", self.animations),
+            ("theme-icons", self.theme_icons),
         ] {
             settings.push((name, if on { "on" } else { "off" }.to_owned()));
         }
@@ -463,6 +489,7 @@ mod tests {
             ("saver-after = 241", 1),
             ("saver = fish", 1),
             ("dock-hiding = on", 1),
+            ("icons = ../x", 1),
             ("lock-on-sleep = 1", 1),
             ("night-light = yes", 1),
             ("glass = 101", 1),
@@ -531,6 +558,8 @@ mod tests {
         look.night_light = true;
         look.do_not_disturb = true;
         look.animations = false;
+        look.icons = Some("Papirus".to_owned());
+        look.theme_icons = true;
         look.panel_hiding = Hiding::Always;
         look.dock_hiding = Hiding::Overlap;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";

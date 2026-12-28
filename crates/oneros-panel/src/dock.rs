@@ -4,7 +4,7 @@ use oneros_draw::{Fonts, Painter, Pixmap};
 use oneros_x11::Backdrop;
 
 use crate::apps::App;
-use crate::face::Face;
+use oneros_icons::Face;
 use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Space between the dock and the edge of the screen.

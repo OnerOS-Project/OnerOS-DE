@@ -55,6 +55,12 @@ impl Entry {
         self.folded.contains(folded)
     }
 
+    /// What follows the last full stop of the name, in lower case.
+    pub fn ending(&self) -> &str {
+        let parts = self.folded.rsplit_once('.');
+        parts.map_or("", |(_, ending)| ending)
+    }
+
     /// Icon and name of the kind, by the ending of the name.
     pub fn kind(&self) -> (Icon, &'static str) {
         if self.is_folder {
@@ -67,11 +73,7 @@ impl Entry {
                 (Icon::Document, "Plik specjalny")
             };
         }
-        let ending = self
-            .folded
-            .rsplit_once('.')
-            .map_or("", |(_, ending)| ending);
-        match ending {
+        match self.ending() {
             "txt" | "md" | "log" | "conf" | "ini" | "csv" => (Icon::Text, "Tekst"),
             "pdf" => (Icon::Document, "PDF"),
             "odt" | "doc" | "docx" | "rtf" => (Icon::Text, "Dokument"),
