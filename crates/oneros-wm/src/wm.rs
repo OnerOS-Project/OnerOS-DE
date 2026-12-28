@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use oneros_core::color::Rgb;
+use oneros_core::appearance::{Appearance, Frames};
 use oneros_core::desktop::{self, Desktop, Monitor};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
 use oneros_core::settings;
@@ -52,6 +52,8 @@ struct Client {
     /// Invisible and larger than the frame, so that its thin edges can be
     /// grabbed.
     grip: Window,
+    /// Whether the grip is shown.
+    grabbed: bool,
     title: String,
     limits: SizeLimits,
     static_gravity: bool,
@@ -160,8 +162,8 @@ fn sane(rect: Rect) -> Rect {
     }
 }
 
-fn accent(settings: Option<&Path>) -> Rgb {
-    settings::appearance("oneros-wm", settings).accent()
+fn appearance(settings: Option<&Path>) -> Appearance {
+    settings::appearance("oneros-wm", settings)
 }
 
 impl Wm {
@@ -207,7 +209,7 @@ impl Wm {
         )?;
         conn.map_window(check)?;
 
-        let painter = Painter::new(&conn, root, accent(settings.as_deref()))?;
+        let painter = Painter::new(&conn, root, &appearance(settings.as_deref()))?;
         conn.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new().cursor(painter.cursor(Part::Nothing)),
@@ -447,7 +449,7 @@ impl Wm {
         } else {
             props.decoration(window)?
         };
-        let extents = decoration.extents(false);
+        let extents = decoration.extents(self.painter.frames, false);
 
         let parent = props.transient_for(window)?.filter(|&p| p != window);
         let content = Rect::new(
@@ -588,6 +590,7 @@ impl Wm {
             frame,
             corners,
             grip,
+            grabbed: false,
             title,
             limits: normal.limits,
             static_gravity: normal.static_gravity,
@@ -910,8 +913,9 @@ impl Wm {
             let decoration = self.props().decoration(window)?;
             let client = &mut self.clients[index];
             if decoration != client.decoration {
-                let old = client.decoration.extents(false);
-                let new = decoration.extents(false);
+                let frames = self.painter.frames;
+                let old = client.decoration.extents(frames, false);
+                let new = decoration.extents(frames, false);
                 client.decoration = decoration;
                 if decoration == Decoration::None {
                     self.cutouts.add(&self.conn, window, client.frame)?;
@@ -947,7 +951,7 @@ impl Wm {
         if dragging || model.maximized || model.fullscreen {
             return Ok(());
         }
-        let extents = client.decoration.extents(false);
+        let extents = client.decoration.extents(self.painter.frames, false);
         let mut content = extents.inner(model.floating);
         if e.value_mask.contains(ConfigWindow::WIDTH) {
             content.width = e.width.into();
@@ -971,7 +975,7 @@ impl Wm {
         let mut rect = extents.outer(content);
         if moved(ConfigWindow::X) || moved(ConfigWindow::Y) {
             let work = self.desktop.monitor(rect).work;
-            let title = frame::NORMAL.top;
+            let title = frame::REACH;
             let left = work.x + 2 * title - rect.width;
             rect.x = rect.x.clamp(left, (work.right() - 2 * title).max(left));
             rect.y = rect.y.clamp(work.y, (work.bottom() - title).max(work.y));
@@ -982,16 +986,29 @@ impl Wm {
 
     fn client_message(&mut self, window: Window, kind: Atom, data: [u32; 5]) -> Result<()> {
         if kind == self.atoms._ONEROS_APPEARANCE_CHANGED {
-            self.painter.accent = accent(self.settings.as_deref());
+            let look = appearance(self.settings.as_deref());
+            let old = std::mem::replace(&mut self.painter.frames, look.frames);
+            self.painter.accent = look.accent();
             for client in &mut self.clients {
                 // Drawn again at the next synchronisation.
                 client.look = None;
+                if old != look.frames
+                    && let Some(model) = self.desktop.window(client.window)
+                {
+                    // The content keeps its place unless the title would be lost.
+                    let old = client.decoration.extents(old, false);
+                    let new = client.decoration.extents(look.frames, false);
+                    let mut rect = new.outer(old.inner(model.floating));
+                    rect.y = rect.y.max(self.desktop.monitor(rect).work.y);
+                    self.desktop.set_floating(client.window, rect);
+                }
             }
         } else if kind == self.atoms._NET_CURRENT_DESKTOP {
             self.desktop.switch_workspace(data[0] as usize);
         } else if kind == self.atoms._NET_REQUEST_FRAME_EXTENTS {
             // Asked before the window is shown, to plan its size.
-            let extents = self.props().decoration(window)?.extents(false);
+            let decoration = self.props().decoration(window)?;
+            let extents = decoration.extents(self.painter.frames, false);
             self.write_extents(window, extents)?;
         }
         if !self.clients.iter().any(|c| c.window == window) {
@@ -1389,7 +1406,7 @@ impl Wm {
             DragKind::Move => {
                 let at = Rect::new(pointer.0, pointer.1, 1, 1);
                 let work = self.desktop.monitor(at).work;
-                let lowest = (work.bottom() - frame::NORMAL.top).max(work.y);
+                let lowest = (work.bottom() - frame::REACH).max(work.y);
                 Rect {
                     x: drag.start.x + delta.0,
                     // The title bar must stay within reach.
@@ -1438,6 +1455,7 @@ impl Wm {
                 self.moved = true;
                 self.conn.unmap_window(client.frame)?;
                 self.conn.unmap_window(client.grip)?;
+                client.grabbed = false;
                 if client.window_mapped {
                     client.window_mapped = false;
                     client.expected_unmaps += 1;
@@ -1466,9 +1484,11 @@ impl Wm {
         let visible = highlighted || self.desktop.visible(window);
         let client = &mut self.clients[index];
         let extents = if model.fullscreen {
-            Decoration::None.extents(false)
+            Decoration::None.extents(self.painter.frames, false)
         } else {
-            client.decoration.extents(model.maximized)
+            client
+                .decoration
+                .extents(self.painter.frames, model.maximized)
         };
         let rect = sane(rect);
 
@@ -1548,9 +1568,13 @@ impl Wm {
             client.look = Some(look);
         }
 
-        // Without edges there is nothing to grab.
-        if visible && (new_extents || client.visible != Some(true)) {
-            if extents.bottom > 0 {
+        // Without edges there is nothing to grab, except where only the user's
+        // choice of frames has taken them away.
+        let bare = self.painter.frames == Frames::None && client.decoration != Decoration::None;
+        let grabbed = extents.bottom > 0 || (bare && !model.maximized && !model.fullscreen);
+        if visible && grabbed != client.grabbed {
+            client.grabbed = grabbed;
+            if grabbed {
                 self.conn.map_window(client.grip)?;
             } else {
                 self.conn.unmap_window(client.grip)?;

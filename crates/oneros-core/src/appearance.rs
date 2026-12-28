@@ -7,6 +7,7 @@
 //! glass = 50
 //! wallpaper = lake-sunset
 //! fit = fill
+//! frames = large
 //! ```
 
 use std::fmt;
@@ -55,6 +56,17 @@ pub enum Fit {
     Fit,
 }
 
+/// What the window manager draws around windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Frames {
+    #[default]
+    Large,
+    /// A lower title bar and a thinner line.
+    Small,
+    /// Neither title bar nor line.
+    None,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Appearance {
     /// As chosen; draw with [`Appearance::accent`].
@@ -65,6 +77,7 @@ pub struct Appearance {
     /// Name of a supplied wallpaper, or the absolute path of a PNG file.
     pub wallpaper: String,
     pub fit: Fit,
+    pub frames: Frames,
 }
 
 impl Default for Appearance {
@@ -75,6 +88,7 @@ impl Default for Appearance {
             glass: 50,
             wallpaper: "lake-sunset".to_owned(),
             fit: Fit::Fill,
+            frames: Frames::Large,
         }
     }
 }
@@ -142,6 +156,14 @@ impl Appearance {
                         _ => return Err(error("fit is fill or fit".to_owned())),
                     };
                 }
+                "frames" => {
+                    appearance.frames = match value {
+                        "large" => Frames::Large,
+                        "small" => Frames::Small,
+                        "none" => Frames::None,
+                        _ => return Err(error("frames is large, small or none".to_owned())),
+                    };
+                }
                 _ => return Err(error(format!("unknown setting '{key}'"))),
             }
         }
@@ -186,6 +208,15 @@ impl Appearance {
                 match self.fit {
                     Fit::Fill => "fill",
                     Fit::Fit => "fit",
+                }
+                .to_owned(),
+            ),
+            (
+                "frames",
+                match self.frames {
+                    Frames::Large => "large",
+                    Frames::Small => "small",
+                    Frames::None => "none",
                 }
                 .to_owned(),
             ),
@@ -261,6 +292,7 @@ mod tests {
             ("wallpaper = ../x", 1),
             ("wallpaper =", 1),
             ("fit = both", 1),
+            ("frames = 2", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),
             ("style = glass\ncolour = red", 2),
@@ -318,6 +350,7 @@ mod tests {
         look.style = Style::Glass;
         look.set_glass(200);
         look.fit = Fit::Fit;
+        look.frames = Frames::Small;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

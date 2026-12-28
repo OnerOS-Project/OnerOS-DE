@@ -1,7 +1,7 @@
-//! Personalization: accent, style, amount of glass and wallpaper. Every choice
+//! Personalization: accent, window frames, style, amount of glass and wallpaper. Every choice
 //! applies at once.
 
-use oneros_core::appearance::{Appearance, Fit, Style};
+use oneros_core::appearance::{Appearance, Fit, Frames, Style};
 use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
@@ -16,6 +16,8 @@ pub const RADIUS: f32 = 12.0;
 const GRAPHITE: Rgb = Rgb::new(0x18, 0x18, 0x18);
 const TILE: (f32, f32) = (136.0, 85.0);
 const STEP: u8 = 5;
+/// Left edge of the choice of window frames.
+const FRAMES: f32 = 290.0;
 
 const ACCENTS: [Rgb; 6] = [
     Rgb::new(0x47, 0xb8, 0x95),
@@ -54,6 +56,7 @@ const WALLPAPERS: [(&str, &str, &[u8]); 6] = [
 enum Control {
     Close,
     Accent(Rgb),
+    Frames(Frames),
     Style(Style),
     Less,
     Track,
@@ -106,6 +109,11 @@ impl Personal {
         for (index, accent) in ACCENTS.into_iter().enumerate() {
             let x = PADDING + index as f32 * 44.0;
             list.push((Control::Accent(accent), place(x, 84.0, 32.0, 32.0)));
+        }
+        let frames = [Frames::Large, Frames::Small, Frames::None];
+        for (index, frames) in frames.into_iter().enumerate() {
+            let x = FRAMES + index as f32 * 53.0;
+            list.push((Control::Frames(frames), place(x, 84.0, 48.0, 32.0)));
         }
         let (opaque, glass) = (Control::Style(Style::Opaque), Control::Style(Style::Glass));
         list.push((opaque, place(PADDING, 154.0, 96.0, 34.0)));
@@ -161,6 +169,7 @@ impl Personal {
         match control {
             Control::Close => Some(Action::Close),
             Control::Accent(accent) => self.change(|look| look.choose_accent(accent)),
+            Control::Frames(frames) => self.change(|look| look.frames = frames),
             Control::Style(style) => self.change(|look| look.style = style),
             Control::Less => self.change(|look| look.set_glass(look.glass().saturating_sub(STEP))),
             Control::More => self.change(|look| look.set_glass(look.glass() + STEP)),
@@ -210,6 +219,7 @@ impl Personal {
         let look = &self.appearance;
         match control {
             Control::Accent(accent) => look.chosen_accent() == accent,
+            Control::Frames(frames) => look.frames == frames,
             Control::Style(style) => look.style == style,
             Control::Fit(fit) => look.fit == fit,
             Control::Wallpaper(index) => look.wallpaper == WALLPAPERS[index].0,
@@ -227,6 +237,7 @@ impl Personal {
         for (label, middle) in [("Główny akcent", 68.0), ("Styl", 138.0), ("Tapeta", 214.0)] {
             painter.text(fonts, label, PADDING, middle, STRONG, look.muted);
         }
+        painter.text(fonts, "Ramki okien", FRAMES, 68.0, STRONG, look.muted);
         if self.appearance.style == Style::Glass {
             let percent = format!("{}%", self.appearance.glass());
             painter.centered(fonts, &percent, 426.0, 171.0, NORMAL, TEXT);
@@ -277,8 +288,11 @@ impl Personal {
                     painter.outline(x - 4.0, y - 4.0, w + 8.0, h + 8.0, 20.0, color);
                 }
             }
-            Control::Style(_) | Control::Fit(_) => {
+            Control::Frames(_) | Control::Style(_) | Control::Fit(_) => {
                 let label = match control {
+                    Control::Frames(Frames::Large) => "Duże",
+                    Control::Frames(Frames::Small) => "Małe",
+                    Control::Frames(Frames::None) => "Brak",
                     Control::Style(Style::Opaque) => "Zwykły",
                     Control::Style(Style::Glass) => "Glass",
                     Control::Fit(Fit::Fill) => "Wypełnij",
@@ -339,6 +353,7 @@ mod tests {
         let mut personal = Personal::new(1.0, Appearance::default()).unwrap();
         for control in [
             Control::Accent(ACCENTS[3]),
+            Control::Frames(Frames::Small),
             Control::Style(Style::Glass),
             Control::More,
             Control::Fit(Fit::Fit),

@@ -34,6 +34,16 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 
 Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
 
+`frames` in `appearance.conf`, or "Ramki okien" in Personalization, chooses one of three sizes. A change applies at once, and the content of the windows keeps its size:
+
+| `frames` | Title bar | Line |
+|---|---|---|
+| `large` (default) | 32 pixels | 2 pixels |
+| `small` | 24 pixels | 1 pixel |
+| `none` | none | none |
+
+Without frames, windows are square and nothing marks the active one but the dock. They are moved with Alt and the left button, resized at their edges or with Alt and the right button, and closed from the dock or with Alt+F4.
+
 - An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
 - The SHAPE extension cuts the corners. It only knows whole pixels, so the pixels on the curve are mixed with what lies behind, which is read from the screen next to them. This happens when a window moves, resizes or changes its place in the stack, and again 80 ms and about a second later. If something behind changes by itself, those few pixels keep the old colour until then. On a server without SHAPE the corners are square.
 - Windows of GTK that draw their own title bar get the line and the corners, but no title bar. They are recognized by `_GTK_THEME_VARIANT`, the type normal or dialog, and no space reserved for a shadow. Other windows that ask for no frame, such as games and splash screens, get nothing. Programs that draw their own title bar without GTK therefore stay square.
@@ -66,7 +76,7 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 
 ## Known gaps
 
-- Frames have one size and do not follow the scale of the shell.
+- Frames do not follow the scale of the shell.
 - No tiling or snapping to screen edges, and no configuration.
 - Any new window takes the focus, even while the user is typing.
 - When the whole machine is overloaded, a very fast drag can stop short. Seen in 0.3 % of runs with 27 test sessions at once; the cause is unknown.

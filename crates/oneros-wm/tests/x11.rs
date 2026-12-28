@@ -50,7 +50,12 @@ struct Session {
 }
 
 fn start_wm(display: &str) -> Process {
+    start_wm_with(display, &[])
+}
+
+fn start_wm_with(display: &str, arguments: &[&str]) -> Process {
     let mut child = Command::new(env!("CARGO_BIN_EXE_oneros-wm"))
+        .args(arguments)
         .env("DISPLAY", display)
         .stderr(Stdio::piped())
         .spawn()
@@ -852,4 +857,54 @@ fn transparent_parts_are_cut_off() {
     draw(window, 0xffff_ffff, (0, 8, 100, 72));
     let frame = s.conn.query_tree(window).unwrap().reply().unwrap().parent;
     s.wait(vec![(0, 8, 100, 72)], || shape(frame));
+}
+
+#[test]
+fn frames_can_be_large_small_or_none() {
+    let mut s = Session::new();
+    let file = std::env::temp_dir().join(format!("oneros-frames-{}", std::process::id()));
+    std::fs::write(&file, "frames = large\n").unwrap();
+    s.wm.0.kill().unwrap();
+    s.wm.0.wait().unwrap();
+    s.wm = start_wm_with(&s.display, &["--appearance", file.to_str().unwrap()]);
+    let window = s.open(400, 300);
+    s.wait_active(window);
+    let extents = || s.get(window, "_NET_FRAME_EXTENTS");
+    let choose = |frames: &str| {
+        std::fs::write(&file, format!("frames = {frames}\n")).unwrap();
+        s.message(s.root, "_ONEROS_APPEARANCE_CHANGED", [0; 5]);
+    };
+    s.wait(vec![2, 2, 32, 2], extents);
+    let content = s.geometry(window);
+    choose("small");
+    s.wait(vec![1, 1, 24, 1], extents);
+    assert_eq!(s.geometry(window), content, "only the frame changes");
+    choose("none");
+    s.wait(vec![0; 4], extents);
+    s.wait(content, || s.geometry(window));
+
+    // Without a frame, the edges can still be grabbed from outside, also after
+    // the window was maximized.
+    for _ in 0..2 {
+        s.message(
+            window,
+            "_NET_WM_STATE",
+            [
+                2,
+                s.atom("_NET_WM_STATE_MAXIMIZED_VERT"),
+                s.atom("_NET_WM_STATE_MAXIMIZED_HORZ"),
+                0,
+                0,
+            ],
+        );
+        s.conn.sync().unwrap();
+        sleep(Duration::from_millis(100));
+    }
+    s.wait(content, || s.geometry(window));
+    let (x, y, width, height) = content;
+    s.drag(LEFT, (x + width as i16 + 2, y + 150), (50, 0));
+    s.wait((x, y, width + 50, height), || s.geometry(window));
+    choose("large");
+    s.wait(vec![2, 2, 32, 2], extents);
+    std::fs::remove_file(&file).unwrap();
 }
