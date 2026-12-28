@@ -66,6 +66,10 @@ Once a window fills a half and the other one is free, the panel shows there whic
 
 `snapping = off` in `appearance.conf` turns both off. Super+Up and Super+Down then maximize and minimize. Windows of a fixed size do not snap. After a crash the next window manager finds snapped windows in the fifth number of `_ONEROS_FLOATING`.
 
+## Covered windows
+
+Every window has the property `_ONEROS_COVERED` (one 32-bit number): 1 while it lies completely behind one other window, otherwise 0. The applications of OnerOS then stop drawing. The visibility events of the X server cannot tell this, because the window manager redirects windows to have their pictures. Windows without our frame may have holes or shadows, so they cover nothing.
+
 ## Frames
 
 Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.

@@ -1,9 +1,10 @@
 //! Processes, read from `/proc`.
 
-use std::collections::HashMap;
-use std::fs;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
 use std::time::Instant;
 
 use nix::unistd::{SysconfVar, sysconf};
@@ -46,6 +47,9 @@ struct Stat {
     ticks: u64,
     nice: i32,
     start: u64,
+    /// Pages that were touched for the first time, and those in memory. As long
+    /// as they stay the same, the use of memory does too.
+    pages: (u64, u64),
 }
 
 fn stat(text: &str) -> Option<Stat> {
@@ -62,6 +66,7 @@ fn stat(text: &str) -> Option<Stat> {
         ticks: number(14)?.saturating_add(number(15)?),
         nice: fields.get(16)?.parse().ok()?,
         start: number(22)?,
+        pages: (number(10)?, number(24).unwrap_or(0)),
     })
 }
 
@@ -118,16 +123,58 @@ fn unit(text: &str) -> String {
     name.replace("\\x2d", "-")
 }
 
-/// What was counted the last time.
-#[derive(Clone, Copy)]
-struct Count {
+/// Everything is read again after this many looks, in case it changed without
+/// a sign.
+const RENEW: u32 = 16;
+
+/// What is known from the last look, to read as little as possible: most
+/// processes sleep, and each file in `/proc` costs time.
+struct Known {
+    start: u64,
+    short: String,
+    name: String,
+    uid: u32,
     ticks: u64,
+    pages: (u64, u64),
+    memory: u64,
+    /// `None` if we may not know.
     bytes: Option<u64>,
+    /// When the ticks were read, and the bytes.
     seen: Instant,
+    counted: Instant,
+}
+
+/// Reads small files into the same memory again and again.
+struct Reader {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+impl Reader {
+    /// The kernel hands out such a file at once if there is room for it.
+    const ROOM: usize = 8192;
+
+    fn read(&mut self, pid: u32, name: &str) -> Option<&[u8]> {
+        self.path.clear();
+        // Writing to a string cannot fail.
+        write!(self.path, "/proc/{pid}/{name}").ok()?;
+        let mut file = File::open(&self.path).ok()?;
+        self.bytes.resize(Self::ROOM, 0);
+        let length = file.read(&mut self.bytes).ok()?;
+        Some(&self.bytes[..length])
+    }
+
+    fn text(&mut self, pid: u32, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        self.read(pid, name).map(String::from_utf8_lossy)
+    }
 }
 
 pub struct Processes {
-    counts: HashMap<Id, Count>,
+    known: HashMap<u32, Known>,
+    /// Threads of the kernel. They stay, and are never shown.
+    kernel: HashSet<u32>,
+    looks: u32,
+    reader: Reader,
     ticks_per_second: f32,
     page: u64,
     processors: f32,
@@ -137,7 +184,13 @@ impl Processes {
     pub fn new(processors: usize) -> Self {
         let ask = |what| sysconf(what).ok().flatten().filter(|n| *n > 0);
         Self {
-            counts: HashMap::new(),
+            known: HashMap::new(),
+            kernel: HashSet::new(),
+            looks: 0,
+            reader: Reader {
+                path: String::new(),
+                bytes: Vec::new(),
+            },
             ticks_per_second: ask(SysconfVar::CLK_TCK).unwrap_or(100) as f32,
             page: ask(SysconfVar::PAGE_SIZE).unwrap_or(4096) as u64,
             processors: processors.max(1) as f32,
@@ -149,70 +202,132 @@ impl Processes {
         let Ok(entries) = fs::read_dir("/proc") else {
             return Vec::new();
         };
-        let mut found = Vec::new();
-        let mut counts = HashMap::with_capacity(self.counts.len());
+        self.looks = self.looks.wrapping_add(1);
+        let renew = self.looks.is_multiple_of(RENEW);
+        if renew {
+            self.kernel.clear();
+        }
+        let mut found = Vec::with_capacity(self.known.len());
+        let mut known = HashMap::with_capacity(self.known.len());
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
                 continue;
             };
+            if self.kernel.contains(&pid) {
+                continue;
+            }
+            let old = self.known.remove(&pid);
             // It may end at any time.
-            if let Some((process, count)) = self.one(pid, &entry.path(), advanced) {
-                counts.insert(process.id, count);
+            if let Some((process, new)) = self.one(pid, old, renew, advanced) {
+                known.insert(pid, new);
                 found.push(process);
             }
         }
-        self.counts = counts;
+        self.known = known;
         found
     }
 
-    fn one(&self, pid: u32, path: &Path, advanced: bool) -> Option<(Process, Count)> {
-        let read = |name: &str| fs::read(path.join(name)).ok();
-        let text = |name: &str| read(name).map(|b| String::from_utf8_lossy(&b).into_owned());
-        let stat = stat(&text("stat")?)?;
+    fn one(
+        &mut self,
+        pid: u32,
+        old: Option<Known>,
+        renew: bool,
+        advanced: bool,
+    ) -> Option<(Process, Known)> {
+        let reader = &mut self.reader;
+        let stat = stat(&reader.text(pid, "stat")?)?;
+        let now = Instant::now();
         // Threads of the kernel hang on this one.
         if pid == 2 || stat.parent == 2 {
+            self.kernel.insert(pid);
             return None;
         }
-        let id = Id {
-            pid,
-            start: stat.start,
+        let old = old.filter(|old| old.start == stat.start);
+        let same = old
+            .as_ref()
+            .filter(|old| !renew && old.short == stat.name)
+            .map(|old| (old.name.clone(), old.uid));
+        let (name, uid) = if let Some(same) = same {
+            same
+        } else {
+            // A new program, or one that began another.
+            let command = if stat.name.len() >= 15 {
+                reader.read(pid, "cmdline").unwrap_or_default()
+            } else {
+                &[]
+            };
+            let name = full_name(&stat.name, command);
+            (name, fs::metadata(format!("/proc/{pid}")).ok()?.uid())
         };
-        let count = Count {
-            ticks: stat.ticks,
-            bytes: text("io").map(|text| transferred(&text)),
-            seen: Instant::now(),
-        };
-        let (mut cpu, mut disk) = (0.0, count.bytes.map(|_| 0));
-        if let Some(old) = self.counts.get(&id) {
-            let time = count.seen.duration_since(old.seen).as_secs_f32().max(0.001);
-            let ticks = count.ticks.saturating_sub(old.ticks) as f32;
-            cpu = ticks / self.ticks_per_second / time / self.processors * 100.0;
-            if let (Some(new), Some(old)) = (count.bytes, old.bytes) {
-                disk = Some((new.saturating_sub(old) as f32 / time) as u64);
+        // Without time on a processor nothing else can have happened.
+        let still = old
+            .as_ref()
+            .filter(|old| !renew && old.ticks == stat.ticks && old.pages == stat.pages);
+        let mut cpu = 0.0;
+        let (memory, bytes, disk, counted);
+        if let Some(old) = still {
+            (memory, bytes, counted) = (old.memory, old.bytes, old.counted);
+            disk = bytes.map(|_| 0);
+        } else {
+            memory = self::memory(&reader.text(pid, "statm").unwrap_or_default(), self.page);
+            // What was refused once is not asked for each time.
+            let refused = old.as_ref().is_some_and(|old| old.bytes.is_none()) && !renew;
+            let text = if refused {
+                None
+            } else {
+                reader.text(pid, "io")
+            };
+            bytes = text.map(|text| transferred(&text));
+            counted = now;
+            let since = |then| now.duration_since(then).as_secs_f32().max(0.001);
+            if let Some(old) = &old {
+                let ticks = stat.ticks.saturating_sub(old.ticks) as f32;
+                cpu = ticks / self.ticks_per_second / since(old.seen) / self.processors * 100.0;
             }
+            disk = bytes.map(|new| match &old {
+                Some(Known {
+                    bytes: Some(old),
+                    counted,
+                    ..
+                }) => (new.saturating_sub(*old) as f32 / since(*counted)) as u64,
+                _ => 0,
+            });
         }
-        let long = stat.name.len() >= 15;
-        let command = if long { read("cmdline") } else { None };
         let mut process = Process {
-            id,
+            id: Id {
+                pid,
+                start: stat.start,
+            },
             parent: stat.parent,
-            name: full_name(&stat.name, &command.unwrap_or_default()),
+            name: name.clone(),
             state: stat.state,
-            uid: fs::metadata(path).ok()?.uid(),
+            uid,
             cpu: cpu.min(100.0),
-            memory: memory(&text("statm").unwrap_or_default(), self.page),
+            memory,
             disk,
             nice: stat.nice,
             unit: String::new(),
             waits: String::new(),
         };
         if advanced {
-            process.unit = unit(&text("cgroup").unwrap_or_default());
-            let waits = text("wchan").unwrap_or_default();
+            process.unit = unit(&reader.text(pid, "cgroup").unwrap_or_default());
+            let waits = reader.text(pid, "wchan").unwrap_or_default();
             process.waits = waits.trim_matches(['0', '\0', '\n']).to_owned();
         }
-        Some((process, count))
+        let known = Known {
+            start: stat.start,
+            short: stat.name,
+            name,
+            uid,
+            ticks: stat.ticks,
+            pages: stat.pages,
+            memory,
+            bytes,
+            seen: now,
+            counted,
+        };
+        Some((process, known))
     }
 }
 
@@ -238,6 +353,7 @@ mod tests {
                 ticks: 15,
                 nice: -5,
                 start: 9_799_605,
+                pages: (3, 11),
             })
         );
         assert_eq!(stat("42 (cut off) S 7"), None);

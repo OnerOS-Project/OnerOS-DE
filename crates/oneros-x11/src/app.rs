@@ -21,6 +21,20 @@ use crate::{Area, Result, create_window, place, read_key, upload, whole};
 /// Two clicks within this many milliseconds and pixels are one double click.
 const TWICE: (u32, f32) = (400, 6.0);
 
+/// Rows of pixels that are compared and sent together.
+const STRIP: u32 = 16;
+
+/// A number that is another one for another picture, as good as always.
+fn sum(bytes: &[u8]) -> u64 {
+    const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+    let words = bytes.as_chunks::<8>();
+    let rest = words.1.iter().map(|byte| u64::from(*byte));
+    let words = words.0.iter().map(|word| u64::from_le_bytes(*word));
+    words.chain(rest).fold(FACTOR, |sum, word| {
+        (sum.rotate_left(5) ^ word).wrapping_mul(FACTOR)
+    })
+}
+
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         UTF8_STRING,
@@ -29,6 +43,7 @@ x11rb::atom_manager! {
         _NET_WM_NAME,
         _NET_WM_PID,
         _ONEROS_APPEARANCE_CHANGED,
+        _ONEROS_COVERED,
     }
 }
 
@@ -54,6 +69,10 @@ struct Host<'a, A> {
     title: String,
     last_click: Option<(u32, (f32, f32))>,
     changed: bool,
+    /// Whether any part of the window can be seen.
+    visible: bool,
+    /// What the server has, as one number for each strip.
+    sent: Vec<u64>,
     closed: bool,
 }
 
@@ -89,6 +108,7 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION
         | EventMask::LEAVE_WINDOW
+        | EventMask::PROPERTY_CHANGE
         | EventMask::STRUCTURE_NOTIFY;
     let window = create_window(&conn, root, frame.name, events, false)?;
     let area = Area {
@@ -130,6 +150,8 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         title: String::new(),
         last_click: None,
         changed: true,
+        visible: true,
+        sent: Vec::new(),
         closed: false,
     };
     host.show()?;
@@ -154,8 +176,37 @@ impl<A: App> Host<'_, A> {
         }
         self.app
             .draw(&mut self.painter, &mut self.fonts, &self.look);
+        self.send()
+    }
+
+    /// Send the strips of the picture that are not the same as before.
+    fn send(&mut self) -> Result<()> {
         let picture = self.painter.pixmap();
-        upload(&self.conn, self.window, self.gc, picture, whole(picture))
+        let strip = picture.width() as usize * 4 * STRIP as usize;
+        let sums: Vec<u64> = picture.data().chunks(strip).map(sum).collect();
+        if self.sent.len() != sums.len() {
+            self.sent = sums;
+            return upload(&self.conn, self.window, self.gc, picture, whole(picture));
+        }
+        for (at, (old, new)) in self.sent.iter_mut().zip(sums).enumerate() {
+            if std::mem::replace(old, new) != new {
+                let area = Area {
+                    y: at as i32 * STRIP as i32,
+                    height: STRIP,
+                    ..whole(picture)
+                };
+                upload(&self.conn, self.window, self.gc, picture, area)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Nothing is read or drawn while the window cannot be seen.
+    fn see(&mut self, visible: bool) {
+        if std::mem::replace(&mut self.visible, visible) != visible {
+            self.app.shown(visible);
+            self.changed |= visible;
+        }
     }
 
     fn watch(&mut self) -> Result<()> {
@@ -167,7 +218,7 @@ impl<A: App> Host<'_, A> {
                 self.changed |= self.app.wake();
             }
             // Drawn once after all events that wait, such as fast typing.
-            if self.changed && !self.closed {
+            if self.changed && self.visible && !self.closed {
                 self.show()?;
             }
             self.conn.flush()?;
@@ -269,14 +320,20 @@ impl<A: App> Host<'_, A> {
                     && let Some(painter) = Painter::new(1.0, size)
                 {
                     self.painter = painter;
+                    self.sent.clear();
                     self.app.resized((size.0 as f32, size.1 as f32));
                     self.changed = true;
                 }
             }
-            Event::UnmapNotify(e) if e.window == self.window => self.app.shown(false),
-            Event::MapNotify(e) if e.window == self.window => {
-                self.app.shown(true);
-                self.changed = true;
+            Event::UnmapNotify(e) if e.window == self.window => self.see(false),
+            Event::MapNotify(e) if e.window == self.window => self.see(true),
+            // The server cannot tell, because our window manager redirects windows.
+            Event::PropertyNotify(e)
+                if e.window == self.window && e.atom == self.atoms._ONEROS_COVERED =>
+            {
+                let (window, name) = (self.window, self.atoms._ONEROS_COVERED);
+                let covered = crate::read32(&self.conn, window, name)?;
+                self.see(covered.first() != Some(&1));
             }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
                 self.look = Look::new(&settings::appearance(self.name, None), None);
@@ -312,5 +369,26 @@ impl<A: App> Host<'_, A> {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_changes_are_noticed() {
+        let mut picture = vec![24; 1080 * 4 * 16 + 4];
+        let before = sum(&picture);
+        for at in [0, 5000, 1080 * 4 * 16 + 3] {
+            picture[at] ^= 1;
+            assert_ne!(sum(&picture), before);
+            picture[at] ^= 1;
+        }
+        // The same two pixels, but in another order.
+        picture[8] = 1;
+        let one = sum(&picture);
+        (picture[8], picture[16]) = (24, 1);
+        assert_ne!(sum(&picture), one);
     }
 }

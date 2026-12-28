@@ -57,6 +57,7 @@ x11rb::atom_manager! {
         _NET_WORKAREA,
         _ONEROS_APPEARANCE_CHANGED,
         _XROOTPMAP_ID,
+        _ONEROS_COVERED,
         _ONEROS_FLOATING,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,

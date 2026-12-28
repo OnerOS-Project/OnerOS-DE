@@ -36,6 +36,8 @@ pub struct Row {
     pub process: Process,
     /// As the user knows it.
     pub name: String,
+    /// The name for sorting and searching.
+    folded: String,
     pub icon: Icon,
     /// Has windows of its own.
     pub application: bool,
@@ -109,7 +111,7 @@ pub struct Order<'a> {
 
 impl Order<'_> {
     fn compare(&self, a: &Row, b: &Row) -> Ordering {
-        let by_name = || fold(&a.name).cmp(&fold(&b.name));
+        let by_name = || a.folded.cmp(&b.folded);
         let (one, two) = (&a.process, &b.process);
         let order = match self.column {
             Column::Name => by_name(),
@@ -129,7 +131,7 @@ impl Order<'_> {
 
     fn fits(&self, row: &Row) -> bool {
         self.words.is_empty()
-            || fold(&row.name).contains(self.words)
+            || row.folded.contains(self.words)
             || fold(&row.process.name).contains(self.words)
             || row.process.id.pid.to_string().starts_with(self.words)
     }
@@ -149,8 +151,10 @@ impl Order<'_> {
         let row = |process: &Process| {
             let own = applications.get(&process.id.pid);
             let icon = owner(process.id.pid).map(|pid| applications[&pid].icon);
+            let name = own.map_or(&process.name, |a| &a.name);
             Row {
-                name: own.map_or(&process.name, |a| &a.name).clone(),
+                folded: fold(name),
+                name: name.clone(),
                 icon: icon.unwrap_or(Icon::Process),
                 application: own.is_some(),
                 windows: own.map(|a| a.windows.clone()).unwrap_or_default(),

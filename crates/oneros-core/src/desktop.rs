@@ -216,6 +216,24 @@ impl<I: Copy + Eq> Desktop<I> {
         keyed.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// Visible windows that lie completely behind another one, so that nothing
+    /// of them can be seen. `solid` tells which windows hide what is behind.
+    pub fn covered(&self, solid: impl Fn(I) -> bool) -> Vec<I> {
+        let mut covered = Vec::new();
+        let mut above: Vec<Rect> = Vec::new();
+        for id in self.stacking().into_iter().rev() {
+            let Some(area) = self.geometry(id).filter(|_| self.visible(id)) else {
+                continue;
+            };
+            if above.iter().any(|other| area.is_in(*other)) {
+                covered.push(id);
+            } else if solid(id) {
+                above.push(area);
+            }
+        }
+        covered
+    }
+
     /// Whether the window belongs above panels: it is fullscreen, or a dialog
     /// of a fullscreen window, and the user is working with it.
     pub fn above_panels(&self, id: I) -> bool {
@@ -768,6 +786,22 @@ mod tests {
         assert_eq!(d.highlighted(), Some(2));
         d.end_switching(true);
         assert_eq!((d.workspace(), d.active()), (1, Some(2)));
+    }
+
+    #[test]
+    fn windows_behind_others_are_covered() {
+        let mut d = desktop(3);
+        let small = Rect::new(FLOATING.x + 5, FLOATING.y + 5, 20, 20);
+        d.set_floating(1, small);
+        d.set_floating(2, Rect::new(small.x, small.y, 30, 10));
+        assert_eq!(d.covered(|_| true), [2, 1]);
+        assert!(d.covered(|id| id != 3).is_empty());
+        d.minimize(3);
+        assert!(d.covered(|_| true).is_empty());
+        d.set_maximized(2, true);
+        assert_eq!(d.covered(|_| true), [1]);
+        d.activate(1);
+        assert!(d.covered(|_| true).is_empty());
     }
 
     #[test]

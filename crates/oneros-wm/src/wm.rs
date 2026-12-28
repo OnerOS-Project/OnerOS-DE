@@ -2081,6 +2081,19 @@ impl Wm {
         ] {
             publish(&props, &mut self.written, self.root, property, kind, values)?;
         }
+        // Our own applications rest while nobody can see them. Windows without
+        // our frame may have holes or a shadow, so they hide nothing.
+        let solid = |id| {
+            let mut clients = self.clients.iter();
+            clients.any(|c| c.window == id && c.decoration != Decoration::None)
+        };
+        let covered = self.desktop.covered(solid);
+        for client in &mut self.clients {
+            let value = u32::from(covered.contains(&client.window));
+            let (window, written) = (client.window, &mut client.written);
+            let (property, kind) = (self.atoms._ONEROS_COVERED, AtomEnum::CARDINAL);
+            publish(&props, written, window, property, kind, vec![value])?;
+        }
         Ok(())
     }
 }
