@@ -23,7 +23,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 - **Deleting means the trash**, the one other desktops use too (FreeDesktop.org Trash 1.0). On another disk it goes into the trash of that disk; if that is not possible, it fails and nothing is deleted. For good, things are deleted only from the trash, after a question.
 - An interrupted copy leaves no half files. A move to another disk deletes the original only after the copy is complete.
 - **Thumbnails** of JPEG, PNG, WebP and GIF pictures, in rows, tiles and details. Up to three threads load what is seen first, then the next page, and end when nothing is left. They are kept in `~/.cache/thumbnails`, where other desktops find them too (FreeDesktop.org Thumbnail Managing Standard). Photos are decoded at up to an eighth of their size and turned as the camera was held; PNG pictures are read row by row. Damaged pictures and those over 24 megapixels (400 for JPEG and PNG) keep their icon.
-- Files open with `xdg-open`.
+- Files open with the application chosen for their kind ([APPLICATION-LOOK.md](APPLICATION-LOOK.md#default-applications)), or with `xdg-open` if none is known. "Otwórz w innej aplikacji" in the menu of a file or folder lists the others; it is there only if there are others, and for several files only if they are of one kind.
 - The clipboard exchanges files and text with other applications (`text/uri-list`, `x-special/gnome-copied-files`, `application/x-kde-cutselection`). Tried in both directions with Nemo and `xclip`, not with a KDE program. Pasted text goes into the field that is being typed into, otherwise into a new file. What was copied is gone once the window it came from is closed; texts over 200 kB are not taken over.
 
 | Keys | |

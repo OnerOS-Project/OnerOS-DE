@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::color::Rgb;
+use crate::programs;
 use crate::settings::{base_directory, data_directories, replace};
 
 const SURFACE: Rgb = Rgb::new(0x1c, 0x1e, 0x24);
@@ -58,6 +59,13 @@ pub fn environment() -> Vec<(&'static str, OsString)> {
         ),
         after("XDG_CONFIG_DIRS", "/etc/xdg", directory.join("config")),
     ];
+    // Before what the distribution chose for all desktops, but after the user.
+    let mut first = directory.join("defaults").into_os_string();
+    first.push(":");
+    first.push(&variables[1].1);
+    variables[1].1 = first;
+    // Decides which list of applications counts, see `mime`.
+    variables.push(("XDG_CURRENT_DESKTOP", "OnerOS".into()));
     // Would win over the user's own colours, so only if there are none.
     if std::env::var_os("XENVIRONMENT").is_none() && !has_terminal_colors() {
         variables.push(("XENVIRONMENT", directory.join("Xresources").into()));
@@ -90,6 +98,22 @@ pub fn write_terminal(accent: Rgb) -> io::Result<()> {
         Some(directory) => replace(&directory.join("Xresources"), &xterm(accent)),
         None => Ok(()),
     }
+}
+
+/// Tell `xdg-open` and other programs about our applications.
+pub fn write_applications() -> io::Result<()> {
+    let Some(directory) = directory() else {
+        return Ok(());
+    };
+    for entry in programs::own() {
+        let path = directory.join(format!("data/applications/{}.desktop", entry.id));
+        replace(&path, &programs::file(&entry))?;
+    }
+    let list = format!(
+        "[Default Applications]\ninode/directory={}.desktop\n",
+        programs::FILES
+    );
+    replace(&directory.join("defaults/oneros-mimeapps.list"), &list)
 }
 
 /// Dark, with the accent for the cursor, the selection and blue, which shells

@@ -1,8 +1,7 @@
 //! The installed applications: finding, pinning and starting them.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -79,19 +78,6 @@ fn sources() -> Sources {
         .collect()
 }
 
-fn executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-pub fn installed(program: &str) -> bool {
-    if program.contains('/') {
-        return executable(Path::new(program));
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
-}
-
 /// Application names in one of our files, one per line. `None` if the file does
 /// not exist, so that the defaults apply.
 fn read_names(file: &str) -> Option<Vec<String>> {
@@ -114,17 +100,11 @@ impl Apps {
         let sources = sources();
         let directories: Vec<PathBuf> = sources.iter().map(|s| s.0.clone()).collect();
         let mut found = entries(&directories, &language());
-        found.retain(|entry| installed(entry.try_exec.as_ref().unwrap_or(&entry.command[0])));
-        // xterm often comes without an entry of its own.
-        if installed("xterm") && !found.iter().any(|e| e.owns("xterm")) {
-            found.push(Entry {
-                id: "xterm".to_owned(),
-                name: "Terminal".to_owned(),
-                comment: "Wiersz poleceń".to_owned(),
-                command: vec!["xterm".to_owned()],
-                categories: vec!["TerminalEmulator".to_owned()],
-                ..Entry::default()
-            });
+        found.retain(|entry| {
+            programs::installed(entry.try_exec.as_ref().unwrap_or(&entry.command[0]))
+        });
+        if programs::installed("xterm") && !found.iter().any(|e| e.owns("xterm")) {
+            found.push(programs::xterm());
         }
         for ours in programs::own() {
             // An installed entry could describe it as well.
@@ -305,7 +285,13 @@ impl Apps {
     /// The terminal for the desktop menu, also if it is not in the dock.
     pub fn terminal(&self) -> Option<usize> {
         let is_terminal = |app: &App| app.icon == Some(Icon::Terminal);
-        xterm(&self.list).or_else(|| self.list.iter().position(is_terminal))
+        // Read each time, because the settings and other programs change it.
+        let chosen = oneros_core::mime::terminal();
+        let is_chosen = |app: &App| Some(&app.entry.id) == chosen.as_ref();
+        let chosen = self.list.iter().position(is_chosen);
+        chosen
+            .or_else(|| xterm(&self.list))
+            .or_else(|| self.list.iter().position(is_terminal))
     }
 
     /// The file that describes an application.
@@ -358,6 +344,7 @@ impl Apps {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::path::Path;
 
     pub fn sample(names: &[(&str, &str)]) -> Apps {
         let entry = |(name, category): &(&str, &str)| Entry {

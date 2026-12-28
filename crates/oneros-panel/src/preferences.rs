@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, SCALES, Saver, Style};
 use oneros_core::color::Rgb;
+use oneros_core::entry::Entry;
 use oneros_core::entry::fold;
+use oneros_core::mime::{self, Openers, USES};
 use oneros_core::settings::data_directories;
 use oneros_core::toolkit::icon_theme;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
@@ -19,7 +21,7 @@ use oneros_icons::Pictures;
 use oneros_ui::Key;
 use oneros_ui::controls::Touch;
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
-use oneros_ui::parts::Answer;
+use oneros_ui::parts::{Answer, Popup};
 
 /// Largest size, and the least that window managers should allow.
 pub const SIZE: (f32, f32) = (980.0, 648.0);
@@ -79,6 +81,7 @@ pub enum Page {
     Icons,
     Windows,
     Displays,
+    Openers,
     Network,
     Sound,
     Lock,
@@ -87,12 +90,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Look,
         Self::Wallpaper,
         Self::Icons,
         Self::Windows,
         Self::Displays,
+        Self::Openers,
         Self::Network,
         Self::Sound,
         Self::Lock,
@@ -119,6 +123,11 @@ impl Page {
                 "Ekrany",
                 "monitor wyswietlacz rozdzielczosc obrot odswiezanie profil uklad xrandr",
                 Icon::Monitors,
+            ),
+            Self::Openers => (
+                "Aplikacje domyślne",
+                "otwieranie plikow przegladarka poczta terminal edytor xdg-open mime",
+                Icon::Document,
             ),
             Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
@@ -268,6 +277,8 @@ enum Row {
     Screens(screens::Row),
     /// An icon theme. The first is the automatic choice.
     Theme(usize),
+    /// What opens one of [`USES`]; the terminal comes after them.
+    Opener(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,6 +293,7 @@ enum Control {
     Slider(Slider),
     Screens(Hit),
     Theme(usize),
+    Opener(usize),
 }
 
 /// Rows with one background, and the title above them.
@@ -319,7 +331,15 @@ pub struct Preferences {
     thumbnails: Vec<Option<Pixmap>>,
     pub screens: Screens,
     themes: Vec<Choices>,
+    /// Read when their page is shown.
+    openers: Option<Openers>,
+    /// Applications for one use, by the names of their entries.
+    offer: Option<(usize, Popup<String>)>,
+    problem: Option<String>,
 }
+
+/// Applications that are offered for one use.
+const MOST_OPENERS: usize = 14;
 
 /// An icon theme with some of its icons.
 struct Choices {
@@ -407,7 +427,11 @@ impl Preferences {
             thumbnails: WALLPAPERS.iter().map(decode).collect(),
             screens: Screens::default(),
             themes: Choices::all(),
+            openers: None,
+            offer: None,
+            problem: None,
         };
+        view.turn_to(page);
         view.restyle(None, None);
         Some(view)
     }
@@ -450,6 +474,9 @@ impl Preferences {
 
     fn turn_to(&mut self, page: Page) {
         self.page = page;
+        self.offer = None;
+        self.problem = None;
+        self.openers = (page == Page::Openers).then(Openers::load);
         self.scroll = 0.0;
         self.holding = None;
     }
@@ -548,6 +575,17 @@ impl Preferences {
                     rows: rows(all),
                 });
                 groups.chain([scale]).collect()
+            }
+            Page::Openers => {
+                let rows = (0..USES.len()).map(Row::Opener).collect();
+                let mut groups = vec![
+                    group(Some("Otwieraj w"), rows),
+                    group(None, vec![Row::Opener(USES.len())]),
+                ];
+                if let Some(problem) = &self.problem {
+                    groups.push(group(None, vec![fact("Nie udało się zapisać", problem)]));
+                }
+                groups
             }
             Page::Network => {
                 let network = self.state.network;
@@ -745,6 +783,9 @@ impl Preferences {
         if let Some(question) = &mut self.screens.asking {
             return at.is_some_and(|at| question.point(at, self.size));
         }
+        if let Some((_, popup)) = &mut self.offer {
+            return at.is_some_and(|(x, y)| popup.point(x, y));
+        }
         if self.screens.is_dragging() {
             return at.is_some_and(|at| self.screens.drag(at));
         }
@@ -803,6 +844,13 @@ impl Preferences {
             let answer = question.press((x, y), self.size);
             return Some(self.answered(answer));
         }
+        if let Some((at, popup)) = self.offer.take() {
+            // A click elsewhere only closes it.
+            if let Some(id) = popup.at(x, y) {
+                self.choose_opener(at, &id);
+            }
+            return Some(Action::Redraw);
+        }
         self.focus = None;
         let control = self.at(x, y)?.0;
         if let Control::Slider(slider) = control {
@@ -818,6 +866,55 @@ impl Preferences {
             return Some(Action::Redraw);
         }
         self.activate(control)
+    }
+
+    /// Applications for a use, the one in use first.
+    fn able(&self, at: usize) -> Vec<&Entry> {
+        let Some(openers) = &self.openers else {
+            return Vec::new();
+        };
+        match USES.get(at) {
+            Some((_, kinds)) => openers.able(kinds[0]),
+            None => {
+                let used = openers.terminal().map(|app| &app.id);
+                let mut all = openers.terminals();
+                all.sort_by_key(|app| Some(&app.id) != used);
+                all
+            }
+        }
+    }
+
+    fn offer(&mut self, at: usize) {
+        let mut rows = self.layout().rows.into_iter();
+        let place = rows.find(|(row, _)| *row == Row::Opener(at));
+        let able = self.able(at).into_iter().take(MOST_OPENERS).enumerate();
+        let items: Vec<_> = able
+            .map(|(at, app)| {
+                let icon = if at == 0 { Icon::Check } else { Icon::Apps };
+                (icon, app.name.clone(), app.id.clone())
+            })
+            .collect();
+        if let Some((_, place)) = place.filter(|_| !items.is_empty()) {
+            let corner = (place.x + place.w - 238.0, place.y + place.h - 6.0);
+            self.offer = Some((at, Popup::new(corner, self.size, items)));
+        }
+    }
+
+    fn choose_opener(&mut self, at: usize, id: &str) {
+        let done = match USES.get(at) {
+            Some((_, kinds)) => {
+                // Only kinds that it says it can open, and the one shown.
+                let openers = self.openers.as_ref();
+                let opens = |kind: &str| {
+                    openers.is_some_and(|all| all.able(kind).iter().any(|app| app.id == id))
+                };
+                let kinds: Vec<&str> = kinds.iter().copied().filter(|kind| opens(kind)).collect();
+                mime::choose(&kinds, id)
+            }
+            None => mime::choose_terminal(id),
+        };
+        self.problem = done.err().map(|error| error.to_string());
+        self.openers = Some(Openers::load());
     }
 
     fn answered(&mut self, answer: Answer) -> Action {
@@ -858,6 +955,10 @@ impl Preferences {
             }
             Control::Switch(Switch::ThemeIcons) => {
                 self.appearance.theme_icons = !self.appearance.theme_icons;
+            }
+            Control::Opener(at) => {
+                self.offer(at);
+                return Some(Action::Redraw);
             }
             Control::Theme(at) => self.appearance.icons = self.themes.get(at)?.id.clone(),
             Control::Switch(Switch::LockOnSleep) => {
@@ -908,6 +1009,16 @@ impl Preferences {
         if let Some(question) = &mut self.screens.asking {
             let answer = question.key(key);
             return Some(self.answered(answer));
+        }
+        if let Some((at, popup)) = &mut self.offer {
+            let (at, id) = (*at, popup.key(key));
+            if key == Key::Escape || id.is_some() {
+                self.offer = None;
+            }
+            if let Some(id) = id {
+                self.choose_opener(at, &id);
+            }
+            return Some(Action::Redraw);
         }
         if self.page == Page::Displays
             && let Some(action) = self.screens.key(key)
@@ -1041,6 +1152,9 @@ impl Preferences {
         if let Some(question) = &self.screens.asking {
             question.draw(&mut self.painter, fonts, look, self.size);
         }
+        if let Some((_, popup)) = &self.offer {
+            popup.draw(&mut self.painter, fonts, look);
+        }
     }
 
     fn draw_side(&mut self, fonts: &mut Fonts, look: &Look) {
@@ -1114,6 +1228,7 @@ impl Preferences {
             Row::Accents => ("Kolor akcentu", ""),
             Row::Wallpapers => return,
             Row::Theme(at) => return self.draw_theme(fonts, look, *at, place),
+            Row::Opener(at) => return self.draw_opener(fonts, look, *at, place),
             Row::Screens(row) => {
                 let painter = &mut self.painter;
                 return self.screens.draw_row(painter, fonts, look, row, place);
@@ -1288,7 +1403,7 @@ impl Preferences {
                 let spot = (hit, place);
                 self.screens.draw_control(painter, fonts, look, spot, touch);
             }
-            Control::Theme(_) => {
+            Control::Theme(_) | Control::Opener(_) => {
                 if focus {
                     let (x, w) = (x + 4.0, w - 8.0);
                     self.painter.outline(x, y + 4.0, w, h - 8.0, 8.0, TEXT);
@@ -1296,6 +1411,25 @@ impl Preferences {
             }
             Control::Page(_) | Control::Back | Control::Forward => {}
         }
+    }
+
+    fn draw_opener(&mut self, fonts: &mut Fonts, look: &Look, at: usize, place: Place) {
+        let Place { x, y, w, h } = place;
+        let middle = y + h / 2.0;
+        let used = self.able(at).first().map(|app| app.name.clone());
+        let painter = &mut self.painter;
+        if self.hover == Some(Control::Opener(at)) {
+            painter.rounded(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 8.0, look.highlight);
+        }
+        let name = USES.get(at).map_or("Terminal", |(name, _)| name);
+        painter.text_within(fonts, name, x + 14.0, middle, NORMAL, TEXT, w / 2.0);
+        let color = if used.is_some() { TEXT } else { look.muted };
+        let used = used.unwrap_or_else(|| "Brak aplikacji".to_owned());
+        let room = w / 2.0 - 60.0;
+        let wide = fonts.width(&used, NORMAL, painter.scale()).min(room);
+        let left = x + w - 40.0 - wide;
+        painter.text_within(fonts, &used, left, middle, NORMAL, color, room);
+        painter.icon(Icon::Down, x + w - 30.0, middle - 8.0, 16.0, look.muted);
     }
 
     fn draw_theme(&mut self, fonts: &mut Fonts, look: &Look, at: usize, place: Place) {
@@ -1439,6 +1573,7 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
             controls.push((Control::Slider(*slider), place));
         }
         Row::Theme(at) => controls.push((Control::Theme(*at), place)),
+        Row::Opener(at) => controls.push((Control::Opener(*at), place)),
         Row::Fact(..) | Row::Keys(..) | Row::Screens(_) => {}
     }
 }
@@ -1447,6 +1582,29 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
 mod tests {
     use super::*;
     use crate::system::{Network, Volume};
+
+    #[test]
+    fn another_application_can_be_offered() {
+        let mut window = preferences((980, 680), Page::Openers);
+        let openers = |window: &Preferences| {
+            let controls = window.controls().into_iter();
+            controls
+                .filter(|(control, _)| matches!(control, Control::Opener(_)))
+                .count()
+        };
+        assert_eq!(openers(&window), USES.len() + 1);
+        let offer = |window: &mut Preferences| {
+            let items = vec![(Icon::Apps, "Inna".to_owned(), "other".to_owned())];
+            window.offer = Some((0, Popup::new((600.0, 200.0), window.size, items)));
+        };
+        offer(&mut window);
+        assert_eq!(window.key(Key::Escape), Some(Action::Redraw));
+        assert!(window.offer.is_none());
+        // A click elsewhere closes it and does nothing else.
+        offer(&mut window);
+        window.click(30, 150);
+        assert!(window.offer.is_none() && window.page == Page::Openers);
+    }
 
     fn preferences(size: (u32, u32), page: Page) -> Preferences {
         let state = State {

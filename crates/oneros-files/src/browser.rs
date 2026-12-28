@@ -13,6 +13,8 @@ use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 use nix::unistd::{Uid, User};
 use oneros_core::appearance::Appearance;
 use oneros_core::folders::{create, first_free, home, short};
+use oneros_core::mime::Openers;
+use oneros_core::programs::FILES;
 use oneros_draw::{Fonts, Icon, Painter};
 use oneros_icons::Shelf;
 use oneros_ui::parts::{Answer, Popup, Question, Scroll, Text};
@@ -34,6 +36,9 @@ const SETTLE: Duration = Duration::from_millis(200);
 const REST: Duration = Duration::from_millis(250);
 const OPENER: &str = "xdg-open";
 const MOST_TABS: usize = 12;
+/// Files that are opened at once.
+const MOST_OPENED: usize = 10;
+const MOST_OPENERS: usize = 14;
 /// How much of a text the details show.
 const PREVIEW: u64 = 1024;
 
@@ -67,6 +72,9 @@ pub enum Control {
 pub enum Action {
     Open,
     OpenTab,
+    /// Offer the applications that can open it.
+    OpenWith,
+    With(usize),
     Refresh,
     Cut,
     Copy,
@@ -110,6 +118,10 @@ pub struct Browser {
     /// Folders that the user keeps at the side.
     pub pins: Vec<PathBuf>,
     pub drives: Vec<Drive>,
+    /// Names of applications for what was chosen last with the right button,
+    /// and what they run for it.
+    openers: Vec<(String, Vec<Vec<String>>)>,
+    context_at: (f32, f32),
     /// A drive is being mounted or let go.
     pub change: Option<Change>,
     /// Names of the owners of files.
@@ -165,6 +177,8 @@ impl Browser {
             disks: places::disks(),
             pins: Vec::new(),
             drives: drives::drives(),
+            openers: Vec::new(),
+            context_at: (0.0, 0.0),
             change: None,
             owners: RefCell::default(),
             side: Scroll::default(),
@@ -380,10 +394,22 @@ impl Browser {
         }
     }
 
-    fn open_file(&mut self, path: &Path) {
-        let mut command = Command::new(OPENER);
+    /// Open a file with the application that is used for its kind.
+    fn open_file(&mut self, path: &Path, openers: &Openers) {
+        match openers.command(path) {
+            Some(words) => self.run(&words),
+            // It may know a way that we do not.
+            None => {
+                let path = path.to_string_lossy().into_owned();
+                self.run(&[OPENER.to_owned(), path]);
+            }
+        }
+    }
+
+    fn run(&mut self, words: &[String]) {
+        let mut command = Command::new(&words[0]);
         command
-            .arg(path)
+            .args(&words[1..])
             .stdin(Stdio::null())
             .env_remove("ONEROS_SESSION_PID");
         // Its own group, so that it stays when we close.
@@ -393,7 +419,7 @@ impl Browser {
             Ok(mut child) => {
                 std::thread::spawn(move || child.wait());
             }
-            Err(_) => self.message = Some(format!("Brak programu {OPENER}.")),
+            Err(_) => self.message = Some(format!("Brak programu {}.", words[0])),
         }
     }
 
@@ -417,14 +443,57 @@ impl Browser {
             }
             return;
         }
-        if chosen.len() > 10 {
+        if chosen.len() > MOST_OPENED {
             self.message = Some("Zaznacz najwyżej 10 plików, żeby je otworzyć.".to_owned());
             return;
         }
+        let openers = Openers::load();
         for (path, is_folder) in chosen {
             if !is_folder {
-                self.open_file(&path);
+                self.open_file(&path, &openers);
             }
+        }
+    }
+
+    /// Find what can open all that is chosen, if it is of one kind.
+    fn find_openers(&mut self) {
+        self.openers.clear();
+        let chosen = self.now().chosen();
+        if self.in_trash() || chosen.is_empty() || chosen.len() > MOST_OPENED {
+            return;
+        }
+        let openers = Openers::load();
+        let mut kinds = chosen.iter().map(|path| openers.kinds.of(path));
+        let Some(kind) = kinds.next().filter(|kind| kinds.all(|one| one == *kind)) else {
+            return;
+        };
+        // We are one of them for folders, and shown already.
+        let able = openers
+            .able(&kind)
+            .into_iter()
+            .filter(|app| app.id != FILES);
+        let terminal = openers.terminal();
+        self.openers = able
+            .take(MOST_OPENERS)
+            .filter_map(|app| {
+                let commands = chosen
+                    .iter()
+                    .map(|path| app.opening(path.to_str()?, terminal));
+                Some((app.name.clone(), commands.collect::<Option<_>>()?))
+            })
+            .collect();
+    }
+
+    fn offer_openers(&mut self) {
+        let names = self.openers.iter().enumerate();
+        let items = names.map(|(at, (name, _))| (Icon::Apps, name.clone(), Action::With(at)));
+        self.offered = false;
+        self.popup = Some(Popup::new(self.context_at, self.size, items.collect()));
+    }
+
+    fn open_with(&mut self, at: usize) {
+        for words in self.openers[at].1.clone() {
+            self.run(&words);
         }
     }
 
@@ -443,6 +512,8 @@ impl Browser {
             Action::Cut | Action::Copy | Action::Trash => !trash && chosen > 0,
             Action::CopyPath => !trash && chosen > 0,
             Action::Open => !trash && chosen > 0,
+            Action::OpenWith => !trash && !self.openers.is_empty(),
+            Action::With(at) => at < self.openers.len(),
             Action::OpenTab => !trash && self.now().single().is_some_and(|entry| entry.is_folder),
             Action::Rename => !trash && chosen == 1,
             Action::Paste | Action::NewFolder | Action::NewFile => {
@@ -468,6 +539,8 @@ impl Browser {
         match command {
             Action::Open => self.open(false),
             Action::OpenTab => self.open(true),
+            Action::OpenWith => self.offer_openers(),
+            Action::With(at) => self.open_with(at),
             Action::Refresh => {
                 self.places = places::places();
                 self.read();
@@ -1051,9 +1124,12 @@ impl Browser {
             if path.is_some_and(|path| !tab.selected.contains(&path)) {
                 tab.select(entry, false, false);
             }
+            self.context_at = at;
+            self.find_openers();
             let pin = self.pin_word();
             let commands = [
                 (Icon::Forward, "Otwórz", Action::Open),
+                (Icon::Apps, "Otwórz w innej aplikacji", Action::OpenWith),
                 (Icon::Plus, "Otwórz w nowej karcie", Action::OpenTab),
                 (Icon::Cut, "Wytnij", Action::Cut),
                 (Icon::Copy, "Kopiuj", Action::Copy),

@@ -12,6 +12,10 @@ pub struct Entry {
     pub comment: String,
     /// Program and arguments, ready to run.
     pub command: Vec<String>,
+    /// Where in the command a file to open goes. Otherwise at the end.
+    pub file_at: Option<usize>,
+    /// Kinds of files and addresses that it opens.
+    pub types: Vec<String>,
     /// The program needs a terminal.
     pub terminal: bool,
     pub categories: Vec<String>,
@@ -56,7 +60,7 @@ impl Entry {
                 "Type" => kind = Some(value),
                 "Name" => entry.name = unescape(value),
                 "Comment" => entry.comment = unescape(value),
-                "Exec" => entry.command = command(value)?,
+                "Exec" => (entry.command, entry.file_at) = command(value)?,
                 "Terminal" => entry.terminal = value == "true",
                 "TryExec" => entry.try_exec = Some(unescape(value)),
                 "StartupWMClass" => entry.window_class = Some(unescape(value)),
@@ -64,13 +68,8 @@ impl Entry {
                 "NoDisplay" | "Hidden" => hidden |= value == "true",
                 "OnlyShowIn" => hidden |= !lists_us(),
                 "NotShowIn" => hidden |= lists_us(),
-                "Categories" => {
-                    entry.categories = value
-                        .split(';')
-                        .filter(|c| !c.is_empty())
-                        .map(str::to_owned)
-                        .collect();
-                }
+                "Categories" => entry.categories = list(value),
+                "MimeType" => entry.types = list(value),
                 _ if localized(key, "Name") => name = Some(unescape(value)),
                 _ if localized(key, "Comment") => comment = Some(unescape(value)),
                 _ => {}
@@ -83,6 +82,20 @@ impl Entry {
             && !entry.name.is_empty()
             && !entry.command.is_empty();
         usable.then_some(entry)
+    }
+
+    /// Program and arguments that open a file. `terminal` runs those that need
+    /// one.
+    pub fn opening(&self, path: &str, terminal: Option<&Self>) -> Option<Vec<String>> {
+        let mut words = self.command.clone();
+        let at = self.file_at.unwrap_or(words.len()).min(words.len());
+        words.insert(at, path.to_owned());
+        if self.terminal {
+            let mut inside = terminal?.command.clone();
+            inside.push("-e".to_owned());
+            words.splice(0..0, inside);
+        }
+        Some(words)
     }
 
     pub fn is(&self, category: &str) -> bool {
@@ -172,14 +185,21 @@ fn unescape(value: &str) -> String {
     result
 }
 
-/// Split an `Exec` value into words. Nothing is ever passed to a shell.
-/// `None` if a quote is not closed.
-fn command(value: &str) -> Option<Vec<String>> {
+/// Values between semicolons.
+fn list(value: &str) -> Vec<String> {
+    let parts = value.split(';').map(str::trim);
+    parts.filter(|p| !p.is_empty()).map(str::to_owned).collect()
+}
+
+/// Split an `Exec` value into words, and find the place of a file among them.
+/// Nothing is ever passed to a shell. `None` if a quote is not closed.
+fn command(value: &str) -> Option<(Vec<String>, Option<usize>)> {
     // The general escapes come first: `\\` in the file is one backslash.
     let value = value.replace("\\\\", "\\");
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quoted = false;
+    let mut file_at = None;
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
         match c {
@@ -189,17 +209,17 @@ fn command(value: &str) -> Option<Vec<String>> {
             }
             '\\' if quoted => word.get_or_insert_default().extend(chars.next()),
             ' ' | '\t' if !quoted => words.extend(word.take()),
-            // Other codes stand for files and addresses to open: there are none.
-            '%' => {
-                if chars.next() == Some('%') {
-                    word.get_or_insert_default().push('%');
-                }
-            }
+            // Other codes stand for the icon, the name and what is obsolete.
+            '%' => match chars.next() {
+                Some('%') => word.get_or_insert_default().push('%'),
+                Some('f' | 'F' | 'u' | 'U') if word.is_none() => file_at = Some(words.len()),
+                _ => {}
+            },
             _ => word.get_or_insert_default().push(c),
         }
     }
     words.extend(word);
-    (!quoted).then_some(words)
+    (!quoted).then_some((words, file_at))
 }
 
 #[cfg(test)]
@@ -262,8 +282,9 @@ mod tests {
             ("app \"\"", vec!["app", ""]),
             ("app %", vec!["app"]),
         ] {
-            assert_eq!(command(value).unwrap(), expected, "{value}");
+            assert_eq!(command(value).unwrap().0, expected, "{value}");
         }
+        assert_eq!(command("app -x %U -y").unwrap().1, Some(2));
     }
 
     #[test]

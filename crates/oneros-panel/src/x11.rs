@@ -23,6 +23,8 @@ use nix::unistd::Pid;
 use oneros_core::appearance::Appearance;
 use oneros_core::color::Rgb;
 use oneros_core::lock::{self, is_nested};
+use oneros_core::mime::Openers;
+use oneros_core::programs;
 use oneros_core::settings;
 use oneros_core::toolkit;
 use oneros_draw::{Fonts, Icon, Pixmap};
@@ -1412,10 +1414,11 @@ impl Shell {
     /// Open a file or folder with the application chosen for it.
     fn open_path(&mut self, path: &Path) -> Result<()> {
         const OPENER: &str = "xdg-open";
-        let ours = oneros_core::program(apps::FILES).filter(|_| path.is_dir());
+        if let Some(words) = Openers::load().command(path) {
+            return self.launch(words);
+        }
         match path.to_str() {
-            Some(path) if let Some(program) = ours => self.launch(vec![program, path.to_owned()]),
-            Some(path) if apps::installed(OPENER) => {
+            Some(path) if programs::installed(OPENER) => {
                 self.launch(vec![OPENER.to_owned(), path.to_owned()])
             }
             Some(_) => self.notify(
@@ -1728,7 +1731,7 @@ impl Shell {
             (Toggle::Airplane, state.airplane),
             (Toggle::NightLight, night),
             (Toggle::Saver, state.saver),
-            (Toggle::Cast, apps::installed(CASTER).then_some(false)),
+            (Toggle::Cast, programs::installed(CASTER).then_some(false)),
             (Toggle::Rotation, self.turned()?),
             (Toggle::Hotspot, state.hotspot),
             (Toggle::Quiet, Some(self.appearance.do_not_disturb)),

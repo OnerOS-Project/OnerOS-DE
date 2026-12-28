@@ -136,6 +136,9 @@ impl Supervisor {
         if let Err(error) = toolkit::write_terminal(accent) {
             self.log(format!("cannot write the colours of terminals: {error}"));
         }
+        if let Err(error) = toolkit::write_applications() {
+            self.log(format!("cannot describe our applications: {error}"));
+        }
         for index in 0..self.components.len() {
             if matches!(self.phase, Phase::Running) {
                 self.start(index);

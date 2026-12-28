@@ -92,7 +92,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | | Works | Missing |
 |---|---|---|
 | Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
-| Search | All four scopes, preview with the first lines of text files, `xdg-open` for files | Pictures in the preview, sorting files, a key to open it |
+| Search | All four scopes, preview with the first lines of text files, the default application for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, panel and dock on every monitor, Wayland |
@@ -111,7 +111,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, which opens the settings at their first page, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place.
 
-**Desktop icons:** the desktop shows the files of that folder in columns from the top left: programs, folders, then other files. A double click opens them, files and folders through `xdg-open`. The folder is watched, so changes appear after a moment without polling; if the folder itself is missing at start, it is noticed once the shell creates something in it, or after a restart.
+**Desktop icons:** the desktop shows the files of that folder in columns from the top left: programs, folders, then other files. A double click opens them, files and folders with their default application. The folder is watched, so changes appear after a moment without polling; if the folder itself is missing at start, it is noticed once the shell creates something in it, or after a restart.
 
 - `.desktop` files show the name and the icon of their program. The icon comes from `Icon=`: PNG and SVG files in the theme chosen for GTK, `hicolor`, then all other themes, then `pixmaps`. `index.theme` is not read. Without a picture, the line icon of the category or the first letter stands in. SVG files are drawn once by `resvg` (Rust, Apache-2.0 or MIT, on the same `tiny-skia`), without text, embedded pictures and compressed files. They cannot load other files.
 - A `.desktop` file could start anything, so it only does if it is executable or starts the same command as an installed application. Others keep their file name, and their menu offers to allow them, which makes the file executable.

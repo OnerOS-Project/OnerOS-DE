@@ -45,3 +45,14 @@ Programs that use GTK 3, GTK 4, libadwaita, Qt 5 or Qt 6, and xterm, get the dar
 - There is only a dark look. A new icon theme applies when the panel starts.
 - Seen with GTK 3 (widget factory), libadwaita (GNOME Calculator) and Qt 6 (Designer, with Fusion and with Breeze 6.7). Not tried: Qt 5, and GTK 4 without libadwaita.
 - Check marks in GTK 3 tables can keep the old accent until they are drawn again.
+
+## Default applications
+
+The rules are in `oneros-core/src/mime.rs` and follow the freedesktop.org specifications: the kind of a file comes from its name (`globs2`), and from its first bytes only to tell text from other data; the application comes from `mimeapps.list` and the `MimeType` lines of the installed applications.
+
+- "Aplikacje domyślne" in the settings offers the applications that can open web pages, e-mail, folders, text, pictures, music, films, PDF and archives, and the terminals.
+- Choices are written to `~/.config/oneros-mimeapps.list`. `xdg-open`, GTK and Qt read that file before `mimeapps.list` when `XDG_CURRENT_DESKTOP` is `OnerOS`, which `oneros-session` sets. Choices made for other desktops stay as they are.
+- The terminal is the first line of `~/.config/xdg-terminals.list`.
+- At its start `oneros-session` writes `.desktop` files for our applications to `~/.cache/oneros/toolkit`, and makes our file manager the one for folders. That comes after the user's lists and before those of the system.
+
+Tried in a nested session with two small programs in place of applications: the menu of the file manager, a double click, the settings page, `xdg-mime query default` and `xdg-open`. GTK and Qt applications that open files themselves were not tried.

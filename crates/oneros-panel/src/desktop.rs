@@ -26,7 +26,7 @@ const MAX_ENTRY: u64 = 256 * 1024;
 pub enum Kind {
     Folder,
     File,
-    Program(Entry),
+    Program(Box<Entry>),
     /// Could start anything, and nobody has allowed it.
     Untrusted,
 }
@@ -90,7 +90,7 @@ fn item(path: PathBuf, known: &[App]) -> Option<Item> {
             |app: &App| app.entry.command == entry.command && app.entry.terminal == entry.terminal;
         if data.permissions().mode() & 0o111 != 0 || known.iter().any(installed) {
             item.name.clone_from(&entry.name);
-            item.kind = Kind::Program(entry);
+            item.kind = Kind::Program(Box::new(entry));
         } else {
             item.kind = Kind::Untrusted;
         }

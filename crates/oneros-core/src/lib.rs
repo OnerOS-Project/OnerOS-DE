@@ -11,6 +11,7 @@ pub mod entry;
 pub mod folders;
 pub mod geometry;
 pub mod lock;
+pub mod mime;
 pub mod programs;
 pub mod settings;
 pub mod snap;
