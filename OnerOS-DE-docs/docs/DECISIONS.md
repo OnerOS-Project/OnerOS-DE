@@ -37,6 +37,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-029 | Desktop icons | Files of the desktop folder, SVG through `resvg`, and only trusted `.desktop` files start programs |
 | D-030 | Look of applications | Generated GTK and Qt settings with our colours; no style plugin of our own |
 | D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first. Not implemented |
+| D-032 | PAM library | `nonstick`. Tried, not used yet |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -164,12 +165,19 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** `xsecurelock` (robust, but C and with its own look), `i3lock` (one process that also draws and checks the password), locking inside the panel (a crash of the panel would unlock).
 **Consequences:** PAM needs one new dependency and a service file installed by the distribution. X11 cannot give the guarantees of Wayland. The construction is a proposal below; see [LOCK-SCREEN.md](LOCK-SCREEN.md). **Not implemented.**
 
+### D-032: nonstick for PAM (2026-12-28)
+
+**Context:** D-031 needs PAM, whose interface is in C.
+**Decision:** Use the crate `nonstick` (MIT), provided that it works. A trial outside the repository passed; see [LOCK-SCREEN.md](LOCK-SCREEN.md).
+**Alternatives:** `pam-client2` (MPL-2.0), the second choice; `pam` (depends on an alpha version); our own bindings (more unsafe code).
+**Consequences:** Builds need `libpam`. The crate is young, so it stays behind a small interface that allows replacing it. It leaves one copy of the password in freed memory, so each check runs in a process that ends afterwards.
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations. The rules for windows in `oneros-core` are such a part; only X11 uses them so far.
 - Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
-- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws and checks the password, and the crate `nonstick` for PAM ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Not implemented.
+- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Not implemented.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 
 ## Open technical questions

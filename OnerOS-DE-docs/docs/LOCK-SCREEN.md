@@ -1,6 +1,6 @@
 # Lock Screen
 
-Design specification. **Nothing of this is implemented.** That it is a program of our own, X11 first, with PAM and the accepted design, is agreed (D-031). The construction is a proposal.
+Design specification. **Nothing of this is implemented.** That it is a program of our own, X11 first, with PAM and the accepted design, is agreed (D-031), and so is `nonstick` for PAM (D-032). The construction is a proposal.
 
 ## What it does
 
@@ -19,30 +19,40 @@ Design specification. **Nothing of this is implemented.** That it is a program o
 
 ## Construction on X11
 
-One program with two roles, each in its own process:
+One program with two lasting roles, each in its own process, and a short-lived one:
 
 | Process | Does | Uses |
 |---|---|---|
 | Guard | Grabs keyboard and pointer, covers all monitors with one colour, keeps its window on top, passes input on, starts the other process again if it dies | `x11rb` only: no fonts, no pictures, no configuration |
-| Face | Draws, holds the password, asks PAM | `oneros-draw`, `oneros-x11`, `nonstick` |
+| Face | Draws, takes the password | `oneros-draw`, `oneros-x11` |
+| Check | Asks PAM about one password, then ends | `nonstick` |
 
-Only a message from the face that PAM has accepted the password makes the guard unlock. If the face crashes, the screen stays covered. XSecureLock uses the same separation for this reason.
+The guard starts the check and unlocks only if it ends with success. If the face crashes, the screen stays covered. XSecureLock uses the same separation for this reason.
 
-- The two talk over an inherited socket pair, not over X11, where other programs could take part (D-024).
-- PAM may block for seconds after a wrong password. It runs beside the drawing, so that the screen still reacts.
-- The password is overwritten in memory after each attempt and never logged.
+- They talk over inherited pipes or socket pairs, not over X11, where other programs could take part (D-024).
+- PAM may block for seconds after a wrong password. The screen still reacts, because the check is a process of its own.
+- The password is overwritten in our memory after each attempt and never logged. `nonstick` frees one copy without overwriting it; that copy goes when the check ends.
 - **Idle:** the X server reports inactivity through the MIT-SCREEN-SAVER extension, without polling. The window manager, which always runs, would listen and start the guard. Until it is needed, the lock screen uses no memory.
 
 ### PAM
 
 | Crate | Release | Licence | Finding |
 |---|---|---|---|
-| **`nonstick`** | 0.1.2, March 2026 | MIT | Proposed. Safe interface; besides `libc` and `bitflags` it brings three small crates of its own; no C headers, `bindgen` or C++ |
+| **`nonstick`** | 0.1.2, March 2026 | MIT | **Chosen (D-032).** Safe interface; besides `libc` and `bitflags` it brings three small crates of its own; no C headers, `bindgen` or C++ |
 | `pam-client2` | 0.5.6, November 2026 | MPL-2.0 | Second choice: maintained, but a weaker fit for the licences used so far |
 | `pam-client` | 0.5.0, July 2022 | MPL-2.0 | No release since |
 | `pam` | 0.8.0, November 2023 | MIT or Apache-2.0 | Depends on an alpha version of `pam-sys` |
 
-`nonstick` passes `cargo check` for x86_64 and i686 with our toolchain. Not tried: ARM64, ARMHF, linking, a real login. It is young and little used, so its use stays behind a small interface of ours.
+Tried on 2026-12-28 on x86_64 with Linux-PAM 1.7.3 and a stand-in for the account, outside this repository:
+
+- A right password with Polish letters was accepted. A wrong one, an empty one, a refused account and a missing service were all rejected.
+- The delay after a wrong password arrives as PAM asks for it.
+- Memory did not grow over 500 failed attempts, with 3.1 MB resident.
+- `cargo check` passes for i686, ARM64 and ARMHF. These were not linked or run.
+
+Not tried: a real account through `pam_unix`. `nonstick` is young and little used, so its use stays behind a small interface of ours.
+
+The kind of error says little: a module may report a wrong password as a system error. The lock screen therefore treats everything but success as a refusal.
 
 The distribution must install `/etc/pam.d/oneros-lock`; on NixOS that is `security.pam.services`. Without it PAM falls back to `other`, which usually refuses everyone. The program therefore checks for the file first and refuses to lock, with a message, rather than shut the user out.
 
