@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Datelike as _, Days, Local, Months, NaiveDate, Weekday};
 use oneros_core::appearance::Appearance;
-use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
+use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::agenda::{Agenda, holiday, is_free};
 use crate::menu::Action;
+use crate::player::{Command, Repeat, Track};
 use crate::preferences::Page;
 use crate::system::{State, Toggle, Volume};
 use oneros_ui::Key;
@@ -30,6 +31,10 @@ const TILE: f32 = 52.0;
 const SLIDERS: f32 = HEADER + 2.0 * (TILE + GAP);
 const SLIDER: f32 = 44.0;
 const FACE: f32 = 72.0;
+/// What plays music: the card, the cover on it, and the space around that.
+const MEDIA: f32 = 140.0;
+const COVER: f32 = 64.0;
+const EDGE: f32 = 12.0;
 /// From the top of the calendar to its days.
 const MONTH: f32 = 62.0;
 const DAY: f32 = (INNER - 16.0) / 7.0;
@@ -56,6 +61,18 @@ enum Control {
     Day(NaiveDate),
     /// The events of the chosen day.
     Note,
+    Media(Media),
+}
+
+/// The parts of the music player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Media {
+    Position,
+    Shuffle,
+    Previous,
+    Toggle,
+    Next,
+    Repeat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +168,18 @@ pub struct Quick {
     selected: Option<NaiveDate>,
     agenda: Rc<Agenda>,
     clicked: Option<(Instant, i16, i16)>,
+    track: Option<Track>,
+}
+
+/// Minutes and seconds.
+fn clock_text(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{:02}", seconds % 60)
+    } else {
+        format!("{minutes}:{:02}", seconds % 60)
+    }
 }
 
 /// The day at the top left of a month: a Monday.
@@ -196,6 +225,7 @@ impl Quick {
             selected: None,
             agenda,
             clicked: None,
+            track: None,
         };
         quick.fit()?;
         Some(quick)
@@ -249,8 +279,63 @@ impl Quick {
         FACE + calendar
     }
 
+    /// Below the clock, where the player is.
+    fn below(&self) -> f32 {
+        self.clock() + self.card() + GAP
+    }
+
+    /// The calendar comes first where there is no room for both.
+    fn has_player(&self) -> bool {
+        self.track.is_some() && self.below() + MEDIA + PADDING <= self.room
+    }
+
     fn height(&self) -> f32 {
-        self.clock() + self.card() + PADDING
+        if self.has_player() {
+            self.below() + MEDIA + PADDING
+        } else {
+            self.clock() + self.card() + PADDING
+        }
+    }
+
+    /// Show what plays now. Returns what the shell has to do.
+    pub fn set_track(&mut self, track: Option<Track>) -> Option<Action> {
+        let before = self.height();
+        self.track = track;
+        if self.height() == before {
+            return Some(Action::Redraw);
+        }
+        self.fit()?;
+        Some(Action::Resize)
+    }
+
+    /// When the time of the player on display changes.
+    pub fn next_second(&self) -> Option<Instant> {
+        let track = self.track.as_ref().filter(|_| self.has_player())?;
+        track.next_second(Instant::now())
+    }
+
+    /// The parts of the player, and whether each can be used.
+    fn media(&self) -> Vec<(Media, Place, bool)> {
+        let Some(track) = self.track.as_ref().filter(|_| self.has_player()) else {
+            return Vec::new();
+        };
+        let top = self.below();
+        let x = PADDING + 2.0 * EDGE + COVER;
+        let bar = Place::new(x, top + EDGE + 36.0, WIDTH - PADDING - EDGE - x, 14.0);
+        let place = |at: usize, size: f32| {
+            let first = PADDING + EDGE + 26.0;
+            let step = (INNER - 2.0 * (EDGE + 26.0)) / 4.0;
+            let (x, y) = (first + step * at as f32, top + MEDIA - EDGE - 20.0);
+            Place::new(x - size / 2.0, y - size / 2.0, size, size)
+        };
+        vec![
+            (Media::Position, bar, track.seek && track.length.is_some()),
+            (Media::Shuffle, place(0, 36.0), track.shuffle.is_some()),
+            (Media::Previous, place(1, 36.0), track.previous),
+            (Media::Toggle, place(2, 44.0), true),
+            (Media::Next, place(3, 36.0), track.next),
+            (Media::Repeat, place(4, 36.0), track.repeat.is_some()),
+        ]
     }
 
     fn controls(&self) -> Vec<(Control, Place)> {
@@ -294,6 +379,8 @@ impl Quick {
                 Place::new(PADDING + 6.0, y, INNER - 12.0, NOTE),
             ));
         }
+        let media = self.media().into_iter().filter(|(.., can)| *can);
+        list.extend(media.map(|(part, place, _)| (Control::Media(part), place)));
         list
     }
 
@@ -374,6 +461,12 @@ impl Quick {
             self.slide(slider, x);
             return Some(Action::Redraw);
         }
+        if control == Control::Media(Media::Position) {
+            let bar = self.media().into_iter().find(|m| m.0 == Media::Position)?.1;
+            let part = (f32::from(x) / self.scale - bar.x) / bar.w;
+            let part = (part.clamp(0.0, 1.0) * 1000.0).round() as u16;
+            return Some(Action::Play(Command::Seek(part)));
+        }
         if matches!(control, Control::Clock | Control::Day(_)) {
             self.clicked = Some((now, x, y));
         }
@@ -438,6 +531,16 @@ impl Quick {
             }
             Control::Day(day) => self.select(day),
             Control::Note => return Some(Action::Calendar(self.chosen())),
+            Control::Media(part) => {
+                return Some(Action::Play(match part {
+                    Media::Position => return None,
+                    Media::Shuffle => Command::Shuffle,
+                    Media::Previous => Command::Previous,
+                    Media::Toggle => Command::Toggle,
+                    Media::Next => Command::Next,
+                    Media::Repeat => Command::Repeat,
+                }));
+            }
         }
         Some(Action::Redraw)
     }
@@ -516,6 +619,7 @@ impl Quick {
             _ => self.selected.or(self.month),
         };
         list.retain(|(control, _)| match control {
+            Control::Media(Media::Position) => false,
             Control::Day(day) => Some(*day) == stop,
             _ => true,
         });
@@ -550,6 +654,20 @@ impl Quick {
         match self.current {
             Some(Control::Settings) => "Ustawienia".to_owned(),
             Some(Control::Switch(at)) if at < self.switches.len() => self.switches[at].text(),
+            Some(Control::Media(part)) => match part {
+                Media::Position => "Przewiń",
+                Media::Shuffle => "Losowo",
+                Media::Previous => "Poprzedni",
+                Media::Toggle if self.track.as_ref().is_some_and(|t| t.playing) => "Wstrzymaj",
+                Media::Toggle => "Odtwarzaj",
+                Media::Next => "Następny",
+                Media::Repeat => match self.track.as_ref().and_then(|t| t.repeat) {
+                    Some(Repeat::All) => "Powtarzaj: wszystko",
+                    Some(Repeat::One) => "Powtarzaj: ten utwór",
+                    _ => "Powtarzaj: wyłączone",
+                },
+            }
+            .to_owned(),
             Some(Control::Screenshot) => "Zrzut ekranu do folderu obrazów".to_owned(),
             Some(Control::Track(Slider::Brightness)) if !self.has_light() => {
                 "Jasność: tylko podgląd w oknie".to_owned()
@@ -588,7 +706,7 @@ impl Quick {
             .rounded(PADDING, clock, INNER, card, CARD, look.highlight);
         for (control, place) in self.controls() {
             match control {
-                Control::Mute | Control::Track(_) => {}
+                Control::Mute | Control::Track(_) | Control::Media(_) => {}
                 Control::Clock => self.draw_clock(fonts, look, now, place),
                 Control::Day(day) => self.draw_day(fonts, look, day, place),
                 Control::Note => self.draw_note(fonts, look, place),
@@ -597,6 +715,9 @@ impl Quick {
                 }
                 _ => self.draw_tile(look, control, place),
             }
+        }
+        if self.has_player() {
+            self.draw_player(fonts, look);
         }
         if self.month.is_some() {
             let middle = clock + FACE + MONTH - 13.0;
@@ -631,6 +752,13 @@ impl Quick {
             (look.highlight, plain)
         };
         painter.rounded(x, y, w, h, CARD, back);
+        // A little like glass: light from above, and an edge that catches it.
+        painter.sheen(x, y, w, h, CARD, if on { 0.16 } else { 0.08 });
+        let edge = Ink {
+            color: TEXT,
+            alpha: if usable { 0.12 } else { 0.06 },
+        };
+        painter.outline(x, y, w, h, CARD, edge);
         if current && on {
             painter.outline(x, y, w, h, CARD, TEXT);
         }
@@ -696,6 +824,91 @@ impl Quick {
             Icon::Down
         };
         painter.icon(icon, x + w - 30.0, y + h / 2.0 - 8.0, 16.0, SOFT);
+    }
+
+    fn draw_player(&mut self, fonts: &mut Fonts, look: &Look) {
+        let (top, media) = (self.below(), self.media());
+        let current = self.current;
+        let (Some(track), painter) = (&self.track, &mut self.painter) else {
+            return;
+        };
+        painter.rounded(PADDING, top, INNER, MEDIA, CARD, look.highlight);
+        let (x, y) = (PADDING + EDGE, top + EDGE);
+        painter.rounded(x, y, COVER, COVER, 8.0, look.line);
+        if let Some(cover) = &track.cover {
+            // Covers are square, but some players send films.
+            let (w, h) = (cover.width() as f32, cover.height() as f32);
+            let part = COVER / w.max(h);
+            let (w, h) = (w * part, h * part);
+            let (x, y) = (x + (COVER - w) / 2.0, y + (COVER - h) / 2.0);
+            painter.thumbnail(x, y, w, h, 8.0, cover);
+        } else {
+            painter.icon(Icon::Music, x + 20.0, y + 20.0, 24.0, SOFT);
+        }
+        let x = x + COVER + EDGE;
+        let wide = WIDTH - PADDING - EDGE - x;
+        let title = TextStyle::strong(14.0);
+        painter.text_within(fonts, &track.title, x, y + 9.0, title, TEXT, wide);
+        painter.text_within(fonts, &track.artist, x, y + 27.0, NORMAL, look.muted, wide);
+        let position = track.position(Instant::now());
+        if let Some(length) = track.length {
+            let used = wide * (position.as_secs_f32() / length.as_secs_f32()).min(1.0);
+            let high = if current == Some(Control::Media(Media::Position)) {
+                6.0
+            } else {
+                4.0
+            };
+            let y = y + 43.0 - high / 2.0;
+            painter.rounded(x, y, wide, high, high / 2.0, look.line);
+            if used >= high {
+                painter.rounded(x, y, used, high, high / 2.0, look.accent);
+            }
+            // From whole seconds, so that both change together.
+            let rest = Duration::from_secs(length.as_secs().saturating_sub(position.as_secs()));
+            let rest = format!("-{}", clock_text(rest));
+            let left = WIDTH - PADDING - EDGE - fonts.width(&rest, SMALL, self.scale);
+            painter.text(fonts, &rest, left, top + EDGE + 57.0, SMALL, look.muted);
+        }
+        let passed = clock_text(position);
+        painter.text(fonts, &passed, x, top + EDGE + 57.0, SMALL, look.muted);
+        for (part, Place { x, y, w, h }, can) in media {
+            let pointed = current == Some(Control::Media(part));
+            let (center, middle) = (x + w / 2.0, y + h / 2.0);
+            let (icon, on) = match part {
+                Media::Position => continue,
+                Media::Toggle => {
+                    painter.rounded(x, y, w, h, w / 2.0, look.accent);
+                    painter.sheen(x, y, w, h, w / 2.0, 0.16);
+                    if pointed {
+                        painter.outline(x, y, w, h, w / 2.0, TEXT);
+                    }
+                    let icon = if track.playing {
+                        Icon::Pause
+                    } else {
+                        Icon::Play
+                    };
+                    let color = look.accent.foreground();
+                    painter.icon(icon, center - 11.0, middle - 11.0, 22.0, color);
+                    continue;
+                }
+                Media::Shuffle => (Icon::Shuffle, track.shuffle == Some(true)),
+                Media::Previous => (Icon::Previous, false),
+                Media::Next => (Icon::Next, false),
+                Media::Repeat => (Icon::Repeat, track.repeat.unwrap_or_default() != Repeat::No),
+            };
+            if pointed {
+                painter.rounded(x, y, w, h, 8.0, look.line);
+            }
+            let color = match (can, on) {
+                (false, _) => look.muted,
+                (_, true) => look.accent,
+                _ => TEXT,
+            };
+            painter.icon(icon, center - 9.0, middle - 9.0, 18.0, color);
+            if part == Media::Repeat && track.repeat == Some(Repeat::One) {
+                painter.centered(fonts, "1", center, middle, TextStyle::strong(8.0), color);
+            }
+        }
     }
 
     fn draw_note(&mut self, fonts: &mut Fonts, look: &Look, place: Place) {
@@ -842,6 +1055,38 @@ mod tests {
     fn click(quick: &mut Quick, wanted: Control) -> Option<Action> {
         let (x, y) = center(quick, wanted);
         quick.click(x, y)
+    }
+
+    #[test]
+    fn music_is_below_the_clock_while_there_is_any() {
+        let mut quick = quick(true, true);
+        let before = quick.height();
+        assert_eq!(quick.next_second(), None);
+        let track = || Some(crate::player::sample("Nocna jazda", true));
+        assert_eq!(quick.set_track(track()), Some(Action::Resize));
+        assert_eq!(quick.height(), before + GAP + MEDIA);
+        assert_eq!(quick.set_track(track()), Some(Action::Redraw));
+        assert!(quick.next_second().is_some());
+        let toggle = click(&mut quick, Control::Media(Media::Toggle));
+        assert_eq!(toggle, Some(Action::Play(Command::Toggle)));
+        let middle = click(&mut quick, Control::Media(Media::Position));
+        let Some(Action::Play(Command::Seek(part))) = middle else {
+            panic!("{middle:?}");
+        };
+        assert!((495..=505).contains(&part), "{part}");
+        // The month needs its place.
+        assert_eq!(click(&mut quick, Control::Clock), Some(Action::Resize));
+        assert!(!quick.has_player() && quick.next_second().is_none());
+        quick.clicked = None;
+        click(&mut quick, Control::Clock);
+        assert_eq!(quick.set_track(None), Some(Action::Resize));
+        assert_eq!(quick.height(), before);
+    }
+
+    #[test]
+    fn times_are_short() {
+        let text = |seconds| clock_text(Duration::from_secs(seconds));
+        assert_eq!([text(84), text(3_725)], ["1:24", "1:02:05"]);
     }
 
     #[test]

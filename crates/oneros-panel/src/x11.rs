@@ -56,6 +56,7 @@ use crate::menu::{self, Action, Menu};
 use crate::naming::{self, Naming};
 use crate::offer::{self, Offer};
 use crate::overview::Overview;
+use crate::player::Player;
 use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
 use crate::project::{self, Project};
@@ -320,6 +321,8 @@ struct Deadlines {
     lift: Option<Instant>,
     /// The next step from one page of the settings to another.
     turn: Option<Instant>,
+    /// Show another second of what plays.
+    music: Option<Instant>,
     /// See how much the desktop takes, while the settings show it.
     usage: Option<Instant>,
     /// See whether our windows still show the glass of their place.
@@ -342,6 +345,7 @@ impl Deadlines {
             self.lift,
             self.turn,
             self.usage,
+            self.music,
         ])
     }
 }
@@ -411,6 +415,8 @@ struct Shell {
     workspace_click: Option<Timestamp>,
     deadlines: Deadlines,
     search: Search,
+    /// What plays music, while the action center is open.
+    player: Option<Player>,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -508,17 +514,24 @@ pub fn run(options: Options) -> Result<()> {
         if waiting.is_some() {
             continue;
         }
-        let mut sources = [
+        let mut sources = vec![
             PollFd::new(shell.conn.stream().as_fd(), PollFlags::POLLIN),
             PollFd::new(timer.as_fd(), PollFlags::POLLIN),
             PollFd::new(shell.search.as_fd(), PollFlags::POLLIN),
             PollFd::new(shell.icons.as_fd(), PollFlags::POLLIN),
         ];
+        if let Some(player) = &shell.player {
+            sources.push(PollFd::new(player.as_fd(), PollFlags::POLLIN));
+        }
         match poll(&mut sources, shell.deadlines.timeout()) {
             Ok(_) | Err(Errno::EINTR) => {}
             Err(error) => return Err(error.into()),
         }
-        let [_, clock, search, icons] = sources.map(|source| source.any() == Some(true));
+        let ready = |at: usize| sources.get(at).is_some_and(|s| s.any() == Some(true));
+        let [clock, search, icons, music] = [1, 2, 3, 4].map(ready);
+        if music {
+            shell.show_player()?;
+        }
         if icons {
             shell.desktop_changed();
         }
@@ -641,6 +654,7 @@ impl Shell {
             workspace_click: None,
             deadlines: Deadlines::default(),
             search: Search::new()?,
+            player: None,
             session,
         })
     }
@@ -1151,6 +1165,10 @@ impl Shell {
         }
         if due(&mut self.deadlines.turn) {
             self.turn_page()?;
+        }
+        if due(&mut self.deadlines.music) {
+            self.play_on()?;
+            self.show_menu()?;
         }
         if due(&mut self.deadlines.usage) {
             self.measure()?;
@@ -1787,7 +1805,51 @@ impl Shell {
             y: top,
             ..size
         });
-        self.open_popup(Content::Quick(quick), area)
+        self.open_popup(Content::Quick(quick), area)?;
+        match Player::listen() {
+            Ok(player) => self.player = Some(player),
+            Err(error) => oneros_core::note!("oneros-panel: music: {error}"),
+        }
+        Ok(())
+    }
+
+    /// The player has something new, or none is left.
+    fn show_player(&mut self) -> Result<()> {
+        let Some(player) = &mut self.player else {
+            return Ok(());
+        };
+        let (news, more) = player.news();
+        let news = if more {
+            news
+        } else {
+            // Its thread has ended.
+            self.player = None;
+            Some(None)
+        };
+        let (Some(track), Some(popup)) = (news, &mut self.popup) else {
+            return Ok(());
+        };
+        let Content::Quick(quick) = &mut popup.menu else {
+            return Ok(());
+        };
+        let action = quick.set_track(track);
+        self.play_on()?;
+        match action {
+            Some(Action::Resize) => self.resize_menu(),
+            _ => self.show_menu(),
+        }
+    }
+
+    /// Plan the next second of the player.
+    fn play_on(&mut self) -> Result<()> {
+        self.deadlines.music = match &self.popup {
+            Some(Popup {
+                menu: Content::Quick(quick),
+                ..
+            }) => quick.next_second(),
+            _ => None,
+        };
+        Ok(())
     }
 
     /// The switches of the action center, in their order.
@@ -2025,6 +2087,8 @@ impl Shell {
     fn close_menu(&mut self) -> Result<()> {
         if let Some(popup) = self.popup.take() {
             self.search.stop();
+            self.player = None;
+            self.deadlines.music = None;
             self.ungrab()?;
             self.conn.destroy_window(popup.window)?;
             if let Some(under) = self.under.take() {
@@ -2125,6 +2189,12 @@ impl Shell {
             Action::FindAll => self.find_all(),
             Action::OpenFound => self.open_found(),
             Action::OpenQuick => self.open_quick(),
+            Action::Play(command) => {
+                if let Some(player) = &mut self.player {
+                    player.tell(command);
+                }
+                Ok(())
+            }
             Action::SetVolume | Action::SetMuted | Action::SetWifi | Action::SetBrightness => {
                 self.change_system(action)
             }

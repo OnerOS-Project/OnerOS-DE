@@ -630,14 +630,12 @@ name = "oneros-files"
 version = "0.0.0"
 dependencies = [
  "chrono",
- "gif",
- "image-webp",
- "jpeg-decoder",
  "libc",
  "nix 0.32.0",
  "oneros-core",
  "oneros-draw",
  "oneros-icons",
+ "oneros-image",
  "oneros-ui",
  "oneros-x11",
  "png",
@@ -650,6 +648,17 @@ dependencies = [
  "oneros-core",
  "oneros-draw",
  "resvg",
+]
+
+[[package]]
+name = "oneros-image"
+version = "0.0.0"
+dependencies = [
+ "gif",
+ "image-webp",
+ "jpeg-decoder",
+ "oneros-draw",
+ "png",
 ]
 
 [[package]]
@@ -698,8 +707,10 @@ dependencies = [
  "oneros-core",
  "oneros-draw",
  "oneros-icons",
+ "oneros-image",
  "oneros-ui",
  "oneros-x11",
+ "rustbus",
  "x11rb",
 ]
 

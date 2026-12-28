@@ -23,6 +23,11 @@ A click on the status icons or the clock opens it, on X11 only:
 | Brightness | `/sys/class/backlight`, changed through logind | A built-in screen |
 | Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today. Days with events have a dot, and a line below names those of the chosen day. A double click on the clock or a day, or a click on that line, opens the [calendar](PANEL-AND-DOCK.md) | None |
 
+| Music | Below the clock while there is a player that speaks MPRIS on the D-Bus of the session, such as browsers, VLC or mpv with its plugin: cover, title, artist, position, shuffle, previous, play or pause, next, repeat. A click on the bar goes there. Of several, the one that plays is shown | None. Hidden while the calendar is open if there is no room for both |
+
+- The player is asked by a thread that exists only while the action center is open, so a slow player never holds up the shell. Its time is drawn once a second while it plays. Covers are read from local files only, never from the Internet. Tried with mpv; not with browsers, VLC or Spotify.
+- The buttons have a faint light from above and a thin bright edge, in both styles.
+- A nested session has a D-Bus of its own: it shows players that were started in it, not those of the desktop around it.
 - What is missing is shown muted and says so in the line below the title.
 - A session that runs in a window must not change the computer below it. There every switch and slider can be tried, but those of the computer change nothing; the line below the title says that it is a preview.
 - With less than about 600 pixels of height, the calendar takes the place of the sliders and its weeks move closer together.
@@ -39,7 +44,7 @@ A click on the status icons or the clock opens it, on X11 only:
 | Toggles, 5 by 2 | Wi-Fi, Bluetooth, airplane mode, night light, power saving, screen casting, rotation, hotspot, do not disturb, all toggles |
 | Sliders | Volume, brightness |
 | Clock | Time and full date, without seconds |
-| Media | Title, artist, position, playback buttons; only while a player is running |
+| Media | Cover, title, artist, position, playback buttons; only while a player is running |
 
 A toggle whose hardware or service is missing is muted and says so, so that the places stay the same. Users choose which toggles appear and in what order.
 
@@ -98,12 +103,12 @@ None of this has been measured.
 ## Cost
 
 - No work while closed: values are read when it opens, then follow events.
-- The media position moves once a second, and only while the action center is open and a player is running.
+- The time of the player moves once a second, and only while the action center is open and something plays.
 - Searching for Bluetooth devices and networks stops when the surface closes.
 
 ## Open points
 
-- Where the data comes from: NetworkManager, BlueZ, PipeWire or PulseAudio, UPower and MPRIS are the likely sources, mostly over D-Bus. None is chosen, and each must be optional.
+- Where the data comes from: NetworkManager, BlueZ, PipeWire or PulseAudio and UPower are the likely sources, mostly over D-Bus. None is chosen, and each must be optional.
 - Whether it belongs to the panel's process.
 - Night light, casting and rotation differ between X11 and Wayland. They exist for X11 only.
 - Whether to show the weather, which needs a network service and a location.

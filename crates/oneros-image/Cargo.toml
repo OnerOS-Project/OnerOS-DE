@@ -1,0 +1,18 @@
+[package]
+name = "oneros-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Each in pure Rust. The first can decode at an eighth of the size, which makes
+# large photos cheap on old computers.
+jpeg-decoder = { version = "0.3", default-features = false }
+gif = { version = "0.14", default-features = false, features = ["std"] }
+image-webp = "0.2"
+png = "0.18"
+oneros-draw.workspace = true

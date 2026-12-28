@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use oneros_core::folders::to_uri;
 use oneros_draw::Pixmap;
 
-use crate::image::{self, Image};
+use oneros_image::{self as image, Image};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Size {

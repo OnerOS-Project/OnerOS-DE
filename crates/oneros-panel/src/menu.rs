@@ -92,6 +92,8 @@ pub enum Action {
     StoreProfiles,
     SetVolume,
     SetMuted,
+    /// For what plays music.
+    Play(crate::player::Command),
     SetWifi,
     /// Fill the screen around a nested session, or no longer.
     SetFilling,

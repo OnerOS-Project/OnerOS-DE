@@ -22,6 +22,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-core` | Types shared by components; independent of Wayland and X11 |
 | `crates/oneros-wm` | X11 window manager |
 | `crates/oneros-draw` | Drawing for shell components |
+| `crates/oneros-image` | Reads pictures only as large as they are shown, for thumbnails and covers |
 | `crates/oneros-icons` | Icons of the installed themes, for the shell and applications |
 | `crates/oneros-rescue` | The shortcut that restarts a shell that hangs |
 | `crates/oneros-nested` | Only for development: lets `make run` fill the screen |

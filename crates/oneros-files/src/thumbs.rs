@@ -13,8 +13,8 @@ use chrono::NaiveDateTime;
 use oneros_draw::{Icon, Pixmap};
 
 use crate::cache::{self, Size};
-use crate::image::Image;
 use crate::listing::Entry;
+use oneros_image::Image;
 
 /// Thumbnails that are kept in memory: at most 64 kB for each normal one.
 const KEPT: usize = 240;

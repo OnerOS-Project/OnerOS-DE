@@ -12,6 +12,7 @@ publish = false
 nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
 oneros-draw = { path = "crates/oneros-draw" }
+oneros-image = { path = "crates/oneros-image" }
 oneros-icons = { path = "crates/oneros-icons" }
 oneros-ui = { path = "crates/oneros-ui" }
 oneros-x11 = { path = "crates/oneros-x11" }

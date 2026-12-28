@@ -4,7 +4,6 @@ mod browser;
 mod cache;
 mod draw;
 mod drives;
-mod image;
 mod job;
 mod kept;
 mod listing;

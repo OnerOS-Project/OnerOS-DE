@@ -11,15 +11,12 @@ workspace = true
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nix = { workspace = true, features = ["fs", "inotify", "poll", "process", "user"] }
-# Pictures for thumbnails, each in pure Rust. The first can decode at an eighth
-# of the size, which makes large photos cheap on old computers.
-jpeg-decoder = { version = "0.3", default-features = false }
-gif = { version = "0.14", default-features = false, features = ["std"] }
-image-webp = "0.2"
-png = "0.18"
 libc = "0.2"
+# Stores thumbnails with the texts that the standard asks for.
+png = "0.18"
 oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-icons.workspace = true
+oneros-image.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true

@@ -11,8 +11,8 @@ use cosmic_text::{
 };
 use oneros_core::color::Rgb;
 use tiny_skia::{
-    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pattern, Rect,
-    SpreadMode, Stroke, Transform,
+    Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path,
+    PathBuilder, Pattern, Point, Rect, SpreadMode, Stroke, Transform,
 };
 
 pub use icon::Icon;
@@ -317,6 +317,31 @@ impl Painter {
         if let Some(rect) = Rect::from_xywh(x, y, width, height) {
             self.pixmap
                 .fill_rect(rect, &paint(ink.into()), transform, None);
+        }
+    }
+
+    /// Light that falls on a rounded surface from above and fades out downwards.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sheen(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, alpha: f32) {
+        let white = |alpha: f32| {
+            let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+            Color::from_rgba8(255, 255, 255, alpha)
+        };
+        let stops = vec![
+            GradientStop::new(0.0, white(alpha)),
+            GradientStop::new(1.0, white(0.0)),
+        ];
+        let (from, to) = (Point::from_xy(x, y), Point::from_xy(x, y + h));
+        let shader = LinearGradient::new(from, to, stops, SpreadMode::Pad, Transform::identity());
+        if let (Some(shader), Some(path)) = (shader, rounded_path(x, y, w, h, radius)) {
+            let paint = Paint {
+                shader,
+                anti_alias: true,
+                ..Paint::default()
+            };
+            let transform = self.transform();
+            self.pixmap
+                .fill_path(&path, &paint, FillRule::Winding, transform, None);
         }
     }
 

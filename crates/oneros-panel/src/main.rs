@@ -19,6 +19,7 @@ mod menu;
 mod naming;
 mod offer;
 mod overview;
+mod player;
 mod preferences;
 mod previews;
 mod project;

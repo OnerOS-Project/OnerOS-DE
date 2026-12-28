@@ -14,6 +14,8 @@ nix = { workspace = true, features = ["inotify", "poll", "signal", "time"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-icons.workspace = true
+oneros-image.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true
+rustbus.workspace = true
 x11rb = { workspace = true, features = ["composite", "randr", "render"] }
