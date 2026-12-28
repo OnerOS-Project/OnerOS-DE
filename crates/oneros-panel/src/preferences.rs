@@ -70,17 +70,19 @@ pub enum Page {
     Windows,
     Network,
     Sound,
+    Lock,
     Keys,
     About,
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Look,
         Self::Wallpaper,
         Self::Windows,
         Self::Network,
         Self::Sound,
+        Self::Lock,
         Self::Keys,
         Self::About,
     ];
@@ -101,6 +103,11 @@ impl Page {
             ),
             Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
             Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
+            Self::Lock => (
+                "Blokada ekranu",
+                "haslo bezczynnosc wygaszacz zablokuj",
+                Icon::Lock,
+            ),
             Self::Keys => (
                 "Klawiatura i skróty",
                 "klawisze win super alt",
@@ -127,8 +134,11 @@ enum Choice {
     Frames,
     Fit,
     Switcher,
+    LockAfter,
 }
 
+/// Minutes until the screen is locked.
+const LOCK_AFTER: [u8; 4] = [0, 5, 10, 30];
 const FRAMES: [Frames; 3] = [Frames::Large, Frames::Small, Frames::None];
 
 impl Choice {
@@ -138,6 +148,7 @@ impl Choice {
             Self::Frames => &["Duża", "Mała", "Brak"],
             Self::Fit => &["Wypełnij", "Zmieść"],
             Self::Switcher => &["Ten obszar", "Wszystkie obszary"],
+            Self::LockAfter => &["Nigdy", "5 min", "10 min", "30 min"],
         }
     }
 
@@ -147,6 +158,11 @@ impl Choice {
             Self::Frames => FRAMES.iter().position(|f| *f == look.frames).unwrap_or(0),
             Self::Fit => usize::from(look.fit == Fit::Fit),
             Self::Switcher => usize::from(look.switch_everywhere),
+            // Another number can only come from the file. None is then marked.
+            Self::LockAfter => LOCK_AFTER
+                .iter()
+                .position(|minutes| *minutes == look.lock_after)
+                .unwrap_or(LOCK_AFTER.len()),
         }
     }
 
@@ -156,12 +172,17 @@ impl Choice {
             Self::Frames => look.frames = FRAMES[option],
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
             Self::Switcher => look.switch_everywhere = option == 1,
+            Self::LockAfter => look.lock_after = LOCK_AFTER[option],
         }
     }
 
     /// Width of an option without a picture.
     fn width(self) -> f32 {
-        if self == Self::Switcher { 132.0 } else { 84.0 }
+        match self {
+            Self::Switcher => 132.0,
+            Self::LockAfter => 64.0,
+            _ => 84.0,
+        }
     }
 }
 
@@ -384,6 +405,15 @@ impl Preferences {
                 let muted = Row::Switch("Wyciszenie", "", Switch::Muted);
                 vec![group(None, vec![volume, muted])]
             }
+            Page::Lock => {
+                let after = Row::Options("Zablokuj po", "", Choice::LockAfter);
+                let now = Row::Keys("Zablokuj teraz", &["Win", "L"]);
+                let mut rows = vec![after, now];
+                if let Err(problem) = oneros_core::lock::command() {
+                    rows.push(Row::Fact("Nie działa", problem));
+                }
+                vec![group(Some("Bez ruchu myszą i klawiszy"), rows)]
+            }
             Page::Keys => vec![
                 group(
                     Some("Okna"),
@@ -397,6 +427,7 @@ impl Preferences {
                         Row::Keys("Przywróć albo minimalizuj", &["Win", "↓"]),
                         Row::Keys("Pełny ekran", &["Win", "F"]),
                         Row::Keys("Zamknij", &["Alt", "F4"]),
+                        Row::Keys("Zablokuj ekran", &["Win", "L"]),
                     ],
                 ),
                 group(

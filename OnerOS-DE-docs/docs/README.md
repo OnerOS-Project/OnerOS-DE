@@ -18,7 +18,7 @@ This directory contains project-level specifications for the native OnerOS deskt
 12. [Action center](ACTION-CENTER.md) — quick settings, network, Bluetooth, notifications and the Glass style; only a small first version exists.
 13. [Wallpapers](WALLPAPERS.md) — supplied pictures, and how `oneros-wallpaper` shows them.
 14. [Look of applications](APPLICATION-LOOK.md) — how GTK and Qt programs get our colours.
-15. [Lock screen](LOCK-SCREEN.md) — design and proposed construction; not implemented.
+15. [Lock screen](LOCK-SCREEN.md) — design and construction of `oneros-lock`.
 16. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
 
 ## Status vocabulary

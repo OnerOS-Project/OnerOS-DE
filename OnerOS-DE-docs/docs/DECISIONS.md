@@ -249,7 +249,7 @@ This file records currently agreed project direction. Update it when a decision 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations. The rules for windows in `oneros-core` are such a part; only X11 uses them so far.
 - Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
-- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Not implemented.
+- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented on X11 as a first version.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 
 ## Open technical questions

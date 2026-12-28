@@ -73,6 +73,9 @@ pub enum Frames {
     None,
 }
 
+/// Minutes.
+const LONGEST_LOCK: u8 = 240;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Appearance {
     /// As chosen; draw with [`Appearance::accent`].
@@ -94,6 +97,8 @@ pub struct Appearance {
     pub do_not_disturb: bool,
     /// Whether changes may be shown in several steps.
     pub animations: bool,
+    /// Minutes without input until the screen is locked. Zero for never.
+    pub lock_after: u8,
 }
 
 impl Default for Appearance {
@@ -110,6 +115,7 @@ impl Default for Appearance {
             night_light: false,
             do_not_disturb: false,
             animations: true,
+            lock_after: 10,
         }
     }
 }
@@ -192,6 +198,15 @@ impl Appearance {
                         _ => return Err(error("switcher is workspace or all".to_owned())),
                     };
                 }
+                "lock-after" => {
+                    appearance.lock_after = value
+                        .parse()
+                        .ok()
+                        .filter(|minutes| *minutes <= LONGEST_LOCK)
+                        .ok_or_else(|| {
+                            error(format!("lock-after is a number from 0 to {LONGEST_LOCK}"))
+                        })?;
+                }
                 "snapping" | "night-light" | "do-not-disturb" | "animations" => {
                     let on = match value {
                         "on" => true,
@@ -243,6 +258,7 @@ impl Appearance {
                 .to_owned(),
             ),
             ("glass", self.glass.to_string()),
+            ("lock-after", self.lock_after.to_string()),
             ("wallpaper", self.wallpaper.clone()),
             (
                 "fit",
@@ -353,6 +369,8 @@ mod tests {
             ("frames = 2", 1),
             ("switcher = yes", 1),
             ("snapping = 1", 1),
+            ("lock-after = 241", 1),
+            ("lock-after = never", 1),
             ("night-light = yes", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),

@@ -23,6 +23,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use crate::Result;
 use crate::cutout::Cutouts;
 use crate::frame::{self, Around, Decoration, Look, Painter, Part};
+use crate::idle::Idle;
 use crate::keys::{Action, Keys, Step};
 use crate::launch::Launcher;
 use crate::popups::{self, Popups};
@@ -129,6 +130,7 @@ pub struct Wm {
     cutouts: Cutouts,
     popups: Popups,
     launcher: Launcher,
+    idle: Idle,
     /// Something moved, so the corners need another look, now and once more.
     moved: bool,
     settled_at: Option<Instant>,
@@ -236,6 +238,7 @@ impl Wm {
         let keys = Keys::read(&conn, WORKSPACES)?;
         keys.grab(&conn, root)?;
         let cutouts = Cutouts::new(&conn, screen)?;
+        let idle = Idle::new(&conn, look.lock_after)?;
         let mut wm = Self {
             scene: Scene::new(&conn, &conn.setup().roots[screen])?,
             offering: None,
@@ -255,6 +258,7 @@ impl Wm {
             cutouts,
             popups: Popups::default(),
             launcher: Launcher::default(),
+            idle,
             moved: false,
             settled_at: None,
             last_look: false,
@@ -292,6 +296,15 @@ impl Wm {
                     continue;
                 }
                 self.handle(event)?;
+            }
+            if self
+                .idle
+                .again
+                .take_if(|at| *at <= Instant::now())
+                .is_some()
+                && self.idle.lasts(&self.conn)?
+            {
+                self.nobody_there();
             }
             self.sync()?;
             self.cutouts.update(&self.conn)?;
@@ -337,9 +350,10 @@ impl Wm {
     }
 
     /// Sleep until the server has something to say. There is only a time limit
-    /// while a transparent window is changing.
+    /// while a transparent window is changing, or a full screen puts off locking.
     fn wait(&self) -> Result<()> {
-        let due = self.cutouts.due().into_iter().chain(self.settled_at).min();
+        let ours = self.settled_at.into_iter().chain(self.idle.again);
+        let due = self.cutouts.due().into_iter().chain(ours).min();
         let timeout = due.map_or(PollTimeout::NONE, |due| {
             // Rounded up, or we would wake just before the time.
             let wait = due.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
@@ -349,6 +363,23 @@ impl Wm {
         match poll(&mut sources, timeout) {
             Ok(_) | Err(Errno::EINTR) => Ok(()),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    fn lock_screen(&mut self) {
+        match oneros_core::lock::command() {
+            Ok(words) => self.launcher.run(&words),
+            Err(problem) => eprintln!("oneros-wm: cannot lock: {problem}"),
+        }
+    }
+
+    /// Lock, but not in the middle of a film.
+    fn nobody_there(&mut self) {
+        let active = self.desktop.active().and_then(|w| self.desktop.window(w));
+        if active.is_some_and(|window| window.fullscreen) {
+            self.idle.put_off();
+        } else {
+            self.lock_screen();
         }
     }
 
@@ -804,6 +835,7 @@ impl Wm {
 
     fn handle(&mut self, event: Event) -> Result<()> {
         match event {
+            Event::SyncAlarmNotify(e) if self.idle.is_ours(e.alarm) => self.nobody_there(),
             Event::MapRequest(e) => {
                 if self.clients.iter().any(|c| c.window == e.window) {
                     // How applications ask to leave the minimized state.
@@ -1030,6 +1062,7 @@ impl Wm {
             self.painter.accent = look.accent();
             self.switch_everywhere = look.switch_everywhere;
             self.snapping = look.snapping;
+            self.idle.set(&self.conn, look.lock_after)?;
             for client in &mut self.clients {
                 // Drawn again at the next synchronisation.
                 client.look = None;
@@ -1174,10 +1207,7 @@ impl Wm {
             Action::Switch { kind, forward } => return self.start_switching(kind, forward),
             Action::Overview => return self.ask_for_overview(),
             Action::LockScreen => {
-                match oneros_core::lock::command() {
-                    Ok(words) => self.launcher.run(&words),
-                    Err(problem) => eprintln!("oneros-wm: cannot lock: {problem}"),
-                }
+                self.lock_screen();
                 return Ok(());
             }
             Action::Workspace(index) => {

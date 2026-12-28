@@ -4,6 +4,7 @@
 
 mod cutout;
 mod frame;
+mod idle;
 mod keys;
 mod launch;
 mod popups;

@@ -2,7 +2,7 @@
 
 `oneros-lock` is a program of its own (D-031) that checks passwords through PAM with `nonstick` (D-032). It works on X11.
 
-**Not done:** locking after inactivity and before sleep, Wayland. **Not tried:** unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
+**Not done:** locking before sleep, Wayland. **Not tried:** unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
 
 ## Use
 
@@ -43,7 +43,7 @@ The guard starts the check and unlocks only if it ends with success. If the face
 - The guard owns the selection `_ONEROS_LOCK` as long as it lives. A second one ends at once, and the panel holds reminders back; they come within a minute after unlocking.
 - PAM may block for seconds after a wrong password. The screen still reacts, because the check is a process of its own.
 - The password is overwritten in our memory after each attempt and never logged. `nonstick` frees one copy without overwriting it; that copy goes when the check ends.
-- **Idle:** the X server reports inactivity through the MIT-SCREEN-SAVER extension, without polling. The window manager, which always runs, would listen and start the guard (planned). Until it is needed, the lock screen uses no memory.
+- **Inactivity:** the X server counts it (`IDLETIME` in the SYNC extension) and wakes the window manager once the time is over; nothing polls. The window manager then starts the guard, so until it is needed the lock screen uses no memory. The time is `lock-after` in minutes, 10 by default, `0` for never, and can be set in the settings under "Blokada ekranu". While the active window fills the screen, for example with a film, locking is put off and tried again every minute.
 
 ### PAM
 
@@ -83,7 +83,7 @@ The compositor does the guard's work through `ext-session-lock-v1`: it hides eve
 
 1. ~~Guard and face, tried in the nested session, including killing the face.~~ Done; `make test-run` checks it.
 2. PAM: done; still to be tried on a real account.
-3. Lock from the start menu and by a shortcut: done. After inactivity: open.
+3. Lock from the start menu and by a shortcut: done. After inactivity: done.
 4. ~~Keyboard layouts and actions.~~ Done; actions untried on a real computer.
 5. Locking before sleep, once the source of that event is decided.
 
