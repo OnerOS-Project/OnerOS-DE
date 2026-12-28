@@ -74,7 +74,7 @@ impl Names {
     /// comes first if the user wants that, or if there is no symbol.
     pub fn picture(&self, process: &str, own: Icon) -> Option<Rc<Pixmap>> {
         let unknown = matches!(own, Icon::Window | Icon::Process);
-        if !unknown && !self.shelf.is_first() {
+        if !unknown && !self.shelf.is_first(programs::is_ours(process)) {
             return None;
         }
         let mut icons = self.icons.borrow_mut();

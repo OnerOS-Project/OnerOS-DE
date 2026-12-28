@@ -3,7 +3,7 @@
 mod calendar;
 mod desktop;
 mod monitors;
-mod motion;
+pub mod motion;
 mod preferences;
 mod screen;
 mod windows;
@@ -312,6 +312,10 @@ struct Deadlines {
     bars: Option<Instant>,
     /// Move them, or a popup, one step further.
     slide: Option<Instant>,
+    /// Let the icons of the dock rise or sink one step further.
+    lift: Option<Instant>,
+    /// The next step from one page of the settings to another.
+    turn: Option<Instant>,
     /// See whether our windows still show the glass of their place.
     ground: Option<Instant>,
 }
@@ -329,6 +333,8 @@ impl Deadlines {
             self.bars,
             self.slide,
             self.ground,
+            self.lift,
+            self.turn,
         ])
     }
 }
@@ -792,6 +798,7 @@ impl Shell {
             return Ok(());
         }
         dock.hover = self.dock.hover;
+        dock.raised = std::mem::take(&mut self.dock.raised);
         dock.menu_open = self.dock.menu_open;
         dock.dragged = self.dock.dragged;
         let size = whole(dock.picture());
@@ -1054,6 +1061,11 @@ impl Shell {
         }
         self.dock.hover = target;
         self.show_dock()?;
+        if self.appearance.animations {
+            self.deadlines.lift.get_or_insert(Instant::now());
+        } else {
+            self.dock.raised.clear();
+        }
         let running = |item: &dock::Item| !item.tasks.is_empty();
         let wanted = match target {
             Some(Target::Item(index)) => self.dock.items().get(index).is_some_and(running),
@@ -1105,6 +1117,12 @@ impl Shell {
         }
         if due(&mut self.deadlines.slide) {
             self.move_on()?;
+        }
+        if due(&mut self.deadlines.lift) {
+            self.lift_icons()?;
+        }
+        if due(&mut self.deadlines.turn) {
+            self.turn_page()?;
         }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;

@@ -35,6 +35,11 @@ const OWN: [[&str; 5]; 3] = [
     ],
 ];
 
+/// Whether a program belongs to the desktop, by the name of its entry or process.
+pub fn is_ours(name: &str) -> bool {
+    name.starts_with("oneros-")
+}
+
 /// Entries for our own programs, as far as they are installed.
 pub fn own() -> Vec<Entry> {
     let entry = |[id, name, comment, category, icon]: [&str; 5]| {

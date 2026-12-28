@@ -40,7 +40,7 @@ impl App {
             let name = self.entry.icon.as_ref()?;
             Some(Face::Picture(self.shelf.get(name, PICTURE)?))
         };
-        let found = if self.shelf.is_first() {
+        let found = if self.shelf.is_first(programs::is_ours(&self.entry.id)) {
             theme().or(own)
         } else {
             own.or_else(theme)

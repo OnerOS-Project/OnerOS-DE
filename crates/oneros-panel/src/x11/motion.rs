@@ -5,15 +5,16 @@
 use std::time::{Duration, Instant};
 
 use oneros_core::appearance::Hiding;
+use oneros_x11::upload;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Area, Content, HOVER, Popup, Shell};
+use super::{Area, Content, HOVER, Popup, Shell, whole};
 use crate::Result;
 use crate::dock;
 
 const FRAME: Duration = Duration::from_millis(16);
-const LENGTH: Duration = Duration::from_millis(160);
+pub const LENGTH: Duration = Duration::from_millis(160);
 /// How far popups slide, in logical pixels.
 const RISE: f32 = 14.0;
 
@@ -50,7 +51,7 @@ pub(super) struct Slide {
 }
 
 /// Fast at first, then slower. Both sides go from 0 to 1.
-fn ease(since: Instant, now: Instant) -> f32 {
+pub fn ease(since: Instant, now: Instant) -> f32 {
     let time = now.duration_since(since).as_secs_f32() / LENGTH.as_secs_f32();
     1.0 - (1.0 - time.min(1.0)).powi(3)
 }
@@ -247,6 +248,27 @@ impl Shell {
             y: area.y + from,
             ..area
         }
+    }
+
+    /// One step of the icons of the dock, below the pointer or no longer.
+    pub(super) fn lift_icons(&mut self) -> Result<()> {
+        let share = FRAME.as_secs_f32() / LENGTH.as_secs_f32();
+        if self.dock.raise(share) {
+            self.deadlines.lift = Some(Instant::now() + FRAME);
+        }
+        self.show_dock()
+    }
+
+    /// One step from one page of the settings to another.
+    pub(super) fn turn_page(&mut self) -> Result<()> {
+        let Some((window, view)) = &mut self.preferences else {
+            return Ok(());
+        };
+        let turning = view.turn(Instant::now());
+        let picture = view.picture();
+        upload(&self.conn, *window, self.gc, picture, whole(picture))?;
+        self.deadlines.turn = turning.then(|| Instant::now() + FRAME);
+        Ok(())
     }
 
     /// Move a popup, which was opened in `start`, to its place.

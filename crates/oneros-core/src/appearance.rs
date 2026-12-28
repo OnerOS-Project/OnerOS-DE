@@ -159,8 +159,11 @@ pub struct Appearance {
     /// The chosen icon theme, by the name of its directory. Otherwise the one of
     /// GTK or one that fits.
     pub icons: Option<String>,
-    /// Whether icons of the theme come before our own symbols.
+    /// Whether icons of the theme come before our own symbols, for programs that
+    /// are not ours.
     pub theme_icons: bool,
+    /// The same for our own programs, and the folders and files in them.
+    pub theme_own_icons: bool,
     /// Size of the interface in percent, 100 to 400.
     scale: u16,
     pub panel_hiding: Hiding,
@@ -190,6 +193,7 @@ impl Default for Appearance {
             animations: true,
             icons: None,
             theme_icons: false,
+            theme_own_icons: false,
             scale: 100,
             panel_hiding: Hiding::Never,
             dock_hiding: Hiding::Never,
@@ -327,7 +331,7 @@ impl Appearance {
                     }
                 }
                 "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations"
-                | "theme-icons" | "desktop-grid" => {
+                | "theme-icons" | "theme-own-icons" | "desktop-grid" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -340,6 +344,7 @@ impl Appearance {
                         "night-light" => appearance.night_light = on,
                         "do-not-disturb" => appearance.do_not_disturb = on,
                         "theme-icons" => appearance.theme_icons = on,
+                        "theme-own-icons" => appearance.theme_own_icons = on,
                         _ => appearance.animations = on,
                     }
                 }
@@ -441,6 +446,7 @@ impl Appearance {
             ("do-not-disturb", self.do_not_disturb),
             ("animations", self.animations),
             ("theme-icons", self.theme_icons),
+            ("theme-own-icons", self.theme_own_icons),
         ] {
             settings.push((name, if on { "on" } else { "off" }.to_owned()));
         }
@@ -595,6 +601,7 @@ mod tests {
         look.animations = false;
         look.icons = Some("Papirus".to_owned());
         look.theme_icons = true;
+        look.theme_own_icons = true;
         look.set_scale(150);
         look.panel_hiding = Hiding::Always;
         look.dock_hiding = Hiding::Overlap;

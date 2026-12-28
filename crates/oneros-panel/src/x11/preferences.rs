@@ -166,6 +166,9 @@ impl Shell {
             view.draw(&mut self.fonts);
             let picture = view.picture();
             upload(&self.conn, *window, self.gc, picture, whole(picture))?;
+            if view.is_turning() {
+                self.deadlines.turn.get_or_insert(Instant::now());
+            }
         }
         Ok(())
     }

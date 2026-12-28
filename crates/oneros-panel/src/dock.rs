@@ -97,6 +97,8 @@ pub struct Dock {
     button: f32,
     items: Vec<Item>,
     pub hover: Option<Target>,
+    /// How far icons have risen towards the pointer, 0 to 1. Others are at rest.
+    pub raised: Vec<(Target, f32)>,
     pub menu_open: bool,
     /// Application that is being dragged, and its left edge.
     pub dragged: Option<(usize, f32)>,
@@ -121,6 +123,7 @@ impl Dock {
             button,
             items,
             hover: None,
+            raised: Vec::new(),
             menu_open: false,
             dragged: None,
         })
@@ -179,6 +182,36 @@ impl Dock {
             .map(Target::Item)
     }
 
+    /// Let the icon below the pointer rise and the others sink, for this share of
+    /// the whole way. Returns whether some are still moving.
+    pub fn raise(&mut self, share: f32) -> bool {
+        if let Some(target) = self.hover
+            && !self.raised.iter().any(|one| one.0 == target)
+        {
+            self.raised.push((target, 0.0));
+        }
+        let hover = self.hover;
+        let mut moving = false;
+        for (target, at) in &mut self.raised {
+            let goal = if hover == Some(*target) { 1.0 } else { 0.0 };
+            *at = if *at < goal {
+                (*at + share).min(goal)
+            } else {
+                (*at - share).max(goal)
+            };
+            moving |= *at != goal;
+        }
+        self.raised
+            .retain(|(target, at)| *at > 0.0 || hover == Some(*target));
+        moving
+    }
+
+    /// Fast at first, then slower.
+    fn height(&self, target: Target) -> f32 {
+        let found = self.raised.iter().find(|one| one.0 == target);
+        found.map_or(0.0, |(_, at)| 1.0 - (1.0 - at).powi(2))
+    }
+
     /// Draw the background, which stays until the size or wallpaper changes.
     pub fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
         let picture = self.painter.pixmap();
@@ -198,7 +231,8 @@ impl Dock {
                 .rounded(PADDING, top, button, button, 8.0, look.highlight);
         }
         let center = (PADDING + button / 2.0, height / 2.0);
-        for (dx, dy) in [(-6.0, -6.0), (6.0, -6.0), (-6.0, 6.0), (6.0, 6.0)] {
+        let far = 6.0 + 1.5 * self.height(Target::Launcher);
+        for (dx, dy) in [(-far, -far), (far, -far), (-far, far), (far, far)] {
             let (x, y) = (center.0 + dx - 5.0, center.1 + dy - 5.0);
             self.painter.rounded(x, y, 10.0, 10.0, 5.0, look.accent);
         }
@@ -229,7 +263,9 @@ impl Dock {
             }
             let color = if active { TEXT } else { SOFT };
             let middle = x + button / 2.0;
-            let at = (middle, center.1);
+            let height = self.height(Target::Item(index));
+            let at = (middle, center.1 - 2.0 * height);
+            let size = size * (1.0 + 0.2 * height);
             item.face.draw(&mut self.painter, fonts, at, size, color);
             let y = top + button - 6.0;
             let hidden = item.tasks.iter().all(|task| task.hidden);
@@ -294,6 +330,19 @@ mod tests {
         assert_eq!(summary, expected);
         assert_eq!(items[2].face, Face::Letter('O'));
         assert!(items[3].active());
+    }
+
+    #[test]
+    fn icons_rise_and_sink() {
+        let mut dock = Dock::new(1.0, (1000.0, 800.0), Vec::new()).unwrap();
+        assert!(!dock.raise(1.0));
+        dock.hover = Some(Target::Launcher);
+        assert!(dock.raise(0.6));
+        assert!(!dock.raise(0.6));
+        assert_eq!(dock.height(Target::Launcher), 1.0);
+        dock.hover = None;
+        assert!(dock.raise(0.6));
+        assert!(!dock.raise(0.6) && dock.raised.is_empty());
     }
 
     #[test]

@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::rc::Rc;
+use std::time::Instant;
 
+use crate::x11::motion::{LENGTH, ease};
 use oneros_core::appearance::{Appearance, Fit, Frames, Hiding, SCALES, Saver, Style};
 use oneros_core::color::Rgb;
 use oneros_core::entry::Entry;
@@ -114,7 +116,7 @@ impl Page {
             ),
             Self::Wallpaper => (
                 "Tapeta",
-                "tlo obraz pulpit dopasowanie ikony siatka",
+                "tlo obraz pulpit dopasowanie siatka",
                 Icon::Picture,
             ),
             Self::Icons => ("Ikony", "motyw paczka papirus symbole", Icon::Apps),
@@ -256,6 +258,7 @@ impl Choice {
 enum Switch {
     Animations,
     ThemeIcons,
+    ThemeOwnIcons,
     LockOnSleep,
     Snapping,
     DesktopGrid,
@@ -341,7 +344,20 @@ pub struct Preferences {
     /// Applications for one use, by the names of their entries.
     offer: Option<(usize, Popup<String>)>,
     problem: Option<String>,
+    /// The page is another one than the picture shows.
+    turned: bool,
+    turn: Option<Turn>,
 }
+
+/// From one page to another: the old one fades while the new one rises.
+struct Turn {
+    old: Pixmap,
+    mixed: Pixmap,
+    since: Instant,
+}
+
+/// How far a new page rises, in logical pixels.
+const RISE: f32 = 12.0;
 
 /// Applications that are offered for one use.
 const MOST_OPENERS: usize = 14;
@@ -435,14 +451,57 @@ impl Preferences {
             openers: None,
             offer: None,
             problem: None,
+            turned: false,
+            turn: None,
         };
         view.turn_to(page);
+        view.turned = false;
         view.restyle(None, None);
         Some(view)
     }
 
     pub fn picture(&self) -> &Pixmap {
-        self.painter.pixmap()
+        let turning = self.turn.as_ref().map(|turn| &turn.mixed);
+        turning.unwrap_or(self.painter.pixmap())
+    }
+
+    pub fn is_turning(&self) -> bool {
+        self.turn.is_some()
+    }
+
+    /// Show how far the change of the page is. Returns whether it goes on.
+    pub fn turn(&mut self, now: Instant) -> bool {
+        let Some(turn) = &mut self.turn else {
+            return false;
+        };
+        if now >= turn.since + LENGTH {
+            self.turn = None;
+            return false;
+        }
+        let share = ease(turn.since, now);
+        let new = self.painter.pixmap();
+        let row = 4 * new.width() as usize;
+        let side = if self.size.0 < 900.0 { 196.0 } else { 232.0 };
+        let left = (4 * ((EDGE + side) * self.scale) as usize).min(row);
+        let low = ((1.0 - share) * RISE * self.scale) as usize;
+        let weight = (share * 256.0) as u32;
+        turn.mixed.data_mut().copy_from_slice(new.data());
+        let rows = turn.mixed.data_mut().chunks_exact_mut(row);
+        let head = (HEAD * self.scale) as usize;
+        for (y, (mixed, old)) in rows.zip(turn.old.data().chunks_exact(row)).enumerate() {
+            // The title stays where it is.
+            let from = if y >= head {
+                (y - low.min(y - head)) * row
+            } else {
+                y * row
+            };
+            let new = &new.data()[from + left..from + row];
+            for ((mixed, old), new) in mixed[left..].iter_mut().zip(&old[left..]).zip(new) {
+                let sum = u32::from(*new) * weight + u32::from(*old) * (256 - weight);
+                *mixed = (sum >> 8) as u8;
+            }
+        }
+        true
     }
 
     /// Take over the look. `least_opacity` and `below`, the blurred wallpaper
@@ -462,6 +521,8 @@ impl Preferences {
             return false;
         };
         self.painter = painter;
+        self.turn = None;
+        self.turned = false;
         self.restyle(None, None);
         self.size = (size.0 as f32 / self.scale, size.1 as f32 / self.scale);
         self.move_to(self.scroll);
@@ -479,6 +540,7 @@ impl Preferences {
 
     fn turn_to(&mut self, page: Page) {
         self.page = page;
+        self.turned = true;
         self.offer = None;
         self.problem = None;
         self.openers = (page == Page::Openers).then(Openers::load);
@@ -531,7 +593,7 @@ impl Preferences {
                 let style = Row::Cards("Styl", hint, Choice::Style);
                 let animations = Row::Switch(
                     "Animacje",
-                    "Krótkie: menu, panel, dok i kalendarz.",
+                    "Krótkie: menu, panel, dok, kalendarz i strony ustawień.",
                     Switch::Animations,
                 );
                 let frames = Row::Cards("Ramka", "", Choice::Frames);
@@ -553,10 +615,15 @@ impl Preferences {
                 ]
             }
             Page::Icons => {
-                let hint = "W menu, doku, plikach i zadaniach. Inaczej najpierw symbole OnerOS.";
+                let hint = "Programy w menu, doku i zadaniach. Inaczej najpierw symbole OnerOS.";
                 let first = Row::Switch("Najpierw ikony z paczki", hint, Switch::ThemeIcons);
+                let hint = "Pliki, Ustawienia i inne, a w nich foldery. Inaczej własne symbole.";
+                let ours = Row::Switch("Także aplikacje OnerOS", hint, Switch::ThemeOwnIcons);
                 let themes = (0..self.themes.len()).map(Row::Theme).collect();
-                vec![group(None, vec![first]), group(Some("Paczka ikon"), themes)]
+                vec![
+                    group(None, vec![first, ours]),
+                    group(Some("Paczka ikon"), themes),
+                ]
             }
             Page::Windows => {
                 let hint = "Do krawędzi i rogów ekranu, także klawiszem Win i strzałkami.";
@@ -972,6 +1039,9 @@ impl Preferences {
                 return Some(Action::Redraw);
             }
             Control::Theme(at) => self.appearance.icons = self.themes.get(at)?.id.clone(),
+            Control::Switch(Switch::ThemeOwnIcons) => {
+                self.appearance.theme_own_icons = !self.appearance.theme_own_icons;
+            }
             Control::Switch(Switch::LockOnSleep) => {
                 self.appearance.lock_on_sleep = !self.appearance.lock_on_sleep;
             }
@@ -1099,6 +1169,25 @@ impl Preferences {
     }
 
     pub fn draw(&mut self, fonts: &mut Fonts) {
+        let turned = std::mem::take(&mut self.turned);
+        if turned && self.appearance.animations {
+            let old = self.picture().clone();
+            self.turn = Some(Turn {
+                mixed: old.clone(),
+                old,
+                since: Instant::now(),
+            });
+        }
+        self.draw_page(fonts);
+        // Drawing takes time too, which should not be missing.
+        let now = Instant::now();
+        if let Some(turn) = self.turn.as_mut().filter(|_| turned) {
+            turn.since = now;
+        }
+        self.turn(now);
+    }
+
+    fn draw_page(&mut self, fonts: &mut Fonts) {
         let look = &self.look.clone();
         let (width, height) = self.size;
         self.painter.clear(0.0, 0.0, width, height);
@@ -1383,6 +1472,7 @@ impl Preferences {
                 let on = match switch {
                     Switch::Animations => self.appearance.animations,
                     Switch::ThemeIcons => self.appearance.theme_icons,
+                    Switch::ThemeOwnIcons => self.appearance.theme_own_icons,
                     Switch::LockOnSleep => self.appearance.lock_on_sleep,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::DesktopGrid => self.appearance.desktop_grid,
@@ -1597,6 +1687,26 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
 mod tests {
     use super::*;
     use crate::system::{Network, Volume};
+
+    #[test]
+    fn pages_change_in_steps() {
+        let mut fonts = Fonts::default();
+        let mut window = preferences((980, 680), Page::Look);
+        window.draw(&mut fonts);
+        assert!(!window.is_turning(), "the first page is just there");
+        let old = window.picture().clone();
+        window.show(Page::About);
+        window.draw(&mut fonts);
+        let since = Instant::now();
+        assert!(window.turn(since));
+        let middle = window.picture().clone();
+        assert!(!window.turn(since + LENGTH));
+        assert!(middle != old && middle != *window.picture());
+        window.appearance.animations = false;
+        window.show(Page::Look);
+        window.draw(&mut fonts);
+        assert!(!window.is_turning());
+    }
 
     #[test]
     fn another_application_can_be_offered() {

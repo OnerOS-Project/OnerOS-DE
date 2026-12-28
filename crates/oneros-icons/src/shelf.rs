@@ -20,6 +20,8 @@ pub struct Shelf {
     theme: Option<String>,
     /// Whether icons of the theme come before our own symbols.
     first: bool,
+    /// The same for our own programs and what they show.
+    own_first: bool,
     pictures: OnceCell<Pictures>,
     kept: RefCell<HashMap<Key, Option<Rc<Pixmap>>>>,
 }
@@ -29,18 +31,21 @@ impl Shelf {
         Self {
             theme: icon_theme(appearance.icons.as_deref()),
             first: appearance.theme_icons,
+            own_first: appearance.theme_own_icons,
             pictures: OnceCell::new(),
             kept: RefCell::default(),
         }
     }
 
-    pub fn is_first(&self) -> bool {
-        self.first
+    /// Whether the theme comes first for one of our programs, or for another.
+    pub fn is_first(&self, ours: bool) -> bool {
+        if ours { self.own_first } else { self.first }
     }
 
     /// Whether these settings lead to the same icons.
     pub fn is_for(&self, appearance: &Appearance) -> bool {
         self.first == appearance.theme_icons
+            && self.own_first == appearance.theme_own_icons
             && self.theme == icon_theme(appearance.icons.as_deref())
     }
 
@@ -57,9 +62,10 @@ impl Shelf {
         picture
     }
 
-    /// The first of these names that there is, if the theme comes first.
+    /// The first of these names that there is, if the theme comes
+    /// first for what is ours.
     pub fn instead(&self, names: &[&str], side: u32) -> Option<Rc<Pixmap>> {
-        let mut names = names.iter().filter(|_| self.first);
+        let mut names = names.iter().filter(|_| self.own_first);
         names.find_map(|name| self.get(name, side))
     }
 }
@@ -111,6 +117,10 @@ mod tests {
         let shelf = Shelf::new(&look);
         assert!(shelf.is_for(&look) && shelf.instead(&["folder"], 16).is_none());
         look.theme_icons = true;
+        assert!(!shelf.is_for(&look));
+        let shelf = Shelf::new(&look);
+        assert!(shelf.is_first(false) && !shelf.is_first(true));
+        look.theme_own_icons = true;
         assert!(!shelf.is_for(&look));
         assert!(shelf.get("no/such/icon", 16).is_none());
         assert!(shelf.get("no/such/icon", 16).is_none(), "remembered");

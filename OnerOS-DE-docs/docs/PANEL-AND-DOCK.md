@@ -154,9 +154,9 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 
 **Out of the way:** panel and dock can each stay visible, avoid windows (`overlap`: they leave while a window reaches into their place), or always hide (`always`). The pointer at their edge of the screen brings them back, and so does a menu that belongs to them; 0.3 seconds after the pointer has left they go again. Windows then get the whole screen. Not above a fullscreen window. The choice is on the page "Okna".
 
-**Animations:** panel and dock slide for 160 ms, the start menu, search, action center and notices for as long, the calendar fades. Only the window moves, its content is not drawn again. Afterwards nothing runs. `animations = off` turns all of it off. Closing, context menus, the overview and windows are not animated.
+**Animations:** panel and dock slide for 160 ms, the start menu, search, action center and notices for as long, the calendar fades. Only the window moves, its content is not drawn again. Icons of the dock rise a little below the pointer, and pages of the settings fade into each other; these are drawn for every step. Afterwards nothing runs. `animations = off` turns all of it off. Closing, context menus, the overview and windows are not animated.
 
-**Icons:** our own line symbols come first, then the icon of the theme, then a letter. "Najpierw ikony z paczki" (`theme-icons = on`) puts the theme first: in the dock, the menus, on the desktop, and in the file manager and task manager. The page "Ikony" lists the installed themes with some of their icons; GTK and Qt applications get the same theme. `icons = automatic` takes the theme chosen for GTK, or else Papirus-Dark. A theme is searched together with those it names in `Inherits`, then hicolor, then all others. Lookup and drawing are in `oneros-icons`.
+**Icons:** our own line symbols come first, then the icon of the theme, then a letter. "Najpierw ikony z paczki" (`theme-icons = on`) puts the theme first for programs that are not ours: in the dock, the menus, Finder and the task manager. Our own applications, and the folders and files they show, keep our symbols until "Także aplikacje OnerOS" (`theme-own-icons = on`). The page "Ikony" lists the installed themes with some of their icons; GTK and Qt applications get the same theme. `icons = automatic` takes the theme chosen for GTK, or else Papirus-Dark. A theme is searched together with those it names in `Inherits`, then hicolor, then all others. Lookup and drawing are in `oneros-icons`.
 
 **Several monitors:** panel, dock, desktop icons, menus and the overview are on the main one. The rules for arrangements are in `oneros-core`, without a display server; RandR (1.5 or later) is used in `oneros-x11`. Tried with two monitors of a sealed Xorg with the driver `dummy`, and rotation in Xephyr, not on real monitors. Connecting and unplugging real ones is untried.
 
@@ -191,6 +191,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     animations = on
     icons = automatic
     theme-icons = off
+    theme-own-icons = off
     panel-hiding = never
     dock-hiding = never
     lock-after = 10
