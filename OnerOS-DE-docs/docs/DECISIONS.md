@@ -341,7 +341,7 @@ This file records currently agreed project direction. Update it when a decision 
 
 ### D-060: D-Bus (2026-12-28)
 
-**Decision:** Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. As a server it cannot send error messages, so `oneros-core` writes these; with that, notifications and the agent of polkit work. A tray would be the next test of this choice. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
+**Decision:** Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. As a server it cannot send error messages, so `oneros-core` writes these; with that, notifications and the agent of polkit work. The tray (D-066) works with it as well. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
 
 ### D-061: Changing to another desktop (2026-12-28)
 
@@ -359,6 +359,21 @@ This file records currently agreed project direction. Update it when a decision 
 
 **Decision:** Panel and dock that hide always or only from windows, each with its own setting, visible by default. The window manager tells whether a window reaches into their place, so that the panel need not follow every window ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented on X11 as a first version.
 
+### D-065: Licence (2026-12-29)
+
+**Decision:** GNU General Public License 3.0. It is recorded as `GPL-3.0-only`, for code, documentation and wallpapers.
+**Consequences:** Changed versions that are passed on must stay under it. The licences of all dependencies allow this; `make licences` checks them against `deny.toml`. Code under GPL-2.0 only cannot be taken in. "Or any later version" can be added as long as everybody who contributed agrees. Those who pass on builds must also add the notices of the crates.
+
+### D-066: Icons of programs in the panel (2026-12-29)
+
+**Decision:** The panel shows the tray, left of the status icons ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)).
+**Consequences:** It uses StatusNotifier and dbusmenu through `rustbus`, on a thread of `oneros-panel` like the notifications, so no crate was added. The older XEmbed is left out: it embeds foreign windows, exists on X11 only and does not fit Glass. Implemented on X11 as a first version.
+
+### D-067: Bell in the dock (2026-12-29)
+
+**Decision:** As in the design of `oneros-2026`, the dock ends with a button for notifications, which opens their list and marks new ones.
+**Consequences:** The list is the same as in the action center, which keeps it. Implemented on X11.
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
@@ -374,7 +389,6 @@ This file records currently agreed project direction. Update it when a decision 
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?
 6. Which components are critical on Wayland? On X11 only the window manager is (D-023).
-7. Which licence does the project get?
 
 ## Decision policy
 

@@ -22,12 +22,13 @@ Tested on x86_64 in nested X11 sessions only.
 | Lock screen | Works on X11 | Trying real sleep and the change to another desktop; turning monitors off |
 | Password dialog | First version | Trying the real polkit |
 | Restart of a hanging shell | First version | Trying games that take the whole screen by themselves |
+| Icons of programs (tray) | Works | Trying it with everyday programs; the old protocol XEmbed is left out |
 | Notifications | Works | Trying it with everyday programs, silence during films and games |
 | Displays | Works on X11 with imitated monitors | Trying real monitors, a scale for each one |
 | Wayland session | Prototype W1 only | The compositor and all components |
 | ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |
 | Real hardware | Not tried; login works in a virtual machine | Sleep, drivers, legacy computers |
-| Packages and installation | Scripts, NixOS module | Licence, trying other distributions, ready packages, autostart |
+| Packages and installation | Scripts, NixOS module | Trying other distributions, ready packages with the licence texts of the crates, autostart |
 
 ## Next steps
 

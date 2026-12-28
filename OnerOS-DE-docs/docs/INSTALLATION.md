@@ -2,7 +2,7 @@
 
 OnerOS DE runs on X11 and is started by the login screen. It is an early version: keep another desktop installed to fall back to. To look at it without installing anything, use `make run` ([DEVELOPMENT.md](DEVELOPMENT.md)).
 
-**No licence has been chosen yet**, so nobody but the owner may pass on builds. There are no ready packages.
+OnerOS DE is under the GPL, version 3 only. There are no ready packages. Whoever passes on builds must offer the source with them and add the licence texts of the Rust crates inside, which the build does not collect yet.
 
 ## What has been tried
 
@@ -19,7 +19,7 @@ OnerOS DE runs on X11 and is started by the login screen. It is an early version
 | X server and a login screen such as LightDM | Starting the session |
 | Rust 1.99 or newer, a C compiler, GNU Make | Building |
 | Linux-PAM and its development files | The lock screen |
-| D-Bus | Notifications, passwords for polkit, the player, sleep |
+| D-Bus | Notifications, icons of programs, passwords for polkit, the player, sleep |
 
 Useful, and looked for when needed: Roboto and Fira Code (fonts), Papirus (icons), a terminal such as `xterm`, `wpctl` (volume), `nmcli` (networks), `udisks2` (drives), `polkit`, `systemd` (sleep and shutting down), AccountsService (choosing another desktop on the lock screen).
 
@@ -116,4 +116,4 @@ To go back, set `enable = false` or remove the import and switch again; an earli
 
 ## Known gaps
 
-Programs in `~/.config/autostart` are not started. There is no tray, so programs that live only there cannot be reached. Installing neither changes the default desktop of anyone nor removes another one.
+Programs in `~/.config/autostart` are not started. The panel shows icons of programs that use StatusNotifier; old ones that know only the former protocol (XEmbed) do not appear. Installing neither changes the default desktop of anyone nor removes another one.

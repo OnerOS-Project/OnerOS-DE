@@ -12,7 +12,7 @@ One setting selects the layout. The same components draw all three; only arrange
 | Bottom | Floating dock, 8 px above the edge | Dock in the centre, touching the screen edge | Bar across the full width |
 | Shows | One monochrome icon per application | One icon per application | One button with a title per window |
 | Launcher | Four dots in the accent colour | At the left end of the dock | At the left end of the bar |
-| Also contains | Show desktop, notifications |  |  |
+| Also contains | Icons of programs, show desktop, notifications |  |  |
 
 `oneros-2026` follows the Web Preview layout of that name, with these differences: menus are opaque, because text over a transparent menu is hard to read; the green accent is used throughout; there are workspaces in place of the weather, which would need a network service.
 
@@ -101,6 +101,16 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
 
 A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Dragging an icon changes the order; a running program that is dragged between pinned ones gets pinned. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
+
+**Bell:** at the right end of the dock, behind a line. A dot in the accent says that there are notifications nobody has seen. A click opens the list of the [action center](ACTION-CENTER.md) by itself, with up to eight at once, or says that there are none.
+
+**Icons of programs (tray):** left of the status icons in the panel, 18 px and 26 apart; the search field makes room. Up to eight are shown, three on small screens; an arrow leads to the rest by name. A dot marks those that want to be looked at.
+
+- `oneros-panel` is both watcher and host of `org.kde.StatusNotifierItem`, which GTK programs reach through AppIndicator and Qt, Electron and KDE programs by themselves. Programs of the older XEmbed protocol do not appear. If another program is the watcher already, it stays so, and the log says so.
+- A click uses the icon, or opens its menu if it has nothing else; the middle button and the wheel are passed on; the right button opens the menu. Menus (`com.canonical.dbusmenu`) are drawn by us, with check marks and entries that are off, but without pictures and shortcuts. What is inside an entry replaces the menu and has a way back; long ones have several pages. Programs without such a menu draw their own.
+- Pictures come from the icon theme, from the folder that a program names, or from the message, and are made small. Icons for any background (`-symbolic`) are drawn light.
+- A thread waits for programs, never the shell. A menu that takes longer than two seconds is not shown. A program that keeps changing its icon is asked at most four times a second. At most 32 icons and 300 entries of a menu are taken.
+- Tried in a nested session on x86_64 with a GTK program that uses AppIndicator and with one written for the test, not yet with everyday programs. Moving an icon and choosing which are shown are missing.
 
 **Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. The pictures here, in the switcher, the overview and the offer for a free half are taken when they are shown, also of windows that others cover, and do not move after that. A hidden window shows what it did when it was hidden. One that was never shown, because it started minimized, has only an icon. Under another window manager only the active window can be read.
 
