@@ -259,7 +259,13 @@ impl Shell {
 
     /// One step of the icons of the dock, below the pointer or no longer.
     pub(super) fn lift_icons(&mut self) -> Result<()> {
-        let share = FRAME.as_secs_f32() / LENGTH.as_secs_f32();
+        let time = f32::from(self.appearance.dock_zoom_time()) / 1000.0;
+        // Without animations they are large at once.
+        let share = if self.appearance.animations && time > 0.0 {
+            FRAME.as_secs_f32() / time
+        } else {
+            1.0
+        };
         self.on_all(|shell| {
             // Another dock may still have icons that sink.
             let moving = shell.dock.hover.is_some() || !shell.dock.raised.is_empty();

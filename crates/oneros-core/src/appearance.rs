@@ -131,6 +131,9 @@ pub const SCALES: [u16; 5] = [100, 125, 150, 175, 200];
 /// No icon theme was chosen.
 const AUTOMATIC: &str = "automatic";
 /// Minutes.
+/// A larger icon would leave its button.
+pub const MOST_ZOOM: u8 = 60;
+pub const LONGEST_ZOOM: u16 = 1000;
 const LONGEST_LOCK: u8 = 240;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +174,14 @@ pub struct Appearance {
     /// Also on the monitors beside the first one.
     pub panel_everywhere: bool,
     pub dock_everywhere: bool,
+    /// The dock also shows windows of other workspaces.
+    pub dock_all_workspaces: bool,
+    /// Icons of the dock grow below the pointer.
+    pub dock_zoom: bool,
+    /// By how many percent, 0 to [`MOST_ZOOM`].
+    dock_zoom_size: u8,
+    /// How long that takes, in milliseconds, 0 to [`LONGEST_ZOOM`].
+    dock_zoom_time: u16,
     /// Minutes without input until the screen is locked. Zero for never.
     pub lock_after: u8,
     pub lock_on_sleep: bool,
@@ -204,6 +215,10 @@ impl Default for Appearance {
             dock_hiding: Hiding::Never,
             panel_everywhere: false,
             dock_everywhere: false,
+            dock_all_workspaces: false,
+            dock_zoom: true,
+            dock_zoom_size: 20,
+            dock_zoom_time: 160,
             lock_after: 10,
             lock_on_sleep: true,
             lock_desktops: false,
@@ -266,6 +281,22 @@ impl Appearance {
                         .ok()
                         .filter(|percent| (100..=400).contains(percent))
                         .ok_or_else(|| error("scale is a number from 100 to 400".to_owned()))?;
+                }
+                "dock-zoom-size" => {
+                    appearance.dock_zoom_size = value
+                        .parse()
+                        .ok()
+                        .filter(|percent| *percent <= MOST_ZOOM)
+                        .ok_or_else(|| error(format!("{key} is a number from 0 to {MOST_ZOOM}")))?;
+                }
+                "dock-zoom-time" => {
+                    appearance.dock_zoom_time = value
+                        .parse()
+                        .ok()
+                        .filter(|time| *time <= LONGEST_ZOOM)
+                        .ok_or_else(|| {
+                            error(format!("{key} is a number from 0 to {LONGEST_ZOOM}"))
+                        })?;
                 }
                 "wallpaper" => {
                     let name = value
@@ -338,9 +369,19 @@ impl Appearance {
                         appearance.dock_hiding = hiding;
                     }
                 }
-                "lock-on-sleep" | "lock-desktops" | "snapping" | "night-light"
-                | "do-not-disturb" | "animations" | "theme-icons" | "theme-own-icons"
-                | "desktop-grid" | "panel-everywhere" | "dock-everywhere" => {
+                "dock-all-workspaces"
+                | "dock-zoom"
+                | "lock-on-sleep"
+                | "lock-desktops"
+                | "snapping"
+                | "night-light"
+                | "do-not-disturb"
+                | "animations"
+                | "theme-icons"
+                | "theme-own-icons"
+                | "desktop-grid"
+                | "panel-everywhere"
+                | "dock-everywhere" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -355,6 +396,8 @@ impl Appearance {
                         "do-not-disturb" => appearance.do_not_disturb = on,
                         "panel-everywhere" => appearance.panel_everywhere = on,
                         "dock-everywhere" => appearance.dock_everywhere = on,
+                        "dock-all-workspaces" => appearance.dock_all_workspaces = on,
+                        "dock-zoom" => appearance.dock_zoom = on,
                         "theme-icons" => appearance.theme_icons = on,
                         "theme-own-icons" => appearance.theme_own_icons = on,
                         _ => appearance.animations = on,
@@ -394,6 +437,22 @@ impl Appearance {
         self.glass
     }
 
+    pub fn dock_zoom_size(&self) -> u8 {
+        self.dock_zoom_size
+    }
+
+    pub fn set_dock_zoom_size(&mut self, percent: u8) {
+        self.dock_zoom_size = percent.min(MOST_ZOOM);
+    }
+
+    pub fn dock_zoom_time(&self) -> u16 {
+        self.dock_zoom_time
+    }
+
+    pub fn set_dock_zoom_time(&mut self, time: u16) {
+        self.dock_zoom_time = time.min(LONGEST_ZOOM);
+    }
+
     pub fn set_glass(&mut self, percent: u8) {
         self.glass = percent.min(100);
     }
@@ -413,6 +472,8 @@ impl Appearance {
             ),
             ("glass", self.glass.to_string()),
             ("scale", self.scale.to_string()),
+            ("dock-zoom-size", self.dock_zoom_size.to_string()),
+            ("dock-zoom-time", self.dock_zoom_time.to_string()),
             ("lock-after", self.lock_after.to_string()),
             ("saver-after", self.saver_after.to_string()),
             ("saver", self.saver.name().to_owned()),
@@ -460,6 +521,8 @@ impl Appearance {
             ("animations", self.animations),
             ("panel-everywhere", self.panel_everywhere),
             ("dock-everywhere", self.dock_everywhere),
+            ("dock-all-workspaces", self.dock_all_workspaces),
+            ("dock-zoom", self.dock_zoom),
             ("theme-icons", self.theme_icons),
             ("theme-own-icons", self.theme_own_icons),
         ] {
@@ -539,6 +602,8 @@ mod tests {
             ("frames = 2", 1),
             ("switcher = yes", 1),
             ("snapping = 1", 1),
+            ("dock-zoom-size = 61", 1),
+            ("dock-zoom-time = slow", 1),
             ("lock-after = 241", 1),
             ("lock-after = never", 1),
             ("saver-after = 241", 1),
@@ -622,6 +687,10 @@ mod tests {
         look.panel_hiding = Hiding::Always;
         look.dock_hiding = Hiding::Overlap;
         look.dock_everywhere = true;
+        look.dock_all_workspaces = true;
+        look.dock_zoom = false;
+        look.set_dock_zoom_size(200);
+        look.set_dock_zoom_time(400);
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

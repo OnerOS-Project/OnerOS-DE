@@ -125,7 +125,7 @@ impl Page {
             Self::Icons => ("Ikony", "motyw paczka papirus symbole", Icon::Apps),
             Self::Windows => (
                 "Okna",
-                "przyciaganie krawedzie przelaczanie alt tab obszary panel dok pasek ukrywanie",
+                "przyciaganie krawedzie przelaczanie alt tab obszary pulpity panel dok pasek zadan ukrywanie ikony powiekszanie animacja",
                 Icon::Windows,
             ),
             Self::Displays => (
@@ -184,10 +184,15 @@ enum Choice {
     /// The same, with programs installed.
     AnySaver,
     Scale,
+    ZoomSize,
+    ZoomTime,
 }
 
 /// Minutes until the screen is locked.
 const LOCK_AFTER: [u8; 4] = [0, 5, 10, 30];
+/// How much icons of the dock grow, in percent, and for how many milliseconds.
+const ZOOM_SIZES: [u8; 4] = [10, 20, 35, 50];
+const ZOOM_TIMES: [u16; 4] = [80, 160, 250, 400];
 const FRAMES: [Frames; 3] = [Frames::Large, Frames::Small, Frames::None];
 
 impl Choice {
@@ -202,6 +207,8 @@ impl Choice {
             Self::Saver => &["Zegar", "Czarny ekran"],
             Self::Scale => &["100%", "125%", "150%", "175%", "200%"],
             Self::AnySaver => &["Zegar", "Czarny ekran", "Programy"],
+            Self::ZoomSize => &["10%", "20%", "35%", "50%"],
+            Self::ZoomTime => &["80 ms", "160 ms", "250 ms", "400 ms"],
         }
     }
 
@@ -229,6 +236,16 @@ impl Choice {
                 all.position(|minutes| *minutes == chosen)
                     .unwrap_or(LOCK_AFTER.len())
             }
+            Self::ZoomSize => {
+                let mut all = ZOOM_SIZES.iter();
+                all.position(|size| *size == look.dock_zoom_size())
+                    .unwrap_or(ZOOM_SIZES.len())
+            }
+            Self::ZoomTime => {
+                let mut all = ZOOM_TIMES.iter();
+                all.position(|time| *time == look.dock_zoom_time())
+                    .unwrap_or(ZOOM_TIMES.len())
+            }
             Self::Saver | Self::AnySaver => {
                 let mut all = Saver::ALL.iter();
                 all.position(|saver| *saver == look.saver).unwrap_or(0)
@@ -236,11 +253,18 @@ impl Choice {
         }
     }
 
+    /// Whether it means anything with the other settings.
+    fn is_open(self, look: &Appearance) -> bool {
+        !matches!(self, Self::ZoomSize | Self::ZoomTime) || look.dock_zoom
+    }
+
     fn choose(self, look: &mut Appearance, option: usize) {
         match self {
             Self::Style => look.style = [Style::Opaque, Style::Glass][option],
             Self::Frames => look.frames = FRAMES[option],
             Self::Scale => look.set_scale(SCALES[option]),
+            Self::ZoomSize => look.set_dock_zoom_size(ZOOM_SIZES[option]),
+            Self::ZoomTime => look.set_dock_zoom_time(ZOOM_TIMES[option]),
             Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
             Self::Panel => look.panel_hiding = Hiding::ALL[option],
             Self::Dock => look.dock_hiding = Hiding::ALL[option],
@@ -255,7 +279,9 @@ impl Choice {
     fn width(self) -> f32 {
         match self {
             Self::Switcher => 132.0,
-            Self::LockAfter | Self::SaverAfter | Self::Scale => 64.0,
+            Self::LockAfter | Self::SaverAfter | Self::Scale | Self::ZoomSize | Self::ZoomTime => {
+                64.0
+            }
             Self::Saver | Self::AnySaver | Self::Panel | Self::Dock => 104.0,
             _ => 84.0,
         }
@@ -276,6 +302,8 @@ enum Switch {
     Filling,
     PanelEverywhere,
     DockEverywhere,
+    AllWorkspaces,
+    DockZoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -706,11 +734,23 @@ impl Preferences {
                 let hint = "Wraca po dotknięciu krawędzi ekranu.";
                 let panel = Row::Options("Panel", hint, Choice::Panel);
                 let dock = Row::Options("Dok", hint, Choice::Dock);
+                let hint = "Inaczej tylko te z bieżącego obszaru roboczego.";
+                let all = Row::Switch(
+                    "Pokazuj aplikacje z innych pulpitów",
+                    hint,
+                    Switch::AllWorkspaces,
+                );
+                let hint = "Ikona rośnie pod wskaźnikiem.";
+                let zoom = Row::Switch("Powiększaj ikony", hint, Switch::DockZoom);
+                let size = Row::Options("O ile", "", Choice::ZoomSize);
+                let hint = "Bez animacji w Wyglądzie rośnie od razu.";
+                let time = Row::Options("Czas animacji", hint, Choice::ZoomTime);
                 let tab = Row::Options("Alt i Tab pokazuje", "", Choice::Switcher);
                 vec![
                     group(Some("Przyciąganie"), vec![snap]),
                     group(Some("Przełączanie"), vec![tab]),
                     group(Some("Panel i dok"), vec![panel, dock]),
+                    group(Some("Pasek zadań (dok)"), vec![all, zoom, size, time]),
                 ]
             }
             Page::Displays => {
@@ -934,7 +974,11 @@ impl Preferences {
     }
 
     fn is_usable(&self, control: Control) -> bool {
-        control != Control::Slider(Slider::Glass) || self.appearance.style == Style::Glass
+        match control {
+            Control::Slider(Slider::Glass) => self.appearance.style == Style::Glass,
+            Control::Option(choice, _) => choice.is_open(&self.appearance),
+            _ => true,
+        }
     }
 
     fn at(&self, x: f32, y: f32) -> Option<(Control, Place)> {
@@ -1165,6 +1209,12 @@ impl Preferences {
             }
             Control::Switch(Switch::PanelEverywhere) => {
                 self.appearance.panel_everywhere = !self.appearance.panel_everywhere;
+            }
+            Control::Switch(Switch::AllWorkspaces) => {
+                self.appearance.dock_all_workspaces = !self.appearance.dock_all_workspaces;
+            }
+            Control::Switch(Switch::DockZoom) => {
+                self.appearance.dock_zoom = !self.appearance.dock_zoom;
             }
             Control::Switch(Switch::DockEverywhere) => {
                 self.appearance.dock_everywhere = !self.appearance.dock_everywhere;
@@ -1474,8 +1524,11 @@ impl Preferences {
             _ => 50.0,
         };
         let room = (w - 40.0 - used).max(60.0);
-        let faint =
-            matches!(row, Row::Slider(_, Slider::Glass)) && self.appearance.style != Style::Glass;
+        let faint = match row {
+            Row::Slider(_, Slider::Glass) => self.appearance.style != Style::Glass,
+            Row::Options(_, _, choice) => !choice.is_open(&self.appearance),
+            _ => false,
+        };
         let color = if faint { look.muted } else { TEXT };
         if hint.is_empty() {
             painter.text_within(fonts, name, left, middle, NORMAL, color, room);
@@ -1580,16 +1633,20 @@ impl Preferences {
             }
             Control::Option(choice, at) => {
                 let chosen = choice.chosen(&self.appearance) == at;
+                let faint = !choice.is_open(&self.appearance);
                 let painter = &mut self.painter;
                 if chosen {
-                    painter.rounded(x, y, w, h, 7.0, look.accent);
+                    let back = if faint { look.line } else { look.accent.into() };
+                    painter.rounded(x, y, w, h, 7.0, back);
                 } else if hover {
                     painter.rounded(x, y, w, h, 7.0, look.highlight);
                 }
                 if focus {
                     painter.outline(x, y, w, h, 7.0, TEXT);
                 }
-                let (color, style) = if chosen {
+                let (color, style) = if faint {
+                    (look.muted, NORMAL)
+                } else if chosen {
                     (dark, STRONG)
                 } else {
                     (TEXT, NORMAL)
@@ -1608,6 +1665,8 @@ impl Preferences {
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),
                     Switch::PanelEverywhere => self.appearance.panel_everywhere,
+                    Switch::AllWorkspaces => self.appearance.dock_all_workspaces,
+                    Switch::DockZoom => self.appearance.dock_zoom,
                     Switch::DockEverywhere => self.appearance.dock_everywhere,
                     Switch::Filling => self.filling == Some(true),
                 };
@@ -1927,6 +1986,17 @@ mod tests {
             assert_eq!(first, Some(Action::ApplyLook), "{control:?}");
             assert_eq!(click(&mut window, control), None, "{control:?}");
         }
+        let mut large = preferences((980, 1400), Page::Windows);
+        let size = Control::Option(Choice::ZoomSize, 3);
+        assert_eq!(click(&mut large, size), Some(Action::ApplyLook));
+        click(&mut large, Control::Option(Choice::ZoomTime, 2));
+        let look = &large.appearance;
+        assert_eq!((look.dock_zoom_size(), look.dock_zoom_time()), (50, 250));
+        click(&mut large, Control::Switch(Switch::DockZoom));
+        click(&mut large, Control::Switch(Switch::AllWorkspaces));
+        let look = &large.appearance;
+        assert!(!look.dock_zoom && look.dock_all_workspaces);
+        assert!(large.controls().iter().all(|c| c.0 != size), "no use now");
         let snapping = Control::Switch(Switch::Snapping);
         assert_eq!(click(&mut window, snapping), Some(Action::ApplyLook));
         let look = &window.appearance;

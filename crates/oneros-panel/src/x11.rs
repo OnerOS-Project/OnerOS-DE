@@ -397,6 +397,8 @@ struct Shell {
     apps: Apps,
     icons: Icons,
     tasks: Vec<Task>,
+    /// The current workspace.
+    workspace: u32,
     view: View,
     panel_window: Window,
     dock: Dock,
@@ -650,6 +652,7 @@ impl Shell {
             apps: Apps::load(),
             icons: Icons::new()?,
             tasks: Vec::new(),
+            workspace: 0,
             view,
             panel_window,
             dock,
@@ -826,13 +829,19 @@ impl Shell {
     }
 
     fn update_this_dock(&mut self, background: bool) -> Result<()> {
-        let items = dock::items(&self.apps.list, &self.apps.docked, &self.tasks);
+        let tasks = if self.appearance.dock_all_workspaces {
+            self.tasks.clone()
+        } else {
+            dock::here(&self.tasks, self.workspace)
+        };
+        let items = dock::items(&self.apps.list, &self.apps.docked, &tasks);
         let Area { width, height, .. } = self.stage;
         let screen = (width as f32 / self.scale, height as f32 / self.scale);
         let mut dock = Dock::new(self.scale, screen, items).ok_or("invalid screen size")?;
         if !background && dock.items() == self.dock.items() {
             return Ok(());
         }
+        dock.zoom = f32::from(self.appearance.dock_zoom_size()) / 100.0;
         dock.hover = self.dock.hover;
         dock.raised = std::mem::take(&mut self.dock.raised);
         dock.menu_open = self.dock.menu_open;
@@ -1129,7 +1138,7 @@ impl Shell {
         }
         self.dock.hover = target;
         self.show_dock()?;
-        if self.appearance.animations {
+        if self.appearance.dock_zoom {
             self.deadlines.lift.get_or_insert(Instant::now());
         } else {
             self.dock.raised.clear();
@@ -2406,7 +2415,8 @@ impl Shell {
                 None => Ok(()),
             }
         })?;
-        if tasks != self.tasks {
+        let before = std::mem::replace(&mut self.workspace, current.unwrap_or(0));
+        if tasks != self.tasks || before != self.workspace {
             self.tasks = tasks;
             self.update_dock(false)?;
             self.update_previews()?;

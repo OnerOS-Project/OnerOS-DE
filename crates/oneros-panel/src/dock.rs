@@ -23,6 +23,15 @@ pub struct Task {
     pub active: bool,
 }
 
+/// Windows on all workspaces say so with this number.
+const EVERYWHERE: u32 = u32::MAX;
+
+/// Those on this workspace.
+pub fn here(tasks: &[Task], workspace: u32) -> Vec<Task> {
+    let here = |task: &&Task| [workspace, EVERYWHERE].contains(&task.workspace);
+    tasks.iter().filter(here).cloned().collect()
+}
+
 /// One application in the dock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -99,6 +108,8 @@ pub struct Dock {
     pub hover: Option<Target>,
     /// How far icons have risen towards the pointer, 0 to 1. Others are at rest.
     pub raised: Vec<(Target, f32)>,
+    /// How much larger an icon gets that has risen, as a share of its size.
+    pub zoom: f32,
     pub menu_open: bool,
     /// Application that is being dragged, and its left edge.
     pub dragged: Option<(usize, f32)>,
@@ -124,6 +135,7 @@ impl Dock {
             items,
             hover: None,
             raised: Vec::new(),
+            zoom: 0.2,
             menu_open: false,
             dragged: None,
         })
@@ -231,7 +243,7 @@ impl Dock {
                 .rounded(PADDING, top, button, button, 8.0, look.highlight);
         }
         let center = (PADDING + button / 2.0, height / 2.0);
-        let far = 6.0 + 1.5 * self.height(Target::Launcher);
+        let far = 6.0 + 7.5 * self.zoom * self.height(Target::Launcher);
         for (dx, dy) in [(-far, -far), (far, -far), (-far, far), (far, far)] {
             let (x, y) = (center.0 + dx - 5.0, center.1 + dy - 5.0);
             self.painter.rounded(x, y, 10.0, 10.0, 5.0, look.accent);
@@ -265,7 +277,7 @@ impl Dock {
             let middle = x + button / 2.0;
             let height = self.height(Target::Item(index));
             let at = (middle, center.1 - 2.0 * height);
-            let size = size * (1.0 + 0.2 * height);
+            let size = size * (1.0 + self.zoom * height);
             item.face.draw(&mut self.painter, fonts, at, size, color);
             let y = top + button - 6.0;
             let hidden = item.tasks.iter().all(|task| task.hidden);
@@ -330,6 +342,16 @@ mod tests {
         assert_eq!(summary, expected);
         assert_eq!(items[2].face, Face::Letter('O'));
         assert!(items[3].active());
+    }
+
+    #[test]
+    fn windows_of_other_workspaces_can_be_left_out() {
+        let mut tasks = [1, 2, 3].map(|window| task(window, "a", false));
+        tasks[1].workspace = 1;
+        tasks[2].workspace = EVERYWHERE;
+        let windows = |workspace| here(&tasks, workspace).iter().map(|t| t.window).collect();
+        let (first, second): (Vec<_>, Vec<_>) = (windows(0), windows(1));
+        assert_eq!((first, second), (vec![1, 3], vec![2, 3]));
     }
 
     #[test]
