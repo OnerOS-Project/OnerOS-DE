@@ -58,6 +58,7 @@ x11rb::atom_manager! {
         _ONEROS_APPEARANCE_CHANGED,
         _XROOTPMAP_ID,
         _ONEROS_FLOATING,
+        _ONEROS_LAUNCH,
     }
 }
 
@@ -65,6 +66,7 @@ impl Atoms {
     /// What `_NET_SUPPORTED` announces. Only list what is implemented.
     pub fn supported(&self) -> Vec<Atom> {
         vec![
+            self._ONEROS_LAUNCH,
             self._NET_ACTIVE_WINDOW,
             self._NET_CLIENT_LIST,
             self._NET_CLIENT_LIST_STACKING,

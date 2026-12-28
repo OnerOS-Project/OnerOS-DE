@@ -66,6 +66,14 @@ Menus stay invisible until they have drawn something, or for a quarter of a seco
 
 `_NET_SUPPORTED` lists everything that is implemented from the EWMH specification.
 
+## Starting applications
+
+Applications that the shell starts are children of `oneros-wm`, not of the panel. A panel appends commands to the property `_ONEROS_LAUNCH` (type of the same name, 8 bits) of a window of its own, and sends a client message `_ONEROS_LAUNCH` with that window to the root window. A command is the number of its words, then the words, each ended by a zero byte. The window manager reads and deletes the property and starts the commands directly, never through a shell. It ignores everything after the first mistake.
+
+- `_NET_SUPPORTED` lists `_ONEROS_LAUNCH`. If no such window manager runs, the panel starts the program itself.
+- Any program on the same X server can ask for this. That gives it nothing new, because X11 also lets it send keys to a terminal.
+- Each application has its own process group and survives a crash of the window manager. A request sent in the moment of the crash is lost.
+
 ## After a crash
 
 Applications keep running, and the session manager starts a new window manager. It restores position, size, stacking, focus, workspace, and the maximized, minimized and fullscreen states from window properties. `_ONEROS_FLOATING` is private and holds the frame geometry to return to.

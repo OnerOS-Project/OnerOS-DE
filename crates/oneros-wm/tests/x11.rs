@@ -908,3 +908,29 @@ fn frames_can_be_large_small_or_none() {
     s.wait(vec![2, 2, 32, 2], extents);
     std::fs::remove_file(&file).unwrap();
 }
+
+#[test]
+fn programs_are_started_for_the_panel() {
+    let s = Session::new();
+    let file = std::env::temp_dir().join(format!("oneros-launch-{}", std::process::id()));
+    let panel = s.create(10, 10);
+    let kind = s.atom("_ONEROS_LAUNCH");
+    let script = format!("echo $PPID > {0}.new && mv {0}.new {0}", file.display());
+    let request = format!("3\0sh\0-c\0{script}\0");
+    // A broken request before it does no harm.
+    for data in ["7\0x\0", &request] {
+        s.conn
+            .change_property8(PropMode::APPEND, panel, kind, kind, data.as_bytes())
+            .unwrap();
+        s.message(panel, "_ONEROS_LAUNCH", [0; 5]);
+        s.wait(0, || {
+            let any = AtomEnum::ANY;
+            let read = s.conn.get_property(false, panel, kind, any, 0, 1).unwrap();
+            read.reply().unwrap().value_len
+        });
+    }
+    s.wait(true, || file.exists());
+    let parent = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(parent.trim(), s.wm.0.id().to_string());
+}

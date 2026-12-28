@@ -23,6 +23,7 @@ use crate::Result;
 use crate::cutout::Cutouts;
 use crate::frame::{self, Around, Decoration, Look, Painter, Part};
 use crate::keys::{Action, Keys};
+use crate::launch::Launcher;
 use crate::popups::{self, Popups};
 use crate::props::{Atoms, Props};
 
@@ -119,6 +120,7 @@ pub struct Wm {
     fixtures: Vec<Fixture>,
     cutouts: Cutouts,
     popups: Popups,
+    launcher: Launcher,
     /// Something moved, so the corners need another look, now and once more.
     moved: bool,
     settled_at: Option<Instant>,
@@ -231,6 +233,7 @@ impl Wm {
             fixtures: Vec::new(),
             cutouts,
             popups: Popups::default(),
+            launcher: Launcher::default(),
             moved: false,
             settled_at: None,
             last_look: false,
@@ -818,6 +821,7 @@ impl Wm {
             Event::DestroyNotify(e) => {
                 self.cutouts.remove(&self.conn, e.window)?;
                 self.popups.remove(e.window);
+                self.launcher.reap();
                 if self.fixtures.iter().any(|f| f.window == e.window) {
                     self.remove_fixture(e.window)?;
                 }
@@ -1002,6 +1006,19 @@ impl Wm {
                     rect.y = rect.y.max(self.desktop.monitor(rect).work.y);
                     self.desktop.set_floating(client.window, rect);
                 }
+            }
+        } else if kind == self.atoms._ONEROS_LAUNCH {
+            let kind = AtomEnum::ANY;
+            let request = self.conn.get_property(
+                true,
+                window,
+                self.atoms._ONEROS_LAUNCH,
+                kind,
+                0,
+                1 << 18,
+            )?;
+            if let Ok(reply) = request.reply() {
+                self.launcher.start(&reply.value);
             }
         } else if kind == self.atoms._NET_CURRENT_DESKTOP {
             self.desktop.switch_workspace(data[0] as usize);
