@@ -23,6 +23,7 @@ Start with [docs/README.md](docs/README.md).
 | [Design principles](docs/DESIGN-PRINCIPLES.md) | Product philosophy, performance and accessibility |
 | [Architecture](docs/ARCHITECTURE.md) | Processes, IPC, compositor backends and desktop layers |
 | [Desktop experience](docs/DESKTOP-EXPERIENCE.md) | Panel, dock, windows, launcher and visual identity |
+| [Installation](docs/INSTALLATION.md) | Scripts for NixOS and other distributions, the NixOS module, removal |
 | [Development workflow](docs/DEVELOPMENT.md) | Nested development session, testing and debugging |
 | [Build and platforms](docs/BUILD-AND-PLATFORMS.md) | Cargo, Make, C toolchain, CPU targets and legacy compatibility |
 | [Roadmap and status](docs/ROADMAP.md) | Priorities and implementation status |

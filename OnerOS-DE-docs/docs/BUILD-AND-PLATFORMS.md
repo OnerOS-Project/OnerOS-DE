@@ -22,6 +22,9 @@ make check       # formatting, clippy and tests; needs Xvfb, included in the Nix
 make run         # nested desktop, see DEVELOPMENT.md
 make test-run    # headless session test
 make test-mcp    # nested session tooling
+make install     # DESTDIR, PREFIX, XSESSIONS; see INSTALLATION.md
+make test-install
+make test-nixos  # login, lock and unlock in a virtual machine
 make clean
 make target-arm64 build-arm64 test-arm64
 ```

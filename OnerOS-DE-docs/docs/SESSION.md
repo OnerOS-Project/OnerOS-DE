@@ -15,7 +15,7 @@ oneros-session --check FILE           # only validate FILE
 | 1 | A critical component failed for good, or an internal error |
 | 2 | Wrong arguments or an invalid session file |
 
-There is no default path for the session file yet.
+There is no default path for the session file. Installed, `oneros-start` names it; see [INSTALLATION.md](INSTALLATION.md).
 
 ## Session file
 

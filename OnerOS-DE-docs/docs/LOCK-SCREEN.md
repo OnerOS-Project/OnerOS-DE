@@ -2,7 +2,7 @@
 
 `oneros-lock` is a program of its own (D-031) that checks passwords through PAM with `nonstick` (D-032). It works on X11.
 
-**Not done:** Wayland. **Not tried:** real sleep, unlocking with a real account, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
+**Not done:** Wayland. **Not tried:** real sleep, several monitors, the actions on a real computer, and linking for other architectures than x86_64.
 
 ## Use
 
@@ -68,7 +68,7 @@ Tried on 2026-12-28 on x86_64 with Linux-PAM 1.7.3 and a stand-in for the accoun
 - Memory did not grow over 500 failed attempts, with 3.1 MB resident.
 - `cargo check` passes for i686, ARM64 and ARMHF. These were not linked or run.
 
-In the program itself, only refusal was tried with PAM: without a service file of ours, PAM rejects every password. Not tried: a real account through `pam_unix`. `nonstick` is young and little used, so its use stays behind a small interface of ours.
+`make test-nixos` locks the screen of a virtual machine with NixOS and unlocks it through `pam_unix`: a wrong password is refused, the right one accepted. PAM then writes "setuid failed" to the system log; that is harmless and comes from every locker that runs as the user. Not tried: the rules of other distributions. `nonstick` is young and little used, so its use stays behind a small interface of ours.
 
 The kind of error says little: a module may report a wrong password as a system error. The lock screen therefore treats everything but success as a refusal.
 
@@ -89,7 +89,7 @@ The compositor does the guard's work through `ext-session-lock-v1`: it hides eve
 ## Order of work
 
 1. ~~Guard and face, tried in the nested session, including killing the face.~~ Done; `make test-run` checks it.
-2. PAM: done; still to be tried on a real account.
+2. ~~PAM.~~ Done, also with an account in a virtual machine.
 3. Lock from the start menu and by a shortcut: done. After inactivity: done.
 4. ~~Keyboard layouts and actions.~~ Done; actions untried on a real computer.
 5. ~~Locking before sleep, and the screensaver.~~ Done; tried with a stand-in for logind, not with real sleep.

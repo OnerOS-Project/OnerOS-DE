@@ -19,15 +19,15 @@ Tested on x86_64 in nested X11 sessions only.
 | Task manager | Works | Icons of applications |
 | Log viewer | Works | Searches only the newest 2000 entries |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
-| Lock screen | Works on X11 | Trying a real account, real sleep and the change to another desktop; turning monitors off |
+| Lock screen | Works on X11 | Trying real sleep and the change to another desktop; turning monitors off |
 | Password dialog | First version | Trying the real polkit |
 | Restart of a hanging shell | First version | Trying games that take the whole screen by themselves |
 | Notifications | Works | Trying it with everyday programs, silence during films and games |
 | Displays | Works on X11 with imitated monitors | Trying real monitors, a scale for each one |
 | Wayland session | Prototype W1 only | The compositor and all components |
 | ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |
-| Real hardware | Not tried | A login session, sleep, legacy computers |
-| Packages and installation | Not started | Licence, session entry, PAM file |
+| Real hardware | Not tried; login works in a virtual machine | Sleep, drivers, legacy computers |
+| Packages and installation | Scripts, NixOS module | Licence, trying other distributions, ready packages, autostart |
 
 ## Next steps
 

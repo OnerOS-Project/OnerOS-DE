@@ -4,6 +4,15 @@ A lightweight, Rust-first Linux desktop environment for low-end and legacy hardw
 
 **Status:** early development. On X11, the session manager, window manager, wallpaper, panel, dock and start menu work. There is no Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
 
+## Installation
+
+```sh
+scripts/install-nixos.sh          # NixOS: builds, then shows what to add
+scripts/install.sh --dry-run      # other distributions: shows what would happen
+```
+
+See [INSTALLATION.md](OnerOS-DE-docs/docs/INSTALLATION.md). Keep another desktop to fall back to.
+
 ## Development
 
 ```sh
@@ -36,6 +45,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-wallpaper` | Wallpaper and the blurred copy for Glass, X11 only so far |
 | `crates/oneros-x11` | X11 code shared by the shell components |
 | `crates/oneros-session` | Session manager: starts, restarts and stops components |
+| `data`, `scripts`, `nix` | Session entry, installation, NixOS package and module |
 | `prototypes` | Throwaway backend experiments with their own workspace |
 | `OnerOS-DE-docs` | Specifications, decisions and contributor rules |
 | `.claude` | Agents, skills and the nested session MCP server |
