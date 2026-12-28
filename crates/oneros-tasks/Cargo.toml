@@ -1,0 +1,16 @@
+[package]
+name = "oneros-tasks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix = { workspace = true, features = ["feature", "process", "signal", "user"] }
+oneros-core.workspace = true
+oneros-draw.workspace = true
+oneros-ui.workspace = true
+oneros-x11.workspace = true

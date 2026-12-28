@@ -2,6 +2,7 @@
 //! the server, and the contract between the wallpaper and the glass surfaces.
 
 pub mod app;
+pub mod clients;
 mod clipboard;
 mod keyboard;
 mod round;

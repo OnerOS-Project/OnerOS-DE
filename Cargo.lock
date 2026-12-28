@@ -612,6 +612,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oneros-tasks"
+version = "0.0.0"
+dependencies = [
+ "nix",
+ "oneros-core",
+ "oneros-draw",
+ "oneros-ui",
+ "oneros-x11",
+]
+
+[[package]]
 name = "oneros-ui"
 version = "0.0.0"
 dependencies = [

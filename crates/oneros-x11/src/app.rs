@@ -273,6 +273,11 @@ impl<A: App> Host<'_, A> {
                     self.changed = true;
                 }
             }
+            Event::UnmapNotify(e) if e.window == self.window => self.app.shown(false),
+            Event::MapNotify(e) if e.window == self.window => {
+                self.app.shown(true);
+                self.changed = true;
+            }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_APPEARANCE_CHANGED => {
                 self.look = Look::new(&settings::appearance(self.name, None), None);
                 self.changed = true;

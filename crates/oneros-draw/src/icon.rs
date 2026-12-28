@@ -79,6 +79,12 @@ pub enum Icon {
     Web,
     Window,
     Windows,
+    Collapse,
+    Process,
+    Tasks,
+    Columns,
+    Monitors,
+    Monitor,
 }
 
 impl Icon {
@@ -160,6 +166,12 @@ impl Icon {
         Self::Web,
         Self::Window,
         Self::Windows,
+        Self::Collapse,
+        Self::Process,
+        Self::Tasks,
+        Self::Columns,
+        Self::Monitors,
+        Self::Monitor,
     ];
 }
 
@@ -267,6 +279,12 @@ impl Icon {
                 &[],
             ),
             Self::Dock => ("M3 5h18v14h-18zM7 15h10", &[]),
+            Self::Collapse => ("M7 4l5 5l5 -5M7 20l5 -5l5 5", &[]),
+            Self::Process => ("M9 4v16M15 4v16M4 9h16M4 15h16", &[]),
+            Self::Tasks => ("M3 13h4l3 -8l4 14l3 -6h4", &[]),
+            Self::Columns => ("M4 5h16v14h-16zM9.3 5v14M14.7 5v14", &[]),
+            Self::Monitors => ("M2.5 5h12v9h-12zM8.5 14v3M5.5 17h6M17 9h4.5v8h-7", &[]),
+            Self::Monitor => ("M3 5h18v12h-18zM12 17v3M8 20h8", &[]),
             Self::Windows => ("M3 4h11v9h-11zM10 11h11v9h-11z", &[]),
             Self::Keyboard => ("M3 6h18v12h-18zM7 10v0.1M11 10v0.1M15 10v0.1M8 14h8", &[]),
             Self::Info => ("M12 11v5M12 8v0.1", &[(12.0, 12.0, 9.0)]),

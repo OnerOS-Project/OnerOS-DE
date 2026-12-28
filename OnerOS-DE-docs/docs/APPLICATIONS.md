@@ -1,8 +1,8 @@
 # Applications
 
-**Status:** first versions of `oneros-files` and `oneros-logs`, on X11. A task manager and a calculator are designed, not written.
+**Status:** first versions of `oneros-files`, `oneros-logs` and `oneros-tasks`, on X11. A calculator is designed, not written.
 
-Each is its own process and is started like any other program: from the start menu, where they are "Pliki" and "Dzienniki", or the dock. The panel offers them when they are installed beside it. They have no desktop entries yet, so other desktops do not list them.
+Each is its own process and is started like any other program: from the start menu, where they are "Pliki", "Dzienniki" and "Menedżer zadań", or the dock. The panel offers them when they are installed beside it. They have no desktop entries yet, so other desktops do not list them.
 
 An application implements `App` from `oneros-ui`: it takes input and draws, and knows no display server. `oneros-x11` does the rest: window, keys, double clicks, clipboard, changes of the look. Nothing runs while nothing happens.
 
@@ -39,6 +39,22 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 - It asks for no rights. If the user may not read the system journal, the viewer says so; the group `systemd-journal` allows it.
 
 Logs can hold private data. Ctrl+C copies one entry; nothing is sent anywhere.
+
+## Task manager: `oneros-tasks`
+
+- **Aplikacje** are processes with a window, found through `_NET_WM_PID`. Their numbers include the processes they started. **Wszystkie procesy** and **Drzewo** show everything but the threads of the kernel. "Zaawansowane" adds state, nice, unit of systemd, the place in the kernel where a process waits, and priority.
+- **Zasoby** has a chart of the last minute for processor, memory, disk and network. Only real disks and network devices count, so nothing is counted twice.
+- "Procesor" is the share of all processors together. "Pamięć" is what only this process uses (resident minus shared). Disk use of other users' processes is unknown, shown as "–".
+- **Zakończ** asks an application to close its windows, so it can still offer to save; a process without a window gets SIGTERM. **Wymuś** sends SIGKILL. Both ask first, and the start time is compared, so that a new process with the same number is never hit.
+- **Locked** are processes of other users, and those the session needs: our own session, window manager, panel, wallpaper and lock, the X server, systemd and D-Bus. In a session inside a window, everything outside that session is locked, because it belongs to the host.
+- It reads `/proc` every 2 seconds, or 1, 5 or 10 after a click on "Odświeżanie", and not at all while its window is minimized or on another workspace.
+
+| Keys | |
+|---|---|
+| Typing | Filter by name or number; Escape ends it |
+| Left, Right | Close, open a branch of the tree |
+| Delete, Shift+Delete | End, force |
+| Ctrl+C, F5 | Copy the number, read now |
 
 ## Measured
 

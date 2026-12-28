@@ -67,6 +67,9 @@ pub trait App {
 
     fn resized(&mut self, size: (f32, f32));
 
+    /// The window is minimized or on another workspace, or comes back.
+    fn shown(&mut self, _shown: bool) {}
+
     /// Returns whether to draw.
     fn input(&mut self, input: Input, requests: &mut Vec<Request>) -> bool;
 

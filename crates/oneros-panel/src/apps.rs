@@ -1,8 +1,6 @@
 //! The installed applications: finding, pinning and starting them.
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
-use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -11,7 +9,10 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use oneros_core::entry::{Entry, fold};
+pub use oneros_core::programs::language;
+use oneros_core::programs::{self, directories, entries};
 use oneros_draw::{Icon, Pixmap};
+pub use oneros_ui::kind::icon;
 
 use crate::face::Face;
 use crate::pictures::Pictures;
@@ -21,10 +22,8 @@ pub const MAX_PINS: usize = 5;
 /// Our own window with the settings, by this name and class.
 pub const SETTINGS: &str = "oneros-settings";
 pub const CALENDAR: &str = "oneros-calendar";
-/// Our own programs.
-pub const FILES: &str = "oneros-files";
-const LOGS: &str = "oneros-logs";
-const MAX_ENTRY: u64 = 256 * 1024;
+/// Our file manager.
+pub use oneros_core::programs::FILES;
 /// Pixels of a picture from an icon theme, enough for a double scale.
 const PICTURE: u32 = 64;
 
@@ -89,32 +88,6 @@ fn sources() -> Sources {
         .collect()
 }
 
-/// Icon for the kind of application. The first match counts, from the more
-/// specific category to the more general.
-pub fn icon(entry: &Entry) -> Option<Icon> {
-    [
-        ("FileManager", Icon::Files),
-        ("Monitor", Icon::Log),
-        ("WebBrowser", Icon::Web),
-        ("Email", Icon::Mail),
-        ("Calendar", Icon::Calendar),
-        ("TerminalEmulator", Icon::Terminal),
-        ("IDE", Icon::Code),
-        ("Development", Icon::Code),
-        ("TextEditor", Icon::Editor),
-        ("Game", Icon::Game),
-        ("Office", Icon::Office),
-        ("Graphics", Icon::Picture),
-        ("Player", Icon::Music),
-        ("Music", Icon::Music),
-        ("Audio", Icon::Music),
-        ("AudioVideo", Icon::Video),
-        ("Settings", Icon::Settings),
-    ]
-    .into_iter()
-    .find_map(|(category, icon)| entry.is(category).then_some(icon))
-}
-
 fn executable(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -126,48 +99,6 @@ pub fn installed(program: &str) -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
-}
-
-pub fn language() -> String {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        .and_then(|v| v.split(['_', '.', '@']).next().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-/// Directories with entries, the most important first.
-fn directories() -> Vec<PathBuf> {
-    oneros_core::settings::data_directories()
-        .into_iter()
-        .map(|path| path.join("applications"))
-        .collect()
-}
-
-/// Entries by file name. The first directory wins, also when it hides one.
-fn entries(directories: &[PathBuf], language: &str) -> Vec<Entry> {
-    let mut found: BTreeMap<String, Option<Entry>> = BTreeMap::new();
-    for directory in directories {
-        let Ok(files) = std::fs::read_dir(directory) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let name = file.file_name();
-            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".desktop")) else {
-                continue;
-            };
-            if found.contains_key(id) {
-                continue;
-            }
-            let mut text = String::new();
-            let read = std::fs::File::open(file.path())
-                .and_then(|f| f.take(MAX_ENTRY).read_to_string(&mut text));
-            if read.is_ok() {
-                found.insert(id.to_owned(), Entry::parse(id, &text, language));
-            }
-        }
-    }
-    found.into_values().flatten().collect()
 }
 
 /// Application names in one of our files, one per line. `None` if the file does
@@ -204,23 +135,10 @@ impl Apps {
                 ..Entry::default()
             });
         }
-        for (id, name, comment, category) in [
-            (FILES, "Pliki", "Foldery, dyski i Kosz", "FileManager"),
-            (LOGS, "Dzienniki", "Wpisy systemu i pulpitu", "Monitor"),
-        ] {
+        for ours in programs::own() {
             // An installed entry could describe it as well.
-            let Some(program) = oneros_core::program(id) else {
-                continue;
-            };
-            found.retain(|entry| entry.id != id);
-            found.push(Entry {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                comment: comment.to_owned(),
-                command: vec![program],
-                categories: vec!["System".to_owned(), category.to_owned()],
-                ..Entry::default()
-            });
+            found.retain(|entry| entry.id != ours.id);
+            found.push(ours);
         }
         // There are no such programs: the shell opens the windows itself.
         found.push(Entry {

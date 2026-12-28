@@ -325,6 +325,42 @@ impl Painter {
         }
     }
 
+    /// Draw a line through points, and fill what lies between it and `bottom`.
+    pub fn area(&mut self, points: &[(f32, f32)], bottom: f32, color: Rgb) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return;
+        };
+        let transform = self.transform();
+        let trace = |path: &mut PathBuilder| {
+            for (x, y) in &points[1..] {
+                path.line_to(*x, *y);
+            }
+        };
+        let mut below = PathBuilder::new();
+        below.move_to(first.0, bottom);
+        below.line_to(first.0, first.1);
+        trace(&mut below);
+        below.line_to(last.0, bottom);
+        below.close();
+        if let Some(path) = below.finish() {
+            let ink = Ink { color, alpha: 0.16 };
+            self.pixmap
+                .fill_path(&path, &paint(ink), FillRule::Winding, transform, None);
+        }
+        let mut line = PathBuilder::new();
+        line.move_to(first.0, first.1);
+        trace(&mut line);
+        if let Some(path) = line.finish() {
+            let stroke = Stroke {
+                width: 1.5,
+                line_join: LineJoin::Round,
+                ..Stroke::default()
+            };
+            self.pixmap
+                .stroke_path(&path, &paint(color.into()), &stroke, transform, None);
+        }
+    }
+
     /// Draw an icon with its top left corner at `(x, y)`.
     pub fn icon(&mut self, icon: Icon, x: f32, y: f32, size: f32, color: Rgb) {
         let stroke = Stroke {

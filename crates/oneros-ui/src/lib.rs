@@ -6,6 +6,7 @@ mod app;
 pub mod clock;
 pub mod controls;
 mod key;
+pub mod kind;
 pub mod look;
 pub mod parts;
 mod timer;
