@@ -211,6 +211,10 @@ impl<T: Clone> Popup<T> {
         self.index(x, y).map(|at| self.items[at].2.clone())
     }
 
+    pub fn has(&self, x: f32, y: f32) -> bool {
+        self.place.has(x, y)
+    }
+
     fn index(&self, x: f32, y: f32) -> Option<usize> {
         let row = ((y - self.place.y - 6.0) / MENU_ROW).floor();
         (self.place.has(x, y) && row >= 0.0 && (row as usize) < self.items.len())

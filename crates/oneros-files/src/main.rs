@@ -3,8 +3,10 @@
 mod browser;
 mod cache;
 mod draw;
+mod drives;
 mod image;
 mod job;
+mod kept;
 mod listing;
 mod ops;
 mod places;
@@ -43,6 +45,9 @@ fn start() -> Result<PathBuf> {
 fn main() -> ExitCode {
     let result = start().and_then(|path| {
         let mut browser = browser::Browser::new(path)?;
+        if let Some(kept) = kept::path() {
+            browser.remember(kept);
+        }
         app::run(&mut browser, &FRAME)
     });
     match result {

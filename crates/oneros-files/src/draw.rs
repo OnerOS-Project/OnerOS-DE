@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use chrono::Local;
+use oneros_core::color::Rgb;
 use oneros_core::folders::{home, short};
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_icons::{file_names, place_names};
@@ -16,6 +17,7 @@ use crate::browser::{Action, Browser, Control};
 use crate::cache::Size;
 use crate::listing::{self, Entry, Order};
 use crate::places::Location;
+use crate::tab::Layout;
 use crate::thumbs::Thumb;
 
 /// Pixels of icons from the theme: for lists and for larger places.
@@ -26,12 +28,17 @@ const HEAD: f32 = 96.0;
 const COLUMNS: f32 = 34.0;
 const FOOT: f32 = 30.0;
 const ROW: f32 = 38.0;
+/// Least width and height of an entry, by layout.
 const TILE: (f32, f32) = (152.0, 154.0);
-/// Room for the picture in a tile, and in the details.
-const PICTURE: (f32, f32) = (124.0, 80.0);
+const LARGE_TILE: (f32, f32) = (190.0, 208.0);
+const FLAT_TILE: (f32, f32) = (250.0, 74.0);
+const COMPACT: (f32, f32) = (230.0, 28.0);
+/// Room for the picture in the details.
 const LARGE: (f32, f32) = (DETAILS - 36.0, 150.0);
 const DETAILS: f32 = 248.0;
 const SIDE_ROW: f32 = 34.0;
+const SIDE_TITLE: f32 = 26.0;
+const DISK_ROW: f32 = 48.0;
 const TRACK: f32 = 14.0;
 
 /// Draw a picture in the middle of a place, with its own shape. Returns its
@@ -53,6 +60,26 @@ fn show(painter: &mut Painter, thumb: &Thumb, place: Place, radius: f32) -> f32 
 /// Draw an icon of the theme in a square.
 fn picture(painter: &mut Painter, icon: &Pixmap, x: f32, y: f32, side: f32) {
     painter.thumbnail(x, y, side, side, 0.0, icon);
+}
+
+/// Icons of the theme are loaded in a few sizes only.
+fn icon_side(side: f32) -> u32 {
+    if side <= 24.0 {
+        ICONS.0
+    } else if side <= 64.0 {
+        ICONS.1
+    } else {
+        side as u32
+    }
+}
+
+/// Hidden files are paler.
+fn ink(entry: &Entry, color: Rgb) -> Rgb {
+    if entry.is_hidden() {
+        color.over(GROUND, 0.5)
+    } else {
+        color
+    }
 }
 
 impl Browser {
@@ -82,7 +109,12 @@ impl Browser {
     pub fn list(&self) -> Place {
         let x = self.side();
         let right = if self.has_details() { DETAILS } else { 0.0 };
-        let top = HEAD + if self.view.grid { 0.0 } else { COLUMNS };
+        let top = HEAD
+            + if self.view.layout.is_list() {
+                COLUMNS
+            } else {
+                0.0
+            };
         let height = (self.size.1 - top - FOOT).max(1.0);
         Place::new(x, top, (self.size.0 - x - right).max(1.0), height)
     }
@@ -92,16 +124,46 @@ impl Browser {
         Place::new(list.x + list.w - TRACK, list.y, TRACK, list.h)
     }
 
-    pub fn columns(&self) -> usize {
-        if self.view.grid {
-            ((self.list().w - TRACK) / TILE.0).floor().max(1.0) as usize
-        } else {
-            1
+    /// Least size of an entry.
+    fn cell(&self) -> (f32, f32) {
+        match self.view.layout {
+            Layout::List | Layout::Details => (self.list().w, ROW),
+            Layout::Compact => COMPACT,
+            Layout::Grid => TILE,
+            Layout::Tiles => FLAT_TILE,
+            Layout::Large => LARGE_TILE,
         }
     }
 
+    pub fn columns(&self) -> usize {
+        if self.view.layout.is_list() {
+            return 1;
+        }
+        ((self.list().w - TRACK - 8.0) / self.cell().0)
+            .floor()
+            .max(1.0) as usize
+    }
+
     pub fn row_height(&self) -> f32 {
-        if self.view.grid { TILE.1 } else { ROW }
+        self.cell().1
+    }
+
+    /// The part of the side bar that scrolls.
+    pub fn side_place(&self) -> Place {
+        Place::new(0.0, HEAD, self.side(), self.size.1 - FOOT - HEAD)
+    }
+
+    pub fn side_track(&self) -> Place {
+        let bar = self.side_place();
+        Place::new(bar.w - 9.0, bar.y, 8.0, bar.h)
+    }
+
+    pub fn side_total(&self) -> f32 {
+        let title = |count: usize| if count > 0 { SIDE_TITLE } else { 0.0 };
+        let (pins, disks) = (self.pins.len(), self.disks.len());
+        let rows = (self.places.len() + pins) as f32 * SIDE_ROW;
+        let titles = SIDE_TITLE + title(pins) + title(disks) + title(self.drives.len());
+        10.0 + titles + rows + (disks as f32 + self.drives.len() as f32) * DISK_ROW + 8.0
     }
 
     /// Height of all entries.
@@ -286,13 +348,8 @@ impl Browser {
             let details = Control::Do(Action::Details);
             tools.push((Icon::Info, details, self.view.details));
         }
-        let (grid, filter) = (Control::Do(Action::Grid), Control::Do(Action::Filter));
-        let icon = if self.view.grid {
-            Icon::List
-        } else {
-            Icon::Apps
-        };
-        tools.push((icon, grid, false));
+        tools.push((self.view.layout.icon(), Control::Layouts, false));
+        let filter = Control::Do(Action::Filter);
         tools.push((Icon::Filter, filter, self.now().filter.is_some()));
         for (icon, control, active) in tools {
             right -= 38.0;
@@ -396,92 +453,147 @@ impl Browser {
     }
 
     fn paint_side(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
-        let (side, bottom) = (self.side(), self.size.1 - FOOT);
-        painter.fill(0.0, HEAD, side, bottom - HEAD, look.solid);
-        painter.fill(side - 1.0, HEAD, 1.0, bottom - HEAD, look.line);
-        let title = TextStyle::strong(12.0);
-        let mut y = HEAD + 10.0;
-        painter.text(fonts, "Miejsca", 20.0, y + 8.0, title, look.muted);
-        y += 22.0;
+        let bar = self.side_place();
+        let (side, total) = (bar.w, self.side_total());
+        // There may be less than before.
+        self.side.by(0.0, bar.h, total);
+        painter.fill(0.0, bar.y, side, bar.h, look.solid);
+        painter.fill(side - 1.0, bar.y, 1.0, bar.h, look.line);
+        let title = |painter: &mut Painter, fonts: &mut Fonts, y: f32, text: &str| {
+            let style = TextStyle::strong(12.0);
+            painter.text(fonts, text, 20.0, y + 12.0, style, look.muted);
+            y + SIDE_TITLE
+        };
+        let mut y = title(painter, fonts, bar.y + 6.0 - self.side.offset, "Miejsca");
         let location = self.now().location.clone();
         for at in 0..self.places.len() {
-            // Disks matter more on low screens than half a row.
-            if y + SIDE_ROW > bottom {
-                return;
-            }
-            let control = Control::Place(at);
-            let row = Place::new(10.0, y, side - 20.0, SIDE_ROW - 2.0);
             let place = &self.places[at];
-            let (chosen, touch) = (place.location == location, self.touch(control));
-            side_row(
+            let chosen = place.location == location;
+            let about = (place.icon, place.name.clone());
+            self.paint_place(painter, fonts, look, (Control::Place(at), y), about, chosen);
+            y += SIDE_ROW;
+        }
+        if !self.pins.is_empty() {
+            y = title(painter, fonts, y, "Przypięte");
+        }
+        for at in 0..self.pins.len() {
+            let pin = &self.pins[at];
+            let chosen = matches!(&location, Location::Folder(path) if path == pin);
+            let about = (Icon::Pin, crumb(pin));
+            self.paint_place(
                 painter,
                 fonts,
                 look,
-                row,
-                (place.icon, &place.name),
+                (Control::Pinned(at), y),
+                about,
                 chosen,
-                touch,
             );
-            if touch.focus {
-                painter.outline(row.x, row.y, row.w, row.h, 8.0, look.accent);
-            }
-            self.spots.push((control, row));
             y += SIDE_ROW;
         }
-        y += 10.0;
+        if !self.disks.is_empty() {
+            y = title(painter, fonts, y, "Dyski");
+        }
         for at in 0..self.disks.len() {
-            let first = if at == 0 { 20.0 } else { 0.0 };
-            if y + first + 48.0 > bottom {
-                return;
-            }
-            if at == 0 {
-                painter.text(fonts, "Dyski", 20.0, y + 6.0, title, look.muted);
-                y += first;
-            }
-            let control = Control::Disk(at);
-            let row = Place::new(10.0, y, side - 20.0, 46.0);
-            let touch = self.touch(control);
-            if touch.hover {
-                painter.rounded(row.x, row.y, row.w, row.h, 8.0, look.raised);
-            }
-            if touch.focus {
-                painter.outline(row.x, row.y, row.w, row.h, 8.0, look.accent);
-            }
             let disk = &self.disks[at];
             let icon = if disk.removable {
                 Icon::Save
             } else {
                 Icon::Drive
             };
-            match self.shelf.instead(place_names(icon), ICONS.0) {
-                Some(icon) => picture(painter, &icon, row.x + 8.0, y + 12.0, 24.0),
-                None => painter.icon(icon, row.x + 11.0, y + 14.0, 18.0, SOFT),
-            }
-            let (left, room) = (row.x + 41.0, row.w - 51.0);
-            painter.text_within(fonts, &disk.name, left, y + 11.0, NORMAL, SOFT, room);
             let used = 1.0 - disk.free as f32 / disk.total.max(1) as f32;
-            painter.rounded(left, y + 22.0, room, 4.0, 2.0, look.line);
-            painter.rounded(
-                left,
-                y + 22.0,
-                (room * used).max(4.0),
-                4.0,
-                2.0,
-                look.accent,
-            );
             let (free, total) = (listing::size(disk.free), listing::size(disk.total));
             let text = format!("{free} wolne z {total}");
-            let small = TextStyle::normal(11.0);
-            painter.text_within(fonts, &text, left, y + 36.0, small, look.muted, room);
-            self.spots.push((control, row));
-            y += 48.0;
+            let about = (icon, disk.name.clone(), text, Some(used));
+            self.paint_disk(painter, fonts, look, (Control::Disk(at), y), &about);
+            y += DISK_ROW;
         }
+        if !self.drives.is_empty() {
+            y = title(painter, fonts, y, "Niezamontowane");
+        }
+        for at in 0..self.drives.len() {
+            let drive = &self.drives[at];
+            let text = format!("{}, {}", listing::size(drive.total), drive.kind);
+            let about = (Icon::Drive, drive.name.clone(), text, None);
+            self.paint_disk(painter, fonts, look, (Control::Drive(at), y), &about);
+            y += DISK_ROW;
+        }
+        self.side.draw(painter, self.side_track(), total);
+    }
+
+    /// Remember where something in the side bar is, as far as it is seen.
+    fn spot_side(&mut self, control: Control, row: Place) {
+        let bar = self.side_place();
+        let (top, bottom) = (row.y.max(bar.y), (row.y + row.h).min(bar.y + bar.h));
+        if top < bottom {
+            let seen = Place::new(row.x, top, row.w, bottom - top);
+            self.spots.push((control, seen));
+        }
+    }
+
+    fn paint_place(
+        &mut self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        look: &Look,
+        (control, y): (Control, f32),
+        (icon, name): (Icon, String),
+        chosen: bool,
+    ) {
+        let row = Place::new(10.0, y, self.side() - 20.0, SIDE_ROW - 2.0);
+        let touch = self.touch(control);
+        side_row(painter, fonts, look, row, (icon, &name), chosen, touch);
+        if touch.focus {
+            painter.outline(row.x, row.y, row.w, row.h, 8.0, look.accent);
+        }
+        self.spot_side(control, row);
+    }
+
+    /// A disk with how full it is, or a drive that is not mounted.
+    fn paint_disk(
+        &mut self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        look: &Look,
+        (control, y): (Control, f32),
+        (icon, name, text, used): &(Icon, String, String, Option<f32>),
+    ) {
+        let row = Place::new(10.0, y, self.side() - 20.0, DISK_ROW - 2.0);
+        let touch = self.touch(control);
+        if touch.hover {
+            painter.rounded(row.x, row.y, row.w, row.h, 8.0, look.raised);
+        }
+        if touch.focus {
+            painter.outline(row.x, row.y, row.w, row.h, 8.0, look.accent);
+        }
+        let color = if used.is_some() { SOFT } else { look.muted };
+        match self.shelf.instead(place_names(*icon), ICONS.0) {
+            Some(icon) => picture(painter, &icon, row.x + 8.0, y + 12.0, 24.0),
+            None => painter.icon(*icon, row.x + 11.0, y + 14.0, 18.0, color),
+        }
+        let (left, room) = (row.x + 41.0, row.w - 51.0);
+        let small = TextStyle::normal(11.0);
+        if let Some(used) = used {
+            painter.text_within(fonts, name, left, y + 11.0, NORMAL, color, room);
+            painter.rounded(left, y + 22.0, room, 4.0, 2.0, look.line);
+            let used = (room * used).max(4.0);
+            painter.rounded(left, y + 22.0, used, 4.0, 2.0, look.accent);
+            painter.text_within(fonts, text, left, y + 36.0, small, look.muted, room);
+        } else {
+            let hint = if touch.hover || touch.focus {
+                "Kliknij, żeby zamontować"
+            } else {
+                text
+            };
+            painter.text_within(fonts, name, left, y + 15.0, NORMAL, color, room);
+            painter.text_within(fonts, hint, left, y + 32.0, small, look.muted, room);
+        }
+        self.spot_side(control, row);
     }
 
     fn paint_entries(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let list = self.list();
         self.spots.push((Control::Ground, list));
-        if !self.view.grid {
+        if self.view.layout.is_list() {
             self.paint_columns(painter, fonts, look);
         }
         let tab = self.now();
@@ -504,16 +616,22 @@ impl Browser {
         let last = (first + count).min(tab.shown.len());
         for at in first..last {
             let y = list.y + self.entry_place(at).0 - offset;
-            let row = if self.view.grid {
-                let x = list.x + 8.0 + (at % columns) as f32 * TILE.0;
-                Place::new(x, y + 4.0, TILE.0 - 8.0, TILE.1 - 6.0)
-            } else {
-                Place::new(list.x, y, list.w - TRACK, ROW)
+            // Entries that lie side by side share the width.
+            let wide = match self.view.layout {
+                Layout::Grid | Layout::Large => self.cell().0,
+                _ => (list.w - TRACK - 8.0) / columns as f32,
             };
-            if self.view.grid {
-                self.paint_tile(painter, fonts, look, at, row);
-            } else {
-                self.paint_row(painter, fonts, look, at, row);
+            let x = list.x + 8.0 + (at % columns) as f32 * wide;
+            let row = match self.view.layout {
+                Layout::List | Layout::Details => Place::new(list.x, y, list.w - TRACK, ROW),
+                Layout::Compact => Place::new(x, y + 5.0, wide - 6.0, height - 2.0),
+                _ => Place::new(x, y + 4.0, wide - 8.0, height - 6.0),
+            };
+            match self.view.layout {
+                Layout::List | Layout::Details => self.paint_row(painter, fonts, look, at, row),
+                Layout::Compact => self.paint_compact(painter, fonts, look, at, row),
+                Layout::Tiles => self.paint_flat(painter, fonts, look, at, row),
+                Layout::Grid | Layout::Large => self.paint_tile(painter, fonts, look, at, row),
             }
             // Only what is seen can be clicked.
             let top = row.y.max(list.y);
@@ -526,23 +644,33 @@ impl Browser {
             self.spots.push((Control::Entry(at), seen));
         }
         // Rows that are cut in half end where the names of the columns are.
-        if !self.view.grid {
+        if self.view.layout.is_list() {
             self.paint_columns(painter, fonts, look);
         }
         let (track, total) = (self.track(), self.total());
         self.now().scroll.draw(painter, track, total);
     }
 
-    /// Widths of the columns for the date and the size.
-    fn widths(&self) -> (f32, f32) {
-        let list = self.list();
-        let date = if list.w < 420.0 { 0.0 } else { 178.0 };
-        (date, 92.0)
+    /// Widths of the columns after the name: kind, rights, owner, date and
+    /// size. Without room some are left out.
+    fn widths(&self) -> [f32; 5] {
+        let mut room = self.list().w - 300.0;
+        let more = self.view.layout == Layout::Details && !self.in_trash();
+        let mut take = |width: f32, wanted: bool| {
+            let has = wanted && room >= width;
+            room -= if has { width } else { 0.0 };
+            if has { width } else { 0.0 }
+        };
+        let date = take(if more { 150.0 } else { 178.0 }, true);
+        let kind = take(110.0, more);
+        let rights = take(100.0, more);
+        let owner = take(90.0, more);
+        [kind, rights, owner, date, 92.0]
     }
 
     fn paint_columns(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let list = self.list();
-        let (date, size) = self.widths();
+        let [kind, rights, owner, date, size] = self.widths();
         let (y, middle) = (HEAD, HEAD + COLUMNS / 2.0);
         painter.fill(list.x, y, list.w, COLUMNS, GROUND);
         painter.fill(list.x, y + COLUMNS - 1.0, list.w, 1.0, look.line);
@@ -552,9 +680,21 @@ impl Browser {
         } else {
             "Zmieniono"
         };
+        let when_at = right - size - date;
+        let (rights_at, name_end) = (when_at - owner - rights, when_at - owner - rights - kind);
+        for (text, x, width) in [
+            ("Prawa", rights_at, rights),
+            ("Właściciel", when_at - owner, owner),
+        ] {
+            if width > 0.0 {
+                let style = TextStyle::strong(12.0);
+                painter.text(fonts, text, x, middle, style, look.muted);
+            }
+        }
         for (order, text, x, width) in [
-            (Order::Name, "Nazwa", list.x, right - size - date - list.x),
-            (Order::Changed, when, right - size - date, date),
+            (Order::Name, "Nazwa", list.x, name_end - list.x),
+            (Order::Kind, "Rodzaj", name_end, kind),
+            (Order::Changed, when, when_at, date),
             (Order::Size, "Rozmiar", right - size, size),
         ] {
             if width <= 0.0 {
@@ -633,35 +773,151 @@ impl Browser {
             alpha: 0.05,
         };
         painter.fill(x, y + h - 1.0, w, 1.0, line);
-        let icon = entry.kind().0;
+        let area = Place::new(x + 6.0, y + 4.0, 32.0, h - 9.0);
+        self.paint_mark(painter, look, entry, area, (18.0, 24.0), chosen);
+        let [kind, rights, owner, date, size] = self.widths();
+        let right = x + w;
+        let when_at = right - size - date;
+        let name_end = when_at - owner - rights - kind;
+        let color = ink(entry, TEXT);
+        let room = name_end - x - 58.0;
+        painter.text_within(fonts, &entry.name, x + 44.0, middle, NORMAL, color, room);
+        let small = TextStyle::normal(13.0);
+        if let Some(changed) = entry.changed.filter(|_| date > 0.0) {
+            let text = listing::date(changed, Local::now().date_naive());
+            let color = ink(entry, look.muted);
+            painter.text_within(fonts, &text, when_at, middle, small, color, date - 8.0);
+        }
+        for (left, width, text) in [
+            (name_end, kind, entry.kind().1.to_owned()),
+            (
+                when_at - owner - rights,
+                rights,
+                listing::rights(entry.mode),
+            ),
+            (when_at - owner, owner, self.owner(entry.owner)),
+        ] {
+            if width > 0.0 {
+                let color = ink(entry, look.muted);
+                painter.text_within(fonts, &text, left, middle, small, color, width - 8.0);
+            }
+        }
+        if let Some(bytes) = entry.size {
+            let text = listing::size(bytes);
+            let left = right - 10.0 - fonts.width(&text, small, painter.scale());
+            painter.text(fonts, &text, left, middle, small, ink(entry, look.muted));
+        }
+    }
+
+    /// Thumbnail, icon of the theme or symbol of an entry, in the middle of a
+    /// place. `sides` are the sizes of a symbol and of an icon.
+    fn paint_mark(
+        &self,
+        painter: &mut Painter,
+        look: &Look,
+        entry: &Entry,
+        place: Place,
+        sides: (f32, f32),
+        chosen: bool,
+    ) {
+        let (center, middle) = (place.x + place.w / 2.0, place.y + place.h / 2.0);
+        let corner = |side: f32| (center - side / 2.0, middle - side / 2.0);
         let color = match (entry.is_folder, chosen) {
             (true, _) => look.accent,
             (false, true) => TEXT,
             _ => look.muted,
         };
         if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
-            let place = Place::new(x + 6.0, y + 4.0, 32.0, h - 9.0);
-            show(painter, &thumb, place, 3.0);
-        } else if let Some(icon) = self.themed(entry, ICONS.0) {
-            picture(painter, &icon, x + 10.0, middle - 12.5, 24.0);
+            show(
+                painter,
+                &thumb,
+                place,
+                if place.h > 40.0 { 5.0 } else { 3.0 },
+            );
+        } else if let Some(icon) = self.themed(entry, icon_side(sides.1)) {
+            let (x, y) = corner(sides.1);
+            picture(painter, &icon, x.round(), y.round(), sides.1);
         } else {
-            painter.icon(icon, x + 13.0, middle - 9.0, 18.0, color);
+            let (x, y) = corner(sides.0);
+            painter.icon(entry.kind().0, x, y, sides.0, ink(entry, color));
+            return;
         }
-        let (date, size) = self.widths();
-        let right = x + w;
-        let room = right - size - date - x - 58.0;
-        let color = if entry.is_hidden() { look.muted } else { TEXT };
-        painter.text_within(fonts, &entry.name, x + 44.0, middle, NORMAL, color, room);
-        let small = TextStyle::normal(13.0);
-        if let Some(changed) = entry.changed.filter(|_| date > 0.0) {
+        if entry.is_hidden() {
+            let veil = oneros_draw::Ink {
+                color: GROUND,
+                alpha: 0.5,
+            };
+            painter.fill(place.x, place.y, place.w, place.h, veil);
+        }
+    }
+
+    /// Whether an entry is selected, with the background that shows it.
+    fn paint_ground(
+        &self,
+        painter: &mut Painter,
+        look: &Look,
+        at: usize,
+        entry: &Entry,
+        Place { x, y, w, h }: Place,
+    ) -> bool {
+        let chosen = self.now().selected.contains(&entry.path);
+        let radius = 9.0_f32.min(h / 4.0);
+        if chosen {
+            painter.rounded(x, y, w, h, radius, look.raised);
+        } else if self.hover == Some(Control::Entry(at)) && self.popup.is_none() {
+            painter.rounded(x, y, w, h, radius, look.solid);
+        }
+        chosen
+    }
+
+    fn paint_compact(
+        &self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        look: &Look,
+        at: usize,
+        place: Place,
+    ) {
+        let Some(entry) = self.now().entry(at) else {
+            return;
+        };
+        let chosen = self.paint_ground(painter, look, at, entry, place);
+        let Place { x, y, w, h } = place;
+        let area = Place::new(x + 5.0, y + 3.0, 24.0, h - 6.0);
+        self.paint_mark(painter, look, entry, area, (15.0, 20.0), chosen);
+        let (left, middle, color) = (x + 36.0, y + h / 2.0, ink(entry, TEXT));
+        painter.text_within(fonts, &entry.name, left, middle, NORMAL, color, w - 42.0);
+    }
+
+    /// Icon at the left, name and facts at the right.
+    fn paint_flat(
+        &self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        look: &Look,
+        at: usize,
+        place: Place,
+    ) {
+        let Some(entry) = self.now().entry(at) else {
+            return;
+        };
+        let chosen = self.paint_ground(painter, look, at, entry, place);
+        let Place { x, y, w, h } = place;
+        let area = Place::new(x + 8.0, y + 6.0, 56.0, h - 12.0);
+        self.paint_mark(painter, look, entry, area, (32.0, 48.0), chosen);
+        let (left, room) = (x + 74.0, w - 84.0);
+        let muted = ink(entry, look.muted);
+        let color = ink(entry, TEXT);
+        painter.text_within(fonts, &entry.name, left, y + 16.0, NORMAL, color, room);
+        let kind = entry.kind().1;
+        let text = match entry.size {
+            Some(bytes) => format!("{kind}, {}", listing::size(bytes)),
+            None => kind.to_owned(),
+        };
+        painter.text_within(fonts, &text, left, y + 35.0, SMALL, muted, room);
+        if let Some(changed) = entry.changed {
             let text = listing::date(changed, Local::now().date_naive());
-            let left = right - size - date;
-            painter.text_within(fonts, &text, left, middle, small, look.muted, date - 8.0);
-        }
-        if let Some(bytes) = entry.size {
-            let text = listing::size(bytes);
-            let left = right - 10.0 - fonts.width(&text, small, painter.scale());
-            painter.text(fonts, &text, left, middle, small, look.muted);
+            painter.text_within(fonts, &text, left, y + 52.0, SMALL, muted, room);
         }
     }
 
@@ -677,37 +933,26 @@ impl Browser {
         let Some(entry) = tab.entry(at) else {
             return;
         };
+        let chosen = self.paint_ground(painter, look, at, entry, place);
         let Place { x, y, w, h } = place;
-        let chosen = tab.selected.contains(&entry.path);
-        if chosen {
-            painter.rounded(x, y, w, h, 9.0, look.raised);
-        } else if self.hover == Some(Control::Entry(at)) && self.popup.is_none() {
-            painter.rounded(x, y, w, h, 9.0, look.solid);
-        }
-        let color = match (entry.is_folder, chosen) {
-            (true, _) => look.accent,
-            (false, true) => TEXT,
-            _ => look.muted,
-        };
         let center = x + w / 2.0;
-        if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
-            let place = Place::new(center - PICTURE.0 / 2.0, y + 10.0, PICTURE.0, PICTURE.1);
-            show(painter, &thumb, place, 5.0);
-        } else if let Some(icon) = self.themed(entry, ICONS.1) {
-            let top = y + 10.0 + (PICTURE.1 - 64.0) / 2.0;
-            picture(painter, &icon, center - 32.0, top, 64.0);
+        let sides = if self.view.layout == Layout::Large {
+            (72.0, 96.0)
         } else {
-            let top = y + 10.0 + (PICTURE.1 - 44.0) / 2.0;
-            painter.icon(entry.kind().0, center - 22.0, top, 44.0, color);
-        }
+            (44.0, 64.0)
+        };
+        let area = Place::new(x + 8.0, y + 10.0, w - 16.0, h - 68.0);
+        self.paint_mark(painter, look, entry, area, sides, chosen);
         let room = w - 14.0;
         let width = fonts.width(&entry.name, NORMAL, painter.scale()).min(room);
-        let left = center - width / 2.0;
-        painter.text_within(fonts, &entry.name, left, y + 107.0, NORMAL, TEXT, room);
+        let (left, color) = (center - width / 2.0, ink(entry, TEXT));
+        let bottom = y + h;
+        painter.text_within(fonts, &entry.name, left, bottom - 41.0, NORMAL, color, room);
         let text = entry
             .size
             .map_or_else(|| entry.kind().1.to_owned(), listing::size);
-        painter.centered(fonts, &text, center, y + 128.0, SMALL, look.muted);
+        let muted = ink(entry, look.muted);
+        painter.centered(fonts, &text, center, bottom - 20.0, SMALL, muted);
     }
 
     fn paint_details(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
@@ -734,6 +979,13 @@ impl Browser {
                     "Zmieniono"
                 };
                 facts.push((name, listing::date(changed, Local::now().date_naive())));
+            }
+            if !self.in_trash() {
+                if let Some(folder) = entry.path.parent() {
+                    facts.push(("Miejsce", short(folder)));
+                }
+                facts.push(("Właściciel", self.owner(entry.owner)));
+                facts.push(("Prawa", listing::rights(entry.mode)));
             }
             if entry.is_link
                 && let Ok(target) = std::fs::read_link(&entry.path)
@@ -840,9 +1092,10 @@ impl Browser {
             painter.text_within(fonts, message, 34.0, middle, SMALL, WARNING, room - 20.0);
             return;
         }
-        let text = match &self.job {
-            Some(job) => job.text(),
-            None => self.summary(),
+        let text = match (&self.job, &self.change) {
+            (Some(job), _) => job.text(),
+            (None, Some(change)) => change.text(),
+            (None, None) => self.summary(),
         };
         painter.text_within(fonts, &text, 14.0, middle, SMALL, look.muted, room);
     }
@@ -977,8 +1230,8 @@ mod tests {
         }
         for size in [(640, 360), (800, 560), (1080, 640), (1900, 1000)] {
             let mut window = Window::new(&p, size);
-            for grid in [false, true] {
-                window.browser.view.grid = grid;
+            for layout in Layout::ALL {
+                window.browser.view.layout = layout;
                 window.key(Key::End);
                 assert_eq!(window.browser.now().current, Some(39));
                 let entry = Control::Entry(39);
@@ -987,7 +1240,7 @@ mod tests {
                         .browser
                         .spots
                         .iter()
-                        .any(|s| s.0 == entry && s.1.h > 30.0)
+                        .any(|s| s.0 == entry && s.1.h > 24.0)
                 );
                 for (control, p) in &window.browser.spots {
                     let inside = p.x >= 0.0 && p.x + p.w <= size.0 as f32 + 0.1;
@@ -996,6 +1249,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn layouts_are_offered_and_folders_pinned() {
+        let p = Playground::new("layouts");
+        p.file("a/x", "");
+        p.file("b", "");
+        let mut window = Window::new(&p, (1080, 640));
+        let kept = p.0.join("files.conf");
+        window.browser.remember(kept.clone());
+        window.draw();
+        let spot = |window: &Window, control| {
+            let mut spots = window.browser.spots.iter();
+            spots
+                .find(|s| s.0 == control)
+                .map(|s| (s.1.x + 5.0, s.1.y + 5.0))
+        };
+        let button = spot(&window, Control::Layouts).unwrap();
+        window.input(Input::Point(Some(button)));
+        assert!(window.browser.popup.is_none());
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        assert!(window.browser.deadline().is_some() && window.browser.wake());
+        assert!(window.browser.popup.is_some());
+        // It stays below the button, and goes away elsewhere.
+        window.input(Input::Point(Some((button.0, button.1 + 60.0))));
+        assert!(window.browser.popup.is_some());
+        window.input(Input::Point(Some((300.0, 500.0))));
+        assert!(window.browser.popup.is_none());
+        // Again, and a click does not close what was just offered.
+        window.input(Input::Point(Some(button)));
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        assert!(window.browser.wake());
+        window.click(Control::Layouts, false, Held::default());
+        assert!(window.browser.popup.is_some());
+        window.key(Key::Escape);
+
+        window.click(Control::Entry(0), false, Held::default());
+        let mut requests = Vec::new();
+        window
+            .browser
+            .act(Action::Layout(Layout::Tiles), &mut requests);
+        window.browser.act(Action::Pin, &mut requests);
+        window.draw();
+        assert_eq!(window.browser.pins, [p.0.join("a")]);
+        window.click(Control::Pinned(0), false, Held::default());
+        assert_eq!(window.browser.title(), "a");
+        let mut other = Window::new(&p, (1080, 640));
+        other.browser.remember(kept);
+        assert_eq!(other.browser.view.layout, Layout::Tiles);
+        assert_eq!(other.browser.pins, window.browser.pins);
+        other.browser.act(Action::Unpin(0), &mut requests);
+        assert!(other.browser.pins.is_empty());
     }
 
     #[test]

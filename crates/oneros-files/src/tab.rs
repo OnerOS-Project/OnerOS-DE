@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use oneros_core::entry::fold;
+use oneros_draw::Icon;
 use oneros_ui::parts::{Scroll, Text};
 
 use crate::job::explain;
@@ -11,14 +12,82 @@ use crate::listing::{self, Entry, Order};
 use crate::places::Location;
 use crate::trash;
 
+/// How entries are arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    List,
+    /// The list with more columns.
+    Details,
+    /// Low rows, side by side.
+    Compact,
+    Grid,
+    /// Icon and facts side by side.
+    Tiles,
+    /// The grid with large pictures.
+    Large,
+}
+
+impl Layout {
+    pub const ALL: [Self; 6] = [
+        Self::List,
+        Self::Details,
+        Self::Compact,
+        Self::Grid,
+        Self::Tiles,
+        Self::Large,
+    ];
+
+    /// Name in the settings, name for people, and icon.
+    fn about(self) -> (&'static str, &'static str, Icon) {
+        match self {
+            Self::List => ("list", "Lista", Icon::List),
+            Self::Details => ("details", "Szczegóły", Icon::Table),
+            Self::Compact => ("compact", "Zwarta", Icon::Columns),
+            Self::Grid => ("grid", "Siatka", Icon::Apps),
+            Self::Tiles => ("tiles", "Kafelki", Icon::Windows),
+            Self::Large => ("large", "Duże ikony", Icon::Picture),
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        self.about().0
+    }
+
+    pub fn name(self) -> &'static str {
+        self.about().1
+    }
+
+    pub fn icon(self) -> Icon {
+        self.about().2
+    }
+
+    /// One entry in each row, with columns.
+    pub fn is_list(self) -> bool {
+        matches!(self, Self::List | Self::Details)
+    }
+}
+
 /// How the lists of all tabs are shown.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub order: Order,
     pub backwards: bool,
     pub hidden: bool,
-    pub grid: bool,
+    pub layout: Layout,
     pub details: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            order: Order::Name,
+            backwards: false,
+            hidden: false,
+            layout: Layout::List,
+            details: true,
+        }
+    }
 }
 
 pub struct Tab {

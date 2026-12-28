@@ -23,6 +23,7 @@ pub struct Place {
 pub struct Disk {
     pub name: String,
     pub path: PathBuf,
+    pub device: PathBuf,
     pub removable: bool,
     /// Bytes.
     pub free: u64,
@@ -63,7 +64,7 @@ pub fn places() -> Vec<Place> {
 }
 
 /// Undo `\040` and the like.
-fn unescape(text: &str) -> String {
+pub fn unescape(text: &str) -> String {
     let mut bytes = Vec::new();
     let mut rest = text.as_bytes();
     while let Some((byte, after)) = rest.split_first() {
@@ -79,7 +80,7 @@ fn unescape(text: &str) -> String {
 }
 
 /// Mounted disks, each once, without what belongs to the system.
-fn mounts(text: &str) -> Vec<PathBuf> {
+fn mounts(text: &str) -> Vec<(PathBuf, PathBuf)> {
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     for line in text.lines() {
@@ -95,7 +96,7 @@ fn mounts(text: &str) -> Vec<PathBuf> {
                 .iter()
                 .any(|start| path.starts_with(start));
         if ours && shown && seen.insert(device.to_owned()) {
-            paths.push(path);
+            paths.push((unescape(device).into(), path));
         }
     }
     paths
@@ -103,7 +104,7 @@ fn mounts(text: &str) -> Vec<PathBuf> {
 
 pub fn disks() -> Vec<Disk> {
     let text = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    let disk = |path: PathBuf| {
+    let disk = |(device, path): (PathBuf, PathBuf)| {
         let about = statvfs(&path).ok()?;
         let unit = about.fragment_size();
         let removable = path.starts_with("/media") || path.starts_with("/run/media");
@@ -113,6 +114,7 @@ pub fn disks() -> Vec<Disk> {
         };
         Some(Disk {
             name,
+            device,
             path,
             removable,
             free: about.blocks_available() * unit,
@@ -133,7 +135,8 @@ mod tests {
             /dev/sdb1 /run/media/me/Moje\\040pliki vfat rw 0 0\n\
             server:/x /mnt/x nfs rw 0 0\n/dev/loop0 /mnt/y squashfs ro 0 0\nx\n";
         let expected: [PathBuf; 2] = ["/".into(), "/run/media/me/Moje pliki".into()];
-        assert_eq!(mounts(text), expected);
+        let found: Vec<_> = mounts(text).into_iter().map(|m| m.1).collect();
+        assert_eq!(found, expected);
         assert_eq!(unescape("a\\"), "a\\");
     }
 }

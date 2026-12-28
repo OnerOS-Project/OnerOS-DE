@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -22,6 +23,9 @@ pub struct Entry {
     /// Bytes; `None` for folders and everything that is not a file.
     pub size: Option<u64>,
     pub changed: Option<NaiveDateTime>,
+    /// Who may do what, and whose it is.
+    pub mode: u32,
+    pub owner: u32,
 }
 
 fn local(time: SystemTime) -> NaiveDateTime {
@@ -41,6 +45,8 @@ impl Entry {
                 .as_ref()
                 .filter(|a| a.is_file())
                 .map(fs::Metadata::len),
+            mode: about.as_ref().map_or(0, MetadataExt::mode),
+            owner: about.as_ref().map_or(0, MetadataExt::uid),
             changed: about.and_then(|a| a.modified().ok()).map(local),
             path,
             name,
@@ -108,6 +114,7 @@ pub enum Order {
     Name,
     Changed,
     Size,
+    Kind,
 }
 
 impl Order {
@@ -116,6 +123,7 @@ impl Order {
             Self::Name => "nazwa",
             Self::Changed => "data zmiany",
             Self::Size => "rozmiar",
+            Self::Kind => "rodzaj",
         }
     }
 }
@@ -128,6 +136,7 @@ pub fn sort(entries: &mut [Entry], order: Order, backwards: bool) {
             Order::Name => by_name(a, b),
             Order::Changed => a.changed.cmp(&b.changed),
             Order::Size => a.size.cmp(&b.size),
+            Order::Kind => (a.kind().1, a.ending()).cmp(&(b.kind().1, b.ending())),
         };
         let result = if backwards { result.reverse() } else { result };
         b.is_folder
@@ -138,6 +147,18 @@ pub fn sort(entries: &mut [Entry], order: Order, backwards: bool) {
                 _ => by_name(a, b),
             })
     });
+}
+
+/// As `ls` writes it, such as `rwxr-x---`.
+pub fn rights(mode: u32) -> String {
+    let letter = |(at, letter)| {
+        if mode >> (8 - at) & 1 == 1 {
+            letter
+        } else {
+            '-'
+        }
+    };
+    "rwxrwxrwx".chars().enumerate().map(letter).collect()
 }
 
 pub fn size(bytes: u64) -> String {
@@ -196,6 +217,8 @@ mod tests {
             is_link: false,
             size,
             changed: None,
+            mode: 0,
+            owner: 0,
         }
     }
 
@@ -215,6 +238,7 @@ mod tests {
         assert_eq!(names(&list), ["Zebra", "Łąka", "żaba.txt", "ara.txt"]);
         sort(&mut list, Order::Size, false);
         assert_eq!(names(&list), ["Łąka", "Zebra", "żaba.txt", "ara.txt"]);
+        assert_eq!(rights(0o100_754), "rwxr-xr--");
     }
 
     #[test]

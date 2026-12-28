@@ -1,5 +1,7 @@
 //! What the window does. How it looks is in `draw.rs`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read as _;
 use std::os::fd::{AsFd as _, BorrowedFd};
@@ -8,23 +10,28 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
+use nix::unistd::{Uid, User};
 use oneros_core::appearance::Appearance;
 use oneros_core::folders::{create, first_free, home, short};
 use oneros_draw::{Fonts, Icon, Painter};
 use oneros_icons::Shelf;
-use oneros_ui::parts::{Answer, Popup, Question, Text};
+use oneros_ui::parts::{Answer, Popup, Question, Scroll, Text};
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
 
+use crate::drives::{self, Change, Drive};
 use crate::job::{Job, Work, explain};
+use crate::kept;
 use crate::listing::Order;
 use crate::ops;
 use crate::places::{self, Disk, Location};
-use crate::tab::{Tab, View};
+use crate::tab::{Layout, Tab, View};
 use crate::thumbs::Thumbs;
 use crate::trash;
 
 /// Several changes in a folder lead to one look at it.
 const SETTLE: Duration = Duration::from_millis(200);
+/// How long the pointer rests on a button until it offers more.
+const REST: Duration = Duration::from_millis(250);
 const OPENER: &str = "xdg-open";
 const MOST_TABS: usize = 12;
 /// How much of a text the details show.
@@ -45,6 +52,10 @@ pub enum Control {
     More,
     Place(usize),
     Disk(usize),
+    Pinned(usize),
+    Drive(usize),
+    /// The button that offers layouts.
+    Layouts,
     Entry(usize),
     /// Free space between and below the entries.
     Ground,
@@ -68,8 +79,13 @@ pub enum Action {
     SelectAll,
     Hidden,
     Filter,
-    Grid,
+    Layout(Layout),
     Details,
+    /// Keep a folder at the side, or no longer.
+    Pin,
+    Unpin(usize),
+    Mount(usize),
+    Unmount(usize),
     Sort(Order),
     Restore,
     Delete,
@@ -91,6 +107,21 @@ pub struct Browser {
     pub view: View,
     pub places: Vec<places::Place>,
     pub disks: Vec<Disk>,
+    /// Folders that the user keeps at the side.
+    pub pins: Vec<PathBuf>,
+    pub drives: Vec<Drive>,
+    /// A drive is being mounted or let go.
+    pub change: Option<Change>,
+    /// Names of the owners of files.
+    owners: RefCell<HashMap<u32, String>>,
+    /// Scrolls the side bar.
+    pub side: Scroll,
+    /// When to offer the layouts, while the pointer rests on their button.
+    offer_at: Option<Instant>,
+    /// The popup goes away with the pointer.
+    offered: bool,
+    /// Where the settings are kept.
+    kept: Option<PathBuf>,
     pub size: (f32, f32),
     /// Where everything was drawn last, the topmost at the end.
     pub spots: Vec<(Control, Place)>,
@@ -118,13 +149,7 @@ pub struct Browser {
 impl Browser {
     /// Show a folder, or the folder of a file.
     pub fn new(path: PathBuf) -> oneros_x11::Result<Self> {
-        let view = View {
-            order: Order::Name,
-            backwards: false,
-            hidden: false,
-            grid: false,
-            details: true,
-        };
+        let view = View::default();
         let (folder, file) = match path.parent() {
             Some(parent) if path.is_file() => (parent.to_owned(), Some(path)),
             _ => (path, None),
@@ -138,6 +163,14 @@ impl Browser {
             view,
             places: places::places(),
             disks: places::disks(),
+            pins: Vec::new(),
+            drives: drives::drives(),
+            change: None,
+            owners: RefCell::default(),
+            side: Scroll::default(),
+            offer_at: None,
+            offered: false,
+            kept: None,
             size: (0.0, 0.0),
             spots: Vec::new(),
             crumbs: Vec::new(),
@@ -155,9 +188,63 @@ impl Browser {
             watched: None,
             read_at: None,
         };
+        // Drives come and go. Without it, F5 still works.
+        let flags = AddWatchFlags::IN_MOVED_TO | AddWatchFlags::IN_DELETE;
+        browser.watcher.add_watch(drives::UDEV, flags).ok();
         browser.watch();
         browser.look();
         Ok(browser)
+    }
+
+    /// Use the settings in this file, and keep changes there.
+    pub fn remember(&mut self, path: PathBuf) {
+        self.pins = kept::load(&path, &mut self.view);
+        self.kept = Some(path);
+        self.arrange();
+    }
+
+    fn keep(&self) {
+        if let Some(path) = &self.kept {
+            kept::save(path, self.view, &self.pins);
+        }
+    }
+
+    /// Name of the user with this number.
+    pub fn owner(&self, number: u32) -> String {
+        let find = || {
+            let user = User::from_uid(Uid::from_raw(number)).ok().flatten();
+            user.map_or_else(|| number.to_string(), |user| user.name)
+        };
+        let mut owners = self.owners.borrow_mut();
+        owners.entry(number).or_insert_with(find).clone()
+    }
+
+    /// The folder that a command for the side bar is about: the selected one,
+    /// or the one that is shown.
+    fn pinnable(&self) -> Option<PathBuf> {
+        let tab = self.now();
+        match tab.single() {
+            Some(entry) => entry.is_folder.then(|| entry.path.clone()),
+            None if tab.selected.is_empty() => tab.folder().map(Path::to_owned),
+            None => None,
+        }
+    }
+
+    fn is_pinned(&self) -> bool {
+        self.pinnable()
+            .is_some_and(|path| self.pins.contains(&path))
+    }
+
+    /// Mount a drive, or let a disk go.
+    fn change_drive(&mut self, device: &Path, name: &str, mount: bool) {
+        if self.change.is_some() {
+            return;
+        }
+        self.message = None;
+        match Change::start(device, name, mount) {
+            Ok(change) => self.change = Some(change),
+            Err(problem) => self.message = Some(problem),
+        }
     }
 
     pub fn now(&self) -> &Tab {
@@ -202,6 +289,7 @@ impl Browser {
         let view = self.view;
         self.now_mut().read(view);
         self.disks = places::disks();
+        self.drives = drives::drives();
         self.preview = None;
         self.look();
     }
@@ -360,6 +448,11 @@ impl Browser {
             Action::Paste | Action::NewFolder | Action::NewFile => {
                 !trash && self.now().problem.is_none()
             }
+            Action::Pin => !trash && self.pinnable().is_some(),
+            Action::Mount(_) => self.change.is_none(),
+            Action::Unmount(at) => {
+                self.change.is_none() && self.disks.get(at).is_some_and(|disk| disk.removable)
+            }
             Action::Restore | Action::Delete => trash && chosen > 0,
             Action::Empty => trash && !self.now().entries.is_empty(),
             Action::Stop => self.job.is_some(),
@@ -367,7 +460,7 @@ impl Browser {
         }
     }
 
-    fn act(&mut self, command: Action, requests: &mut Vec<Request>) {
+    pub fn act(&mut self, command: Action, requests: &mut Vec<Request>) {
         if !self.can(command) {
             return;
         }
@@ -412,6 +505,7 @@ impl Browser {
             Action::SelectAll => self.now_mut().select_all(),
             Action::Hidden => {
                 self.view.hidden = !self.view.hidden;
+                self.keep();
                 self.arrange();
             }
             Action::Filter => {
@@ -422,8 +516,50 @@ impl Browser {
                 };
                 self.arrange();
             }
-            Action::Grid => self.view.grid = !self.view.grid,
-            Action::Details => self.view.details = !self.view.details,
+            Action::Layout(layout) => {
+                self.view.layout = layout;
+                self.keep();
+                let (seen, total) = (self.list().h, self.total());
+                self.now_mut().scroll.by(0.0, seen, total);
+                self.show_current();
+            }
+            Action::Details => {
+                self.view.details = !self.view.details;
+                self.keep();
+            }
+            Action::Pin => {
+                if let Some(path) = self.pinnable() {
+                    match self.pins.iter().position(|pin| *pin == path) {
+                        Some(at) => drop(self.pins.remove(at)),
+                        None => self.pins.push(path),
+                    }
+                    self.keep();
+                }
+            }
+            Action::Unpin(at) => {
+                if at < self.pins.len() {
+                    self.pins.remove(at);
+                    self.keep();
+                }
+            }
+            Action::Mount(at) => {
+                if let Some(drive) = self.drives.get(at).cloned() {
+                    self.change_drive(&drive.device, &drive.name, true);
+                }
+            }
+            Action::Unmount(at) => {
+                if let Some(disk) = self.disks.get(at) {
+                    let (device, name, path) =
+                        (disk.device.clone(), disk.name.clone(), disk.path.clone());
+                    // Looking at it would keep it busy.
+                    if self.now().folder().is_some_and(|f| f.starts_with(&path))
+                        && let Ok(home) = home()
+                    {
+                        self.go(Location::Folder(home));
+                    }
+                    self.change_drive(&device, &name, false);
+                }
+            }
             Action::Sort(order) => {
                 self.view.backwards = self.view.order == order && !self.view.backwards;
                 self.view.order = order;
@@ -716,8 +852,8 @@ impl Browser {
             // Shift and Tab arrive as this too.
             Key::Left if self.focus.is_some() => self.next_focus(false),
             Key::Right if self.focus.is_some() => self.next_focus(true),
-            Key::Left if self.view.grid => self.step(-1, shift),
-            Key::Right if self.view.grid => self.step(1, shift),
+            Key::Left if !self.view.layout.is_list() => self.step(-1, shift),
+            Key::Right if !self.view.layout.is_list() => self.step(1, shift),
             Key::PageUp => self.step(-page, shift),
             Key::PageDown => self.step(page, shift),
             Key::Home => self.step(isize::MIN, shift),
@@ -815,6 +951,7 @@ impl Browser {
         let items: Vec<_> = commands
             .map(|(icon, text, command)| (*icon, (*text).to_owned(), *command))
             .collect();
+        self.offered = false;
         if !items.is_empty() {
             self.popup = Some(Popup::new(at, self.size, items));
         }
@@ -848,14 +985,13 @@ impl Browser {
                 } else {
                     "Pokaż ukryte"
                 };
-                let grid = if self.view.grid { "Lista" } else { "Siatka" };
                 let commands = [
                     (Icon::Check, "Zaznacz wszystko", Action::SelectAll),
                     (Icon::Eye, hidden, Action::Hidden),
-                    (Icon::Apps, grid, Action::Grid),
                     (Icon::Text, "Według nazwy", Action::Sort(Order::Name)),
                     (Icon::Clock, "Według daty", Action::Sort(Order::Changed)),
                     (Icon::Drive, "Według rozmiaru", Action::Sort(Order::Size)),
+                    (Icon::Document, "Według rodzaju", Action::Sort(Order::Kind)),
                     (Icon::Restart, "Odśwież", Action::Refresh),
                     (Icon::Trash, "Opróżnij Kosz", Action::Empty),
                 ];
@@ -872,9 +1008,40 @@ impl Browser {
                     self.go(Location::Folder(disk.path.clone()));
                 }
             }
+            Control::Pinned(at) => {
+                if let Some(path) = self.pins.get(at) {
+                    self.go(Location::Folder(path.clone()));
+                }
+            }
+            Control::Drive(at) => self.act(Action::Mount(at), requests),
+            Control::Layouts => self.offer_layouts(),
             Control::Do(command) => self.act(command, requests),
             Control::Entry(_) | Control::Ground => {}
         }
+    }
+
+    fn offer_layouts(&mut self) {
+        let at = self.place_of(Control::Layouts);
+        let items = Layout::ALL.map(|layout| {
+            let icon = if layout == self.view.layout {
+                Icon::Check
+            } else {
+                layout.icon()
+            };
+            (icon, layout.name(), Action::Layout(layout))
+        });
+        self.open_popup(at, &items);
+    }
+
+    /// The menu of something in the side bar.
+    fn side_context(&mut self, at: (f32, f32), control: Control) {
+        let command = match control {
+            Control::Pinned(at) => (Icon::Pin, "Odepnij", Action::Unpin(at)),
+            Control::Drive(at) => (Icon::Drive, "Zamontuj", Action::Mount(at)),
+            Control::Disk(at) => (Icon::Up, "Odmontuj", Action::Unmount(at)),
+            _ => return,
+        };
+        self.open_popup(at, &[command]);
     }
 
     fn context(&mut self, at: (f32, f32), entry: Option<usize>) {
@@ -884,12 +1051,14 @@ impl Browser {
             if path.is_some_and(|path| !tab.selected.contains(&path)) {
                 tab.select(entry, false, false);
             }
+            let pin = self.pin_word();
             let commands = [
                 (Icon::Forward, "Otwórz", Action::Open),
                 (Icon::Plus, "Otwórz w nowej karcie", Action::OpenTab),
                 (Icon::Cut, "Wytnij", Action::Cut),
                 (Icon::Copy, "Kopiuj", Action::Copy),
                 (Icon::Text, "Kopiuj ścieżkę", Action::CopyPath),
+                (Icon::Pin, pin, Action::Pin),
                 (Icon::Rename, "Zmień nazwę", Action::Rename),
                 (Icon::Trash, "Przenieś do Kosza", Action::Trash),
                 (Icon::Restart, "Przywróć", Action::Restore),
@@ -898,14 +1067,24 @@ impl Browser {
             self.open_popup(at, &commands);
         } else {
             self.now_mut().selected.clear();
+            let pin = self.pin_word();
             let commands = [
                 (Icon::NewFolder, "Nowy folder", Action::NewFolder),
                 (Icon::NewFile, "Nowy plik", Action::NewFile),
                 (Icon::Paste, "Wklej", Action::Paste),
                 (Icon::Check, "Zaznacz wszystko", Action::SelectAll),
+                (Icon::Pin, pin, Action::Pin),
                 (Icon::Trash, "Opróżnij Kosz", Action::Empty),
             ];
             self.open_popup(at, &commands);
+        }
+    }
+
+    fn pin_word(&self) -> &'static str {
+        if self.is_pinned() {
+            "Odepnij z paska"
+        } else {
+            "Przypnij do paska"
         }
     }
 
@@ -922,6 +1101,11 @@ impl Browser {
                 Answer::No => self.question = None,
                 Answer::Open => {}
             }
+            return;
+        }
+        // The pointer came to click, and the menu was faster.
+        if self.popup.is_some() && self.offered && self.near_layouts(at) {
+            self.offered = false;
             return;
         }
         if let Some(popup) = self.popup.take() {
@@ -951,11 +1135,16 @@ impl Browser {
             (Button::Main, Some(control)) => self.activate(control, requests),
             (Button::Menu, Some(Control::Entry(entry))) => self.context(at, Some(entry)),
             (Button::Menu, Some(Control::Ground)) => self.context(at, None),
+            (Button::Menu, Some(control)) => self.side_context(at, control),
             _ => {}
         }
     }
 
     fn press_scroll(&mut self, at: (f32, f32)) -> bool {
+        let (track, total) = (self.side_track(), self.side_total());
+        if self.side.press(at, track, total) {
+            return true;
+        }
         let (track, total) = (self.track(), self.total());
         self.now_mut().scroll.press(at, track, total)
     }
@@ -965,7 +1154,19 @@ impl Browser {
             return question.point(at, self.size);
         }
         if let (Some(popup), Some((x, y))) = (&mut self.popup, at) {
-            return popup.point(x, y);
+            let changed = popup.point(x, y);
+            if self.offered && !popup.has(x, y) && !self.near_layouts((x, y)) {
+                self.popup = None;
+                self.hover = self.at((x, y));
+                return true;
+            }
+            return changed;
+        }
+        let (track, total) = (self.side_track(), self.side_total());
+        if let Some((_, y)) = at
+            && self.side.drag(y, track, total)
+        {
+            return true;
         }
         let (track, total) = (self.track(), self.total());
         if let Some((_, y)) = at
@@ -974,7 +1175,19 @@ impl Browser {
             return true;
         }
         let hover = at.and_then(|at| self.at(at));
+        if hover != self.hover {
+            let rests = hover == Some(Control::Layouts) && self.question.is_none();
+            self.offer_at = rests.then(|| Instant::now() + REST);
+        }
         std::mem::replace(&mut self.hover, hover) != hover
+    }
+}
+
+impl Browser {
+    /// On the button for the layouts, or in the gap below it.
+    fn near_layouts(&self, (x, y): (f32, f32)) -> bool {
+        let spot = self.spots.iter().find(|spot| spot.0 == Control::Layouts);
+        spot.is_some_and(|(_, p)| Place::new(p.x, p.y, p.w, p.h + 6.0).has(x, y))
     }
 }
 
@@ -1001,13 +1214,18 @@ impl App for Browser {
             Input::Point(at) => return self.point(at),
             Input::Release => {
                 self.now_mut().scroll.release();
+                self.side.release();
                 return false;
             }
-            Input::Scroll { down, .. } => {
+            Input::Scroll { at, down } => {
                 if self.popup.is_some() || self.question.is_some() {
                     return false;
                 }
                 let step = if down { 114.0 } else { -114.0 };
+                let (side, all) = (self.side_place(), self.side_total());
+                if side.has(at.0, at.1) {
+                    return self.side.by(step, side.h, all);
+                }
                 let (seen, total) = (self.list().h, self.total());
                 return self.now_mut().scroll.by(step, seen, total);
             }
@@ -1017,7 +1235,10 @@ impl App for Browser {
                 button,
                 twice,
                 held,
-            } => self.press(at, (button, twice), held, requests),
+            } => {
+                self.offer_at = None;
+                self.press(at, (button, twice), held, requests);
+            }
             Input::Pasted(clip) => self.paste(clip),
         }
         self.look();
@@ -1031,11 +1252,12 @@ impl App for Browser {
     fn sources(&self) -> Vec<BorrowedFd<'_>> {
         let job = self.job.iter().map(Job::as_fd);
         let own = [self.watcher.as_fd(), self.thumbs.as_fd()];
-        own.into_iter().chain(job).collect()
+        let change = self.change.iter().filter_map(Change::source);
+        own.into_iter().chain(job).chain(change).collect()
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.read_at
+        [self.read_at, self.offer_at].into_iter().flatten().min()
     }
 
     fn wake(&mut self) -> bool {
@@ -1052,6 +1274,22 @@ impl App for Browser {
                 self.now_mut().select_paths(&outcome.made);
             }
             self.look();
+            changed = true;
+        }
+        if let Some(ended) = self.change.as_mut().and_then(Change::hear) {
+            self.change = None;
+            self.read();
+            match ended {
+                Ok(Some(location)) => self.go(location),
+                Ok(None) => {}
+                Err(problem) => self.message = Some(problem),
+            }
+            changed = true;
+        }
+        let now = Instant::now();
+        if self.offer_at.take_if(|at| *at <= now).is_some() && self.popup.is_none() {
+            self.offer_layouts();
+            self.offered = true;
             changed = true;
         }
         while let Ok(events) = self.watcher.read_events() {
