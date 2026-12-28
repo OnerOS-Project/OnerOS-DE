@@ -268,6 +268,7 @@ enum Switch {
     ThemeIcons,
     ThemeOwnIcons,
     LockOnSleep,
+    LockDesktops,
     Snapping,
     DesktopGrid,
     Muted,
@@ -785,7 +786,12 @@ impl Preferences {
                 );
                 let now = Row::Keys("Zablokuj teraz", &["Win", "L"]);
                 let sleep = Row::Switch("Zablokuj przed uśpieniem", "", Switch::LockOnSleep);
-                let mut rows = vec![after, sleep, now];
+                let desktops = Row::Switch(
+                    "Zmiana środowiska na ekranie blokady",
+                    "W prawym dolnym rogu. Po haśle kończy tę sesję.",
+                    Switch::LockDesktops,
+                );
+                let mut rows = vec![after, sleep, desktops, now];
                 if let Err(problem) = oneros_core::lock::command() {
                     rows.push(Row::Fact("Nie działa", problem));
                 }
@@ -1147,6 +1153,9 @@ impl Preferences {
             }
             Control::Switch(Switch::LockOnSleep) => {
                 self.appearance.lock_on_sleep = !self.appearance.lock_on_sleep;
+            }
+            Control::Switch(Switch::LockDesktops) => {
+                self.appearance.lock_desktops = !self.appearance.lock_desktops;
             }
             Control::Switch(Switch::Snapping) => {
                 self.appearance.snapping = !self.appearance.snapping;
@@ -1593,6 +1602,7 @@ impl Preferences {
                     Switch::ThemeIcons => self.appearance.theme_icons,
                     Switch::ThemeOwnIcons => self.appearance.theme_own_icons,
                     Switch::LockOnSleep => self.appearance.lock_on_sleep,
+                    Switch::LockDesktops => self.appearance.lock_desktops,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::DesktopGrid => self.appearance.desktop_grid,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, poll};
+use nix::unistd::Pid;
 use oneros_ui::{due, timeout};
 use oneros_x11::{Result, grab, lock_owner, read_key, set_class};
 use x11rb::connection::Connection as _;
@@ -20,6 +21,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::wire::{Input, Wire};
+use crate::{Role, leave};
 
 const GROUND: u32 = 0x0018_1818;
 /// An open menu holds the keyboard for a moment, and so does a shortcut.
@@ -44,6 +46,8 @@ struct Check {
     child: Child,
     /// Ends when the process does.
     output: ChildStdout,
+    /// Where to go if it succeeds. Empty for staying.
+    desktop: String,
 }
 
 struct Guard {
@@ -51,6 +55,9 @@ struct Guard {
     root: Window,
     cover: Window,
     preview: bool,
+    session: Option<Pid>,
+    /// The choice that came with the last password.
+    desktop: String,
     /// Anyone may open it. Never set again once it is off.
     saver: bool,
     /// Where the pointer was when the screensaver started.
@@ -125,7 +132,12 @@ fn report(tell: bool) {
     }
 }
 
-pub fn run(preview: bool, saver: bool, tell: bool) -> Result<()> {
+pub fn run(role: Role, tell: bool) -> Result<()> {
+    let Role {
+        preview,
+        saver,
+        session,
+    } = role;
     if !preview
         && !saver
         && let Some(problem) = oneros_core::lock::missing_service()
@@ -201,6 +213,8 @@ pub fn run(preview: bool, saver: bool, tell: bool) -> Result<()> {
         root,
         cover,
         preview,
+        session,
+        desktop: String::new(),
         saver,
         pointer: (pointer.root_x, pointer.root_y),
         awake: false,
@@ -213,6 +227,9 @@ pub fn run(preview: bool, saver: bool, tell: bool) -> Result<()> {
         give_up: None,
     };
     let result = guard.watch();
+    if result.is_ok() {
+        guard.leave();
+    }
     if let Some(face) = guard.face.take() {
         end(face.child);
     }
@@ -220,6 +237,22 @@ pub fn run(preview: bool, saver: bool, tell: bool) -> Result<()> {
 }
 
 impl Guard {
+    /// Go to the chosen desktop, if there is one. The cover is still there.
+    /// If that fails, this session stays.
+    fn leave(&self) {
+        let desktop = &self.desktop;
+        if desktop.is_empty() || self.awake {
+            return;
+        }
+        let Some(session) = self.session.filter(|_| !self.preview) else {
+            oneros_core::note!("oneros-lock: a preview does not change to {desktop}");
+            return;
+        };
+        if let Err(error) = leave::change_to(desktop, session) {
+            oneros_core::note!("oneros-lock: cannot change to {desktop}: {error}");
+        }
+    }
+
     /// Returns when the screen may be opened. The connection to the X server is
     /// the only thing whose failure ends this otherwise.
     fn watch(&mut self) -> Result<()> {
@@ -344,6 +377,9 @@ impl Guard {
         if self.saver {
             command.arg("--saver");
         }
+        if let Some(session) = self.session {
+            command.args(["--session", &session.to_string()]);
+        }
         let child = command
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
@@ -392,7 +428,9 @@ impl Guard {
         match face.wire.receive() {
             Ok(lines) => {
                 for line in lines {
-                    if let Some(password) = line.strip_prefix("check ") {
+                    if let Some(desktop) = line.strip_prefix("desktop ") {
+                        desktop.clone_into(&mut self.desktop);
+                    } else if let Some(password) = line.strip_prefix("check ") {
                         self.start_check(password);
                     }
                 }
@@ -410,6 +448,7 @@ impl Guard {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn();
+        let desktop = self.desktop.clone();
         let child = started.and_then(|mut child| {
             let input = child.stdin.take();
             let output = child.stdout.take();
@@ -418,7 +457,11 @@ impl Guard {
             };
             // Shorter than what a pipe holds, so this cannot block.
             input.write_all(password.as_bytes())?;
-            Ok(Check { child, output })
+            Ok(Check {
+                child,
+                output,
+                desktop,
+            })
         });
         match child {
             Ok(check) => {
@@ -446,6 +489,8 @@ impl Guard {
         self.give_up = None;
         // Everything but success is a refusal, also a crash.
         let right = check.child.wait().is_ok_and(|status| status.success());
+        // What came later belongs to no right password.
+        self.desktop = check.desktop;
         if !right {
             self.tell(Input::Refused);
         }

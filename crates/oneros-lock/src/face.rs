@@ -27,6 +27,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::view::{Deed, Facts, Layout, Request, View};
 use crate::wire::{Input, Wire};
+use crate::{Role, leave};
 
 /// Without input, the password goes away, and later the light.
 const REST: Duration = Duration::from_secs(60);
@@ -138,13 +139,18 @@ fn view(
     let least = backdrop.as_ref().map(|backdrop| backdrop.least_opacity);
     let settings = settings::appearance("oneros-lock", None);
     facts.saver = settings.saver;
+    if !settings.lock_desktops {
+        facts.desktops.clear();
+    }
     let look = Look::new(&settings, least);
     let stage = stage(conn, root, size);
     let view = View::new(settings.scale(), size, stage, look, backdrop, facts);
     Ok((view.ok_or("invalid screen size")?, stage))
 }
 
-pub fn run(cover: Window, preview: bool, saver: bool) -> Result<()> {
+pub fn run(cover: Window, role: Role) -> Result<()> {
+    let Role { preview, saver, .. } = role;
+    let leaves = preview || (role.session.is_some() && installed(leave::PROGRAM));
     // SAFETY: the guard starts us with one end of a socket pair as the standard
     // input, and nothing else in this process uses that.
     let stream = UnixStream::from(unsafe { OwnedFd::from_raw_fd(0) });
@@ -163,6 +169,7 @@ pub fn run(cover: Window, preview: bool, saver: bool) -> Result<()> {
             .into_iter()
             .map(|(short, name)| Layout { short, name })
             .collect(),
+        desktops: if leaves { lock::sessions() } else { Vec::new() },
         preview,
         saver: Saver::Clock,
     };
@@ -367,7 +374,9 @@ impl Face {
             None => return Ok(false),
             Some(Request::Redraw) => {}
             Some(Request::Check) => {
-                let sent = self.wire.send_password(self.view.password());
+                let sent = self
+                    .wire
+                    .send_password(self.view.password(), self.view.desktop());
                 sent.map_err(|_| "the guard does not listen")?;
             }
             Some(Request::Layout(at)) => {

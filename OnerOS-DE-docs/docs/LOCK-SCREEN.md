@@ -21,6 +21,7 @@
 | Screensaver | Black, with a dim clock that moves once a minute | Any key, a click or the pointer |
 
 - **Keyboard layout:** a button without a border at the lower left opens a list beside it, in the style of the quick actions.
+- **Another desktop environment:** off by default; "Zmiana środowiska na ekranie blokady" on the settings page "Blokada ekranu" (`lock-desktops = on`) adds a button at the lower right, beside the password. It opens a list of what is installed in `xsessions` and `wayland-sessions`. A running session cannot become another one, so after the right password this session ends, unsaved changes are lost, and the login screen offers the chosen desktop; there the password is needed once more. The card warns of the end. A wrong password changes nothing, and going back to the clock drops the choice.
 - **Sleep, switch user, power off:** the icon grows in the centre, and a question follows, with "Anuluj" on the left and the name of the action on the right. Esc cancels.
 - An action that the system does not offer is left out. Sleep and power off need `systemctl`, and switching the user needs LightDM (`dm-tool`). A preview shows all of them, without effect.
 - Colours, accent, Glass and wallpaper come from `appearance.conf`. At 800 by 600 and without effects everything stays usable. Text and icons on the accent are dark (D-015).
@@ -39,6 +40,7 @@ One program with two lasting roles, each in its own process, and a short-lived o
 
 The guard starts the check and unlocks only if it ends with success. If the face crashes, the screen stays covered. XSecureLock uses the same separation for this reason.
 
+- **The choice of a desktop** goes to the guard with each password, and only the guard acts on it, once the check has succeeded. It stores the choice through AccountsService (`busctl`, `SetXSession`, for the own user only), where LightDM and GDM look, then ends the session manager named by `--session`. If storing fails, nothing ends: the screen opens as usual and the log says why. SDDM and greetd do not read AccountsService. Tried: list, choice and hand-over in a preview, which stops there; the calls only against stand-ins. Not tried: a real change through a login screen.
 - They talk over an inherited socket pair, not over X11, where other programs could take part (D-024). Each line is one message, with a limit on its length. The guard never waits for the face: one that stops reading is started again.
 - A face that fails six times in a row is started again only by a key press.
 - The guard owns the selection `_ONEROS_LOCK` as long as it lives. A second one ends at once, and the panel holds reminders back; they come within a minute after unlocking.

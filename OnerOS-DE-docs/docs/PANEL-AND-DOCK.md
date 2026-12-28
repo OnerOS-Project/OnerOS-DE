@@ -199,6 +199,7 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     dock-hiding = never
     lock-after = 10
     lock-on-sleep = on
+    lock-desktops = off
     saver-after = 5
     saver = clock
 

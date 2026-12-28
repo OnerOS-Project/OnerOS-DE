@@ -174,6 +174,8 @@ pub struct Appearance {
     /// Minutes without input until the screen is locked. Zero for never.
     pub lock_after: u8,
     pub lock_on_sleep: bool,
+    /// Another desktop environment can be chosen on the lock screen.
+    pub lock_desktops: bool,
     /// Minutes without input until the screensaver starts. Zero for never.
     pub saver_after: u8,
     pub saver: Saver,
@@ -204,6 +206,7 @@ impl Default for Appearance {
             dock_everywhere: false,
             lock_after: 10,
             lock_on_sleep: true,
+            lock_desktops: false,
             saver_after: 5,
             saver: Saver::Clock,
         }
@@ -335,9 +338,9 @@ impl Appearance {
                         appearance.dock_hiding = hiding;
                     }
                 }
-                "lock-on-sleep" | "snapping" | "night-light" | "do-not-disturb" | "animations"
-                | "theme-icons" | "theme-own-icons" | "desktop-grid" | "panel-everywhere"
-                | "dock-everywhere" => {
+                "lock-on-sleep" | "lock-desktops" | "snapping" | "night-light"
+                | "do-not-disturb" | "animations" | "theme-icons" | "theme-own-icons"
+                | "desktop-grid" | "panel-everywhere" | "dock-everywhere" => {
                     let on = match value {
                         "on" => true,
                         "off" => false,
@@ -345,6 +348,7 @@ impl Appearance {
                     };
                     match key {
                         "lock-on-sleep" => appearance.lock_on_sleep = on,
+                        "lock-desktops" => appearance.lock_desktops = on,
                         "snapping" => appearance.snapping = on,
                         "desktop-grid" => appearance.desktop_grid = on,
                         "night-light" => appearance.night_light = on,
@@ -448,6 +452,7 @@ impl Appearance {
         ];
         for (name, on) in [
             ("lock-on-sleep", self.lock_on_sleep),
+            ("lock-desktops", self.lock_desktops),
             ("snapping", self.snapping),
             ("desktop-grid", self.desktop_grid),
             ("night-light", self.night_light),
@@ -604,6 +609,7 @@ mod tests {
         look.snapping = false;
         look.desktop_grid = false;
         look.lock_on_sleep = false;
+        look.lock_desktops = true;
         look.saver_after = 30;
         look.saver = Saver::Programs;
         look.night_light = true;

@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-nix = { workspace = true, features = ["poll", "process", "resource", "user"] }
+nix = { workspace = true, features = ["poll", "process", "resource", "signal", "user"] }
 # PAM, see D-032. Links against libpam.
 nonstick = "0.1.2"
 oneros-core.workspace = true

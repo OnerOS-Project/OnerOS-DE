@@ -29,11 +29,7 @@ Tested on x86_64 in nested X11 sessions only.
 
 ## Next steps
 
-Asked for on 2026-12-28 and still to do:
-
-- **Lock screen:** another desktop environment can be chosen in the lower right corner, off by default.
-
-Everything else has a first version. What was not tried yet is named in the documents of each part: real monitors, real drives, the real polkit and real sleep among others.
+Everything asked for up to 2026-12-28 has a first version. What was not tried yet is named in the documents of each part: real monitors, real drives, the real polkit and real sleep among others.
 
 ## P0 — Foundation requirements
 

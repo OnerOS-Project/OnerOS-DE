@@ -167,9 +167,15 @@ fn locked() -> bool {
 
 fn lock_screen() -> Result<(), Error> {
     let words = lock::command()?;
+    // Our own number is not in our environment.
+    let session = (!lock::is_nested())
+        .then(|| ["--session".to_owned(), std::process::id().to_string()])
+        .into_iter()
+        .flatten();
     let mut command = Command::new(&words[0]);
     command
         .args(&words[1..])
+        .args(session)
         .arg("--tell")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

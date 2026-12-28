@@ -115,8 +115,13 @@ impl Wire {
         }
     }
 
-    /// Ask for a check. Passwords cannot contain line breaks.
-    pub fn send_password(&mut self, password: &str) -> Result<(), Broken> {
+    /// Ask for a check, and for another desktop environment after it. Neither
+    /// can contain line breaks.
+    pub fn send_password(&mut self, password: &str, desktop: &str) -> Result<(), Broken> {
+        let choice = format!("desktop {desktop}\n");
+        self.stream
+            .write_all(choice.as_bytes())
+            .map_err(|_| Broken)?;
         let mut line = Zeroizing::new(String::with_capacity(MAX_LINE));
         line.push_str("check ");
         line.push_str(password);
@@ -176,8 +181,10 @@ mod tests {
         let lines = b.receive().unwrap();
         let read: Vec<_> = lines.iter().filter_map(|line| Input::read(line)).collect();
         assert_eq!(read, sent);
-        b.send_password("zażółć gęślą ").unwrap();
-        assert_eq!(*a.receive().unwrap()[0], "check zażółć gęślą ");
+        b.send_password("zażółć gęślą ", "mate").unwrap();
+        let lines = a.receive().unwrap();
+        assert_eq!(*lines[0], "desktop mate");
+        assert_eq!(*lines[1], "check zażółć gęślą ");
         drop(b);
         assert!(a.receive().is_err());
     }

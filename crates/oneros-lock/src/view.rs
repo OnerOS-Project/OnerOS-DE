@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use oneros_core::appearance::Saver;
+use oneros_core::lock::Session;
 use oneros_draw::{Backdrop, Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed};
 use oneros_ui::look::{SOFT, TEXT};
@@ -73,6 +74,8 @@ pub struct Facts {
     pub user: String,
     pub deeds: Vec<Deed>,
     pub layouts: Vec<Layout>,
+    /// Other desktop environments that can be chosen.
+    pub desktops: Vec<Session>,
     /// The password is known to everyone, and actions do nothing.
     pub preview: bool,
     pub saver: Saver,
@@ -99,6 +102,13 @@ enum Screen {
     Saver,
 }
 
+/// What opens above a lower corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    Layouts,
+    Desktops,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Control {
     Reveal,
@@ -106,8 +116,17 @@ enum Control {
     Deed(Deed),
     Layouts,
     Layout(usize),
+    Desktops,
+    /// `None` is the one that is locked.
+    Desktop(Option<usize>),
     Cancel,
     Agree,
+}
+
+/// What stands before the name in a list.
+enum Mark {
+    Text(String),
+    Icon(Icon),
 }
 
 pub struct View {
@@ -126,7 +145,9 @@ pub struct View {
     wrong: bool,
     pub caps: bool,
     pub layout: usize,
-    list_open: bool,
+    /// Where to go after the right password.
+    desktop: Option<usize>,
+    list_open: Option<List>,
     hover: Option<Control>,
     focus: Option<Control>,
     time: String,
@@ -160,6 +181,11 @@ impl View {
         };
         painter.fill(0.0, 0.0, whole.0, whole.1, veil);
         painter.keep_as_base();
+        // As many as fit above the corner. Few people have more than one.
+        let mut facts = facts;
+        let room = stage.h / scale - 2.0 * MARGIN - CORNER - 12.0 - 54.0;
+        let fits = ((room / LAYOUTS.1) as usize).saturating_sub(1);
+        facts.desktops.truncate(fits);
         Some(Self {
             painter,
             backdrop,
@@ -180,7 +206,8 @@ impl View {
             wrong: false,
             caps: false,
             layout: 0,
-            list_open: false,
+            desktop: None,
+            list_open: None,
             hover: None,
             focus: None,
             time: String::new(),
@@ -197,6 +224,15 @@ impl View {
 
     pub fn password(&self) -> &str {
         &self.password
+    }
+
+    /// What was chosen to go to, or nothing.
+    pub fn desktop(&self) -> &str {
+        self.other().map_or("", |session| &session.id)
+    }
+
+    fn other(&self) -> Option<&Session> {
+        self.facts.desktops.get(self.desktop?)
     }
 
     pub fn set_time(&mut self, time: String, date: String, minute: u32) {
@@ -226,7 +262,11 @@ impl View {
     fn turn(&mut self, screen: Screen) {
         self.screen = screen;
         self.whole = true;
-        self.list_open = false;
+        self.list_open = None;
+        if matches!(self.screen, Screen::Clock | Screen::Saver) {
+            // The next person at the keyboard should not be surprised.
+            self.desktop = None;
+        }
         (self.hover, self.focus) = (None, None);
     }
 
@@ -283,10 +323,33 @@ impl View {
         self.stage.y + self.stage.h - MARGIN - CORNER
     }
 
-    fn list(&self) -> Place {
-        let height = 48.0 + self.facts.layouts.len() as f32 * LAYOUTS.1 + 6.0;
+    fn list(&self, list: List) -> Place {
+        let (count, x) = match list {
+            List::Layouts => (self.facts.layouts.len(), MARGIN),
+            List::Desktops => (
+                self.facts.desktops.len() + 1,
+                self.stage.w - MARGIN - LAYOUTS.0,
+            ),
+        };
+        let height = 48.0 + count as f32 * LAYOUTS.1 + 6.0;
         let y = self.corner() - 12.0 - height;
-        Place::new(self.stage.x + MARGIN, y, LAYOUTS.0, height)
+        Place::new(self.stage.x + x, y, LAYOUTS.0, height)
+    }
+
+    /// The button for the desktops, which is only there if there is a choice.
+    fn desktops(&self) -> Option<Place> {
+        if self.facts.desktops.is_empty() || self.screen != Screen::Password {
+            return None;
+        }
+        let letters = self.desktop_name(self.desktop).chars().count();
+        let width = (60.0 + 7.6 * letters as f32).min(LAYOUTS.0);
+        let x = self.stage.x + self.stage.w - MARGIN - width;
+        Some(Place::new(x, self.corner(), width, CORNER))
+    }
+
+    fn desktop_name(&self, at: Option<usize>) -> &str {
+        let session = at.and_then(|at| self.facts.desktops.get(at));
+        session.map_or("OnerOS", |session| &session.name)
     }
 
     /// Everything that can be used, in the order of the keyboard. What lies
@@ -307,12 +370,19 @@ impl View {
             }
             Screen::Password => {}
         }
-        if self.list_open {
-            let Place { x, y, w, .. } = self.list();
-            for at in 0..self.facts.layouts.len() {
+        if let Some(open) = self.list_open {
+            let Place { x, y, w, .. } = self.list(open);
+            let entries: Vec<Control> = match open {
+                List::Layouts => (0..self.facts.layouts.len()).map(Control::Layout).collect(),
+                List::Desktops => std::iter::once(None)
+                    .chain((0..self.facts.desktops.len()).map(Some))
+                    .map(Control::Desktop)
+                    .collect(),
+            };
+            for (at, control) in entries.into_iter().enumerate() {
                 let y = y + 48.0 + at as f32 * LAYOUTS.1;
                 let place = Place::new(x + 14.0, y, w - 28.0, LAYOUTS.1 - 8.0);
-                list.push((Control::Layout(at), place));
+                list.push((control, place));
             }
         }
         if self.screen == Screen::Password {
@@ -339,6 +409,9 @@ impl View {
             let width = 60.0 + 7.4 * layout.name.chars().count() as f32;
             let place = Place::new(self.stage.x + MARGIN, self.corner(), width, CORNER);
             list.push((Control::Layouts, place));
+        }
+        if let Some(place) = self.desktops() {
+            list.push((Control::Desktops, place));
         }
         list
     }
@@ -373,7 +446,7 @@ impl View {
         self.focus = None;
         match self.at(x, y) {
             Some(control) => self.activate(control),
-            None if std::mem::take(&mut self.list_open) => Some(Request::Redraw),
+            None if self.list_open.take().is_some() => Some(Request::Redraw),
             None if matches!(self.screen, Screen::Clock | Screen::Saver) => {
                 self.turn(Screen::Password);
                 Some(Request::Redraw)
@@ -387,9 +460,15 @@ impl View {
             Control::Reveal => self.reveal = !self.reveal,
             Control::Submit => return self.submit(),
             Control::Deed(deed) => self.turn(Screen::Question(deed, false)),
-            Control::Layouts => self.list_open = !self.list_open,
+            Control::Layouts => self.toggle(List::Layouts),
+            Control::Desktops => self.toggle(List::Desktops),
+            Control::Desktop(at) => {
+                self.desktop = at;
+                self.list_open = None;
+                self.focus = None;
+            }
             Control::Layout(at) => {
-                self.list_open = false;
+                self.list_open = None;
                 return Some(Request::Layout(at));
             }
             Control::Cancel => self.turn(Screen::Password),
@@ -407,6 +486,10 @@ impl View {
             }
         }
         Some(Request::Redraw)
+    }
+
+    fn toggle(&mut self, list: List) {
+        self.list_open = (self.list_open != Some(list)).then_some(list);
     }
 
     fn submit(&mut self) -> Option<Request> {
@@ -450,8 +533,8 @@ impl View {
         match (key, self.focus) {
             (Key::Enter | Key::Character(' '), Some(control)) => return self.activate(control),
             (Key::Enter, None) => return self.submit(),
-            (Key::Escape, _) if self.list_open || self.focus.is_some() => {
-                self.list_open = false;
+            (Key::Escape, _) if self.list_open.is_some() || self.focus.is_some() => {
+                self.list_open = None;
                 self.focus = None;
             }
             (Key::Escape, _) if !self.checking => {
@@ -662,6 +745,11 @@ impl View {
             ("Sprawdzam…", SOFT)
         } else if self.caps {
             ("Caps Lock jest włączony", WARNING)
+        } else if self.desktop.is_some() {
+            (
+                "Ta sesja się zakończy, niezapisane zmiany przepadną",
+                WARNING,
+            )
         } else {
             ("Enter odblokowuje, Esc wraca do zegara", look.muted)
         };
@@ -735,7 +823,10 @@ impl View {
         let look = self.look;
         let middle = self.corner() + CORNER / 2.0;
         if let Some(percent) = self.battery {
-            let right = self.stage.x + self.stage.w - MARGIN;
+            let right = match self.desktops() {
+                Some(place) => place.x - 8.0,
+                None => self.stage.x + self.stage.w - MARGIN,
+            };
             let painter = &mut self.painter;
             let text = format!("{percent}%");
             painter.icon(Icon::Battery, right - 66.0, middle - 9.0, 18.0, TEXT);
@@ -744,34 +835,61 @@ impl View {
         if matches!(self.screen, Screen::Question(..)) {
             return;
         }
-        if self.list_open {
-            let list = self.list();
+        if let Some(open) = self.list_open {
+            let title = match open {
+                List::Layouts => "Układ klawiatury",
+                List::Desktops => "Środowisko po odblokowaniu",
+            };
+            let list = self.list(open);
             self.surface(list, 14.0);
             let (x, y) = (list.x + 18.0, list.y + 26.0);
-            self.painter
-                .text(fonts, "Układ klawiatury", x, y, STRONG, TEXT);
+            self.painter.text(fonts, title, x, y, STRONG, TEXT);
         }
         for (control, place) in self.controls() {
             let Place { x, y, w, h } = place;
             let (touch, middle) = (self.touch(control), y + h / 2.0);
-            let painter = &mut self.painter;
             let ring = if touch.focus { TEXT.into() } else { look.line };
-            match control {
-                Control::Layouts => {
+            let entry = match control {
+                Control::Layout(at) => {
+                    let layout = &self.facts.layouts[at];
+                    let mark = Mark::Text(layout.short.clone());
+                    Some((mark, layout.name.clone(), at == self.layout))
+                }
+                Control::Desktop(at) => {
+                    let mark = Mark::Icon(Icon::Monitors);
+                    let name = self.desktop_name(at).to_owned();
+                    Some((mark, name, at == self.desktop))
+                }
+                _ => None,
+            };
+            let button = match control {
+                Control::Layouts => Some((
+                    Icon::Keyboard,
+                    self.facts.layouts[self.layout].name.clone(),
+                    self.list_open == Some(List::Layouts),
+                )),
+                Control::Desktops => Some((
+                    Icon::Monitors,
+                    self.desktop_name(self.desktop).to_owned(),
+                    self.list_open == Some(List::Desktops),
+                )),
+                _ => None,
+            };
+            let painter = &mut self.painter;
+            match (button, entry) {
+                (Some((icon, name, open)), _) => {
                     // No border, unlike the other buttons.
-                    if touch.hover || self.list_open {
+                    if touch.hover || open {
                         painter.rounded(x, y, w, h, 9.0, look.raised);
                     }
                     if touch.focus {
                         painter.outline(x, y, w, h, 9.0, ring);
                     }
-                    let name = &self.facts.layouts[self.layout].name;
-                    painter.icon(Icon::Keyboard, x + 14.0, middle - 9.0, 18.0, TEXT);
-                    painter.text(fonts, name, x + 42.0, middle, NORMAL, TEXT);
+                    painter.icon(icon, x + 14.0, middle - 9.0, 18.0, TEXT);
+                    let room = w - 50.0;
+                    painter.text_within(fonts, &name, x + 42.0, middle, NORMAL, TEXT, room);
                 }
-                Control::Layout(at) => {
-                    let current = at == self.layout;
-                    let layout = &self.facts.layouts[at];
+                (_, Some((mark, name, current))) => {
                     painter.rounded(x, y, w, h, 9.0, look.raised);
                     let ring = if current { look.accent.into() } else { ring };
                     painter.outline(x, y, w, h, 9.0, ring);
@@ -784,9 +902,16 @@ impl View {
                         (look.line, TEXT)
                     };
                     painter.rounded(x + 9.0, middle - 17.0, 34.0, 34.0, 8.0, back);
-                    painter.centered(fonts, &layout.short, x + 26.0, middle, STRONG, color);
+                    match mark {
+                        Mark::Text(text) => {
+                            painter.centered(fonts, &text, x + 26.0, middle, STRONG, color);
+                        }
+                        Mark::Icon(icon) => {
+                            painter.icon(icon, x + 17.0, middle - 9.0, 18.0, color);
+                        }
+                    }
                     let room = w - 100.0;
-                    painter.text_within(fonts, &layout.name, x + 56.0, middle, NORMAL, TEXT, room);
+                    painter.text_within(fonts, &name, x + 56.0, middle, NORMAL, TEXT, room);
                     if current {
                         painter.icon(Icon::Check, x + w - 30.0, middle - 8.0, 16.0, look.accent);
                     }
@@ -811,14 +936,30 @@ mod tests {
             user: "Użytkownik".to_owned(),
             deeds: Deed::ALL.to_vec(),
             layouts: vec![layout("PL", "Polski"), layout("EN", "Angielski (USA)")],
+            desktops: Vec::new(),
             preview: false,
             saver: Saver::Clock,
         };
+        show(size, facts)
+    }
+
+    fn show(size: (u32, u32), facts: Facts) -> View {
         let stage = Place::new(0.0, 0.0, size.0 as f32, size.1 as f32);
         let look = Look::new(&Appearance::default(), None);
         let mut view = View::new(1.0, size, stage, look, None, facts).unwrap();
         view.set_time("20:45".to_owned(), "poniedziałek, 28 grudnia".to_owned(), 7);
         view
+    }
+
+    fn with_desktops(size: (u32, u32), count: usize) -> View {
+        let desktop = |at: usize| Session {
+            id: format!("d{at}"),
+            name: format!("Środowisko {at}"),
+            wayland: false,
+        };
+        let mut facts = view(size).facts;
+        facts.desktops = (0..count).map(desktop).collect();
+        show(size, facts)
     }
 
     fn type_text(view: &mut View, text: &str) {
@@ -841,14 +982,15 @@ mod tests {
     fn everything_fits_on_small_screens() {
         let mut fonts = Fonts::default();
         for size in [(800, 600), (1280, 800), (1920, 1080)] {
-            let mut view = view(size);
+            let mut view = with_desktops(size, 30);
             let open = |view: &mut View| {
                 view.turn(Screen::Password);
-                view.list_open = true;
+                view.list_open = Some(List::Layouts);
             };
             for step in [
                 (|_: &mut View| {}) as fn(&mut View),
                 open,
+                |view| view.list_open = Some(List::Desktops),
                 |view| view.turn(Screen::Question(Deed::SwitchUser, true)),
                 |view| view.turn(Screen::Saver),
             ] {
@@ -949,11 +1091,34 @@ mod tests {
         assert_eq!(seen[5..], [Some(Control::Layouts), None]);
         view.key(Key::Left);
         view.key(Key::Enter);
-        assert!(view.list_open);
+        assert_eq!(view.list_open, Some(List::Layouts));
         assert_eq!(
             click(&mut view, Control::Layout(1)),
             Some(Request::Layout(1))
         );
-        assert!(!view.list_open);
+        assert_eq!(view.list_open, None);
+    }
+
+    #[test]
+    fn another_desktop_is_chosen_for_one_attempt() {
+        let mut view = with_desktops((1280, 800), 2);
+        assert!(view.desktops().is_none(), "not beside the clock");
+        view.key(Key::Enter);
+        assert_eq!(view.desktop(), "");
+        click(&mut view, Control::Desktops);
+        click(&mut view, Control::Desktop(Some(1)));
+        assert_eq!((view.desktop(), view.list_open), ("d1", None));
+        type_text(&mut view, "źle");
+        assert_eq!(view.key(Key::Enter), Some(Request::Check));
+        view.refuse();
+        assert_eq!(view.desktop(), "d1", "a slip of the finger");
+        click(&mut view, Control::Desktops);
+        click(&mut view, Control::Desktop(None));
+        assert_eq!(view.desktop(), "");
+        view.desktop = Some(0);
+        assert!(view.rest());
+        assert_eq!(view.desktop(), "", "whoever comes next");
+        let view = self::view((1280, 800));
+        assert!(view.controls().iter().all(|c| c.0 != Control::Desktops));
     }
 }
