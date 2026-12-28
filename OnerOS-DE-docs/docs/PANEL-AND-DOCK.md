@@ -55,10 +55,12 @@ No state relies on colour alone.
 
 ## Start menu
 
-Opens above the dock from the four dots: a field that filters the applications while typing, the list of applications and a bottom bar.
+Opens above the dock from the four dots, 420 wide: a field that filters the applications while typing, a row of categories, the list of applications and a bottom bar.
+
+- **Categories:** All, Internet, Office, Graphics, Multimedia, Games, Tools and System, but only those that have an application. The row scrolls with the wheel or the arrows at its ends; the left and right keys and Tab go through it. A second click on the chosen one returns to All. An application can be in several. If the text only matches in other categories, a row offers the whole list.
 
 - **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
-- The right end has lock, log out and power off.
+- **Account and power:** two buttons at the right end open a small list above them: lock, switch user, log out, and suspend, restart, power off. Everything but locking asks first, with a larger icon, the number of open windows, Cancel and the name of the action. The rest of the menu is dimmed meanwhile. Esc, a click beside it or on the same button goes back.
 - The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
 - The field is for applications only and says so ("Znajdź aplikacje"). While it holds a text, a last row, "Szukaj wszędzie", takes that text to the search.
 
@@ -92,7 +94,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
 | Search | All four scopes, preview with the first lines of text files, `xdg-open` for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
-| Start menu | Typing, arrow keys, wheel, scroll bar, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
+| Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, log out, suspend, restart and power off with a question | Lock and switch user, which need the lock screen (D-031), pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
@@ -119,7 +121,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Personalization** offers the accent, the size of the window frames, the style, the amount of Glass, the fit and the supplied wallpapers. A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
 
-**Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session there is no button.
+**Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
 
 **Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of dock and menus are cut off with the SHAPE extension, so whatever lies behind shows there.
 

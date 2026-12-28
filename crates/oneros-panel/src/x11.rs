@@ -36,6 +36,7 @@ use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
+use crate::leave::Abilities;
 use crate::look::Look;
 use crate::menu::{self, Action, Key, Menu};
 use crate::overview::Overview;
@@ -1195,7 +1196,13 @@ impl Shell {
             bottom.saturating_sub(top) as f32 / self.scale,
         );
         let log_out = self.session.is_some();
-        let Some(menu) = Menu::new(self.scale, available, &self.apps.list, log_out) else {
+        let abilities = Abilities {
+            power: log_out && !is_nested(),
+            log_out,
+            windows: self.tasks.len(),
+        };
+        let (fonts, apps) = (&mut self.fonts, &self.apps.list);
+        let Some(menu) = Menu::new(fonts, self.scale, available, apps, abilities) else {
             return Ok(());
         };
         let size = whole(menu.picture());

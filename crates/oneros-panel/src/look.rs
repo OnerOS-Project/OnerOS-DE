@@ -19,6 +19,8 @@ pub struct Look {
     pub sheet: Ink,
     /// Where nothing may show through.
     pub solid: Rgb,
+    /// Something that lies on a menu.
+    pub raised: Ink,
     pub field: Ink,
     pub highlight: Ink,
     pub line: Ink,
@@ -33,6 +35,7 @@ impl Look {
             alpha,
         };
         let solid = Rgb::new(0x1c, 0x1e, 0x24);
+        let raised = Rgb::new(0x2a, 0x2d, 0x36).into();
         match (appearance.style, least_opacity) {
             (Style::Glass, Some(least)) => {
                 let tint = Ink {
@@ -45,6 +48,7 @@ impl Look {
                     bar: tint,
                     sheet: tint,
                     solid,
+                    raised,
                     field: white(GLASS_RAISED as f32),
                     highlight: white(0.14),
                     line: white(0.26),
@@ -56,6 +60,7 @@ impl Look {
                 bar: Rgb::new(0x15, 0x17, 0x1c).into(),
                 sheet: solid.into(),
                 solid,
+                raised,
                 field: solid.into(),
                 highlight: Rgb::new(0x2a, 0x2d, 0x36).into(),
                 line: Rgb::new(0x3a, 0x3e, 0x49).into(),

@@ -126,10 +126,11 @@ def self_test(proc, children, how):
 
     nested.t_pointer("click", *launcher)
     place = wait_for(menu)
-    corner = (place["x"] + place["width"] - 30, place["y"] + place["height"] - 28)
+    right, bottom = place["x"] + place["width"], place["y"] + place["height"]
     if how == "start":
-        nested.t_pointer("click", *corner)
-        nested.t_pointer("click", *corner)
+        # The account button, "Wyloguj" in its list, and the same as the answer.
+        for x, y in ((72, 22), (60, 82), (50, 90)):
+            nested.t_pointer("click", right - x, bottom - y)
     else:
         def desktop_menu():
             return next((w for w in windows("oneros-panel") if w["width"] == 250), None)

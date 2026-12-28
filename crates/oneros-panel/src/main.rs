@@ -6,12 +6,14 @@
 
 mod apps;
 mod capture;
+mod categories;
 mod clock;
 mod context;
 mod desktop;
 mod dock;
 mod files;
 mod finder;
+mod leave;
 mod look;
 mod menu;
 mod overview;

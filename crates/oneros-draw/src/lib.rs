@@ -199,6 +199,29 @@ impl Painter {
         }
     }
 
+    /// Let the background come through more and more, up to an edge of this area:
+    /// the right one, or else the left.
+    pub fn fade(&mut self, x: f32, y: f32, width: f32, height: f32, right: bool) {
+        let (columns, rows) = (self.pixmap.width() as usize, self.pixmap.height() as usize);
+        let pixel = |v: f32, end: usize| ((v * self.scale).round().max(0.0) as usize).min(end);
+        let (from, to) = (pixel(x, columns), pixel(x + width, columns));
+        let length = (to - from).max(1) as u32;
+        for row in pixel(y, rows)..pixel(y + height, rows) {
+            for column in from..to {
+                let part = 4 * (row * columns + column)..4 * (row * columns + column + 1);
+                let passed = (column - from) as u32 + 1;
+                let near = if right { passed } else { length + 1 - passed };
+                // The half at the edge is background alone.
+                let share = (near * 2 * 256 / length).min(256);
+                let base = &self.base.data()[part.clone()];
+                for (value, base) in self.pixmap.data_mut()[part].iter_mut().zip(base) {
+                    let mixed = u32::from(*value) * (256 - share) + u32::from(*base) * share;
+                    *value = (mixed / 256) as u8;
+                }
+            }
+        }
+    }
+
     /// Cover everything with a picture of the same size in device pixels.
     pub fn replace(&mut self, picture: &Pixmap) {
         if picture.data().len() == self.pixmap.data().len() {

@@ -1,24 +1,37 @@
-//! The start menu: filter, applications, quick launch and log out.
+//! The start menu: filter, categories, applications, quick launch, account and
+//! power.
 
-use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
+use oneros_core::color::Rgb;
+use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps, MAX_PINS};
+use crate::categories::{self, Strip};
 use crate::files::Kind;
-use crate::look::{Look, SOFT, TEXT};
+use crate::leave::{Abilities, Group, Leave, Reply};
+use crate::look::{Look, TEXT};
 use crate::system::Power;
 
-const PADDING: f32 = 12.0;
-const FIELD: f32 = 40.0;
-const LIST: f32 = PADDING + FIELD + 8.0;
-const ROW: f32 = 44.0;
-const BAR: f32 = 56.0;
+const PADDING: f32 = 6.0;
+const WIDTH: f32 = 420.0;
+const FIELD: f32 = 44.0;
+const LIST: f32 = FIELD + categories::HEIGHT + PADDING;
+const ROW: f32 = 48.0;
+const TILE: f32 = 36.0;
+const BAR: f32 = 46.0;
+/// Quick launch, and the buttons at the right.
 const BUTTON: (f32, f32) = (40.0, 44.0);
-pub const RADIUS: f32 = 12.0;
+const SIDE: f32 = 44.0;
+pub const RADIUS: f32 = 14.0;
 /// Width of the scroll bar, and the least length of its handle.
 const SCROLLBAR: (f32, f32) = (4.0, 28.0);
 const MAX_QUERY: usize = 100;
-const SMALL_TEXT: TextStyle = TextStyle::normal(11.0);
+const NAME: TextStyle = TextStyle::medium(14.0);
+const COMMENT: TextStyle = TextStyle::normal(12.0);
+const VEIL: Ink = Ink {
+    color: Rgb::new(0x0c, 0x0e, 0x12),
+    alpha: 0.55,
+};
 
 /// What a click or a key asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,19 +90,26 @@ pub enum Key {
     Character(char),
 }
 
+/// A row after the applications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Extra {
+    /// Leave the category, which has no match.
+    AllCategories,
+    /// Look for the text everywhere.
+    Everywhere,
+}
+
 /// What is below the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spot {
+    Category(categories::Spot),
     /// Position in the list of matches.
     Row(usize),
-    /// The row after them, which looks for the text everywhere.
-    Everywhere,
+    Extra(Extra),
     Pin(usize),
     Quick(usize),
     Scrollbar,
-    LogOut,
-    Confirm,
-    Cancel,
+    Leave(Group),
 }
 
 pub struct Menu {
@@ -98,25 +118,36 @@ pub struct Menu {
     width: f32,
     height: f32,
     query: String,
+    strip: Strip,
+    /// Whether the wheel turns above the categories.
+    over_strip: bool,
     /// Indices of the applications that match.
     matches: Vec<usize>,
+    /// Matches in other categories, if there are none in this one.
+    elsewhere: usize,
     selected: usize,
     /// First visible position.
     first: usize,
     hover: Option<Spot>,
     /// Where the pointer holds the handle of the scroll bar, from its top.
     holding: Option<f32>,
-    can_log_out: bool,
-    confirming: bool,
+    abilities: Abilities,
+    leave: Option<Leave>,
 }
 
 impl Menu {
     /// `available` is the logical space for the menu.
-    pub fn new(scale: f32, available: (f32, f32), apps: &[App], can_log_out: bool) -> Option<Self> {
-        let width = available.0.min(380.0);
+    pub fn new(
+        fonts: &mut Fonts,
+        scale: f32,
+        available: (f32, f32),
+        apps: &[App],
+        abilities: Abilities,
+    ) -> Option<Self> {
+        let width = available.0.min(WIDTH);
         // Only whole rows.
-        let space = available.1.min(560.0) - LIST - BAR;
-        let height = LIST + (space / ROW).floor().max(1.0) * ROW + BAR;
+        let space = available.1.min(536.0) - LIST - PADDING - BAR;
+        let height = LIST + (space / ROW).floor().max(1.0) * ROW + PADDING + BAR;
         let size = |v: f32| (v * scale).round().max(0.0) as u32;
         Some(Self {
             painter: Painter::new(scale, (size(width), size(height)))?,
@@ -124,13 +155,16 @@ impl Menu {
             width,
             height,
             query: String::new(),
+            strip: Strip::new(fonts, scale, width, apps.iter().map(|app| &app.entry)),
+            over_strip: false,
             matches: (0..apps.len()).collect(),
+            elsewhere: 0,
             selected: 0,
             first: 0,
             hover: None,
             holding: None,
-            can_log_out,
-            confirming: false,
+            abilities,
+            leave: None,
         })
     }
 
@@ -142,39 +176,47 @@ impl Menu {
         &self.query
     }
 
-    /// Rows in all: the matches, and one to look everywhere for a text.
+    fn extras(&self) -> impl Iterator<Item = Extra> {
+        let all = (self.elsewhere > 0).then_some(Extra::AllCategories);
+        let everywhere = (!self.query.trim().is_empty()).then_some(Extra::Everywhere);
+        all.into_iter().chain(everywhere)
+    }
+
+    /// Rows in all: the matches and what comes after them.
     fn count(&self) -> usize {
-        self.matches.len() + usize::from(!self.query.trim().is_empty())
+        self.matches.len() + self.extras().count()
+    }
+
+    fn extra_at(&self, row: usize) -> Option<Extra> {
+        self.extras().nth(row.checked_sub(self.matches.len())?)
     }
 
     fn rows(&self) -> usize {
-        ((self.height - LIST - BAR) / ROW).round() as usize
+        ((self.height - LIST - PADDING - BAR) / ROW).round() as usize
     }
 
-    /// The buttons of the question before logging out, from left to right.
-    fn answers(&self) -> [(Spot, f32, &'static str); 2] {
-        let right = self.width - PADDING;
-        [
-            (Spot::Cancel, right - 184.0, "Anuluj"),
-            (Spot::Confirm, right - 88.0, "Wyloguj"),
-        ]
+    fn logical(&self, x: i16, y: i16) -> (f32, f32) {
+        (f32::from(x) / self.scale, f32::from(y) / self.scale)
     }
 
     fn spot(&self, x: i16, y: i16, pins: usize) -> Option<Spot> {
-        let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
-        if x >= self.width - PADDING
+        let (x, y) = self.logical(x, y);
+        if (0.0..PADDING).contains(&(self.width - x))
             && (LIST..self.height - BAR).contains(&y)
             && self.handle().is_some()
         {
             return Some(Spot::Scrollbar);
         }
+        if let Some(spot) = self.strip.spot(x, y - FIELD) {
+            return Some(Spot::Category(spot));
+        }
         if !(PADDING..self.width - PADDING).contains(&x) {
             return None;
         }
-        if (LIST..self.height - BAR).contains(&y) {
+        if (LIST..LIST + self.rows() as f32 * ROW).contains(&y) {
             let row = self.first + ((y - LIST) / ROW) as usize;
-            if row == self.matches.len() && row < self.count() {
-                return Some(Spot::Everywhere);
+            if let Some(extra) = self.extra_at(row) {
+                return Some(Spot::Extra(extra));
             }
             return (row < self.matches.len()).then_some(if x >= self.pin_left() {
                 Spot::Pin(row)
@@ -182,30 +224,31 @@ impl Menu {
                 Spot::Row(row)
             });
         }
-        let top = self.bar_top();
-        if !(top..top + BUTTON.1).contains(&y) {
+        if !(self.height - BAR..self.height).contains(&y) {
             return None;
         }
-        if self.confirming {
-            return self
-                .answers()
-                .into_iter()
-                .find(|(_, left, _)| (*left..left + 88.0).contains(&x))
-                .map(|(spot, ..)| spot);
-        }
-        if self.can_log_out && x >= self.width - PADDING - BUTTON.0 {
-            return Some(Spot::LogOut);
+        for group in [Group::Power, Group::Account] {
+            if (0.0..SIDE).contains(&(x - self.side(group))) {
+                return Some(Spot::Leave(group));
+            }
         }
         let quick = ((x - PADDING) / BUTTON.0) as usize;
         (quick < pins).then_some(Spot::Quick(quick))
     }
 
-    fn pin_left(&self) -> f32 {
-        self.width - PADDING - 36.0
+    /// Left edge of a button at the right.
+    fn side(&self, group: Group) -> f32 {
+        let count = if group == Group::Power { 1.0 } else { 2.0 };
+        self.width - PADDING - count * SIDE
     }
 
-    fn bar_top(&self) -> f32 {
-        self.height - BAR + (BAR - BUTTON.1) / 2.0
+    /// Lower right corner of what opens above these buttons.
+    fn corner(&self) -> (f32, f32) {
+        (self.width - 8.0, self.height - BAR - 8.0)
+    }
+
+    fn pin_left(&self) -> f32 {
+        self.width - PADDING - 44.0
     }
 
     /// Top and length of the scroll bar's handle, if there is more to see.
@@ -254,6 +297,12 @@ impl Menu {
         if let Some(held) = self.holding {
             return self.move_handle(f32::from(y) / self.scale - held);
         }
+        let at = self.logical(x, y);
+        let corner = self.corner();
+        if let Some(leave) = &mut self.leave {
+            return leave.point(at.0, at.1, corner);
+        }
+        self.over_strip = (FIELD..FIELD + categories::HEIGHT).contains(&at.1);
         let spot = self.spot(x, y, apps.pins.len());
         if spot == self.hover {
             return false;
@@ -261,14 +310,18 @@ impl Menu {
         self.hover = spot;
         if let Some(Spot::Row(row) | Spot::Pin(row)) = spot {
             self.selected = row;
-        } else if spot == Some(Spot::Everywhere) {
-            self.selected = self.matches.len();
+        } else if let Some(Spot::Extra(extra)) = spot {
+            let after = self.extras().position(|e| e == extra).unwrap_or(0);
+            self.selected = self.matches.len() + after;
         }
         true
     }
 
     /// The application at a position.
     pub fn app_at(&self, x: i16, y: i16, apps: &Apps) -> Option<usize> {
+        if self.leave.is_some() {
+            return None;
+        }
         match self.spot(x, y, apps.pins.len())? {
             Spot::Row(row) | Spot::Pin(row) => Some(self.matches[row]),
             Spot::Quick(quick) => Some(apps.pins[quick]),
@@ -276,10 +329,47 @@ impl Menu {
         }
     }
 
+    fn reply(&mut self, reply: Reply) -> Option<Action> {
+        match reply {
+            Reply::Close => self.leave = None,
+            Reply::Redraw => {}
+            Reply::Do(action) => return Some(action),
+            Reply::Nothing => return None,
+        }
+        Some(Action::Redraw)
+    }
+
     pub fn click(&mut self, x: i16, y: i16, apps: &Apps) -> Option<Action> {
-        match self.spot(x, y, apps.pins.len())? {
+        let spot = self.spot(x, y, apps.pins.len());
+        let (at, corner) = (self.logical(x, y), self.corner());
+        if let Some(leave) = &mut self.leave {
+            // The buttons below stay in use: the same one closes.
+            let other = match spot {
+                Some(Spot::Leave(group)) => Some(group).filter(|g| *g != leave.group),
+                _ => {
+                    let reply = leave.click(at.0, at.1, corner);
+                    return self.reply(reply);
+                }
+            };
+            self.leave = other.map(|group| Leave::new(group, self.abilities));
+            return Some(Action::Redraw);
+        }
+        match spot? {
+            Spot::Category(spot) => {
+                self.strip.click(spot);
+                if matches!(spot, categories::Spot::Pill(_)) {
+                    self.filter(&apps.list);
+                }
+                self.hover = None;
+                Some(Action::Redraw)
+            }
+            Spot::Leave(group) => {
+                self.leave = Some(Leave::new(group, self.abilities));
+                self.hover = None;
+                Some(Action::Redraw)
+            }
+            Spot::Extra(extra) => self.choose_extra(extra, &apps.list),
             Spot::Row(row) => Some(Action::Start(self.matches[row])),
-            Spot::Everywhere => Some(Action::FindAll),
             Spot::Pin(row) => Some(Action::TogglePin(self.matches[row])),
             Spot::Quick(quick) => Some(Action::Start(apps.pins[quick])),
             Spot::Scrollbar => {
@@ -291,16 +381,28 @@ impl Menu {
                 self.move_handle(at - held.unwrap_or(length / 2.0));
                 Some(Action::Redraw)
             }
-            Spot::Confirm => Some(Action::LogOut),
-            spot @ (Spot::LogOut | Spot::Cancel) => {
-                self.confirming = spot == Spot::LogOut;
-                self.hover = None;
+        }
+    }
+
+    fn choose_extra(&mut self, extra: Extra, apps: &[App]) -> Option<Action> {
+        match extra {
+            Extra::Everywhere => Some(Action::FindAll),
+            Extra::AllCategories => {
+                self.strip.show_all();
+                self.filter(apps);
                 Some(Action::Redraw)
             }
         }
     }
 
     pub fn scroll(&mut self, down: bool) -> Option<Action> {
+        if self.leave.is_some() {
+            return None;
+        }
+        if self.over_strip {
+            self.hover = None;
+            return self.strip.scroll(down).then_some(Action::Redraw);
+        }
         let last = self.count().saturating_sub(self.rows());
         let first = if down {
             (self.first + 3).min(last)
@@ -312,15 +414,9 @@ impl Menu {
     }
 
     pub fn key(&mut self, key: Key, apps: &[App]) -> Option<Action> {
-        if self.confirming {
-            return match key {
-                Key::Enter => Some(Action::LogOut),
-                Key::Escape => {
-                    self.confirming = false;
-                    Some(Action::Redraw)
-                }
-                _ => None,
-            };
+        if let Some(leave) = &mut self.leave {
+            let reply = leave.key(key);
+            return self.reply(reply);
         }
         let last = self.count().saturating_sub(1);
         let page = self.rows();
@@ -332,11 +428,16 @@ impl Menu {
             Key::PageDown => self.selected = (self.selected + page).min(last),
             Key::Home => self.selected = 0,
             Key::End => self.selected = last,
-            Key::Left | Key::Right | Key::Tab => return None,
+            Key::Left | Key::Right | Key::Tab => {
+                self.strip.step(key != Key::Left);
+                self.filter(apps);
+            }
             Key::Enter => {
-                let everywhere = (self.selected < self.count()).then_some(Action::FindAll);
-                let app = self.matches.get(self.selected);
-                return app.map(|i| Action::Start(*i)).or(everywhere);
+                if let Some(app) = self.matches.get(self.selected) {
+                    return Some(Action::Start(*app));
+                }
+                let extra = self.extra_at(self.selected)?;
+                return self.choose_extra(extra, apps);
             }
             Key::Escape if self.query.is_empty() => return Some(Action::Close),
             Key::Escape => {
@@ -363,9 +464,19 @@ impl Menu {
     }
 
     fn filter(&mut self, apps: &[App]) {
-        self.matches = (0..apps.len())
-            .filter(|index| apps[*index].entry.matches(&self.query))
-            .collect();
+        let found = |category| -> Vec<usize> {
+            let fits = |index: &usize| {
+                let entry = &apps[*index].entry;
+                entry.matches(&self.query) && categories::holds(category, entry)
+            };
+            (0..apps.len()).filter(fits).collect()
+        };
+        let category = self.strip.category();
+        self.matches = found(category);
+        self.elsewhere = match category {
+            Some(_) if self.matches.is_empty() => found(None).len(),
+            _ => 0,
+        };
         self.selected = 0;
         self.first = 0;
         self.hover = None;
@@ -375,61 +486,74 @@ impl Menu {
     pub fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
         let size = (self.width, self.height);
         look.floating(&mut self.painter, size, RADIUS, look.sheet, backdrop);
-        let line = self.height - BAR;
-        self.painter.fill(1.0, line, size.0 - 2.0, 1.0, look.line);
+        for line in [FIELD + categories::HEIGHT - 1.0, self.height - BAR] {
+            self.painter.fill(1.0, line, size.0 - 2.0, 1.0, look.line);
+        }
         self.painter.keep_as_base();
     }
 
     pub fn draw(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
         self.painter.clear(0.0, 0.0, self.width, self.height);
         self.draw_field(fonts, look);
+        let hover = match self.hover {
+            Some(Spot::Category(spot)) => Some(spot),
+            _ => None,
+        };
+        self.strip
+            .draw(&mut self.painter, fonts, look, FIELD, hover);
         if self.matches.is_empty() {
-            // Below the row that looks everywhere.
+            // Below the rows that lead elsewhere.
             let row = self.count() as f32;
             let (center, middle) = (self.width / 2.0, LIST + (row + 0.5) * ROW);
-            let text = "Brak aplikacji o takiej nazwie";
+            let text = if self.strip.category().is_some() {
+                "Brak takiej aplikacji w tej kategorii"
+            } else {
+                "Brak aplikacji o takiej nazwie"
+            };
             self.painter
                 .centered(fonts, text, center, middle, NORMAL, look.muted);
         }
-        for row in self.first..self.matches.len().min(self.first + self.rows()) {
-            self.draw_row(fonts, look, apps, row);
-        }
-        let last = self.matches.len();
-        if (self.first..self.first + self.rows()).contains(&last) && self.count() > last {
-            self.draw_everywhere(fonts, look);
+        for row in self.first..self.count().min(self.first + self.rows()) {
+            match self.extra_at(row) {
+                Some(extra) => self.draw_extra(fonts, look, row, extra),
+                None => self.draw_row(fonts, look, apps, row),
+            }
         }
         if let Some((top, length)) = self.handle() {
             let active = self.holding.is_some() || self.hover == Some(Spot::Scrollbar);
             let color = if active { look.muted.into() } else { look.line };
-            let left = self.width - (PADDING + SCROLLBAR.0) / 2.0;
+            let left = self.width - SCROLLBAR.0 - 2.0;
             self.painter
                 .rounded(left, top, SCROLLBAR.0, length, SCROLLBAR.0 / 2.0, color);
         }
+        if self.leave.is_some() {
+            // Down into the bar, which comes back below, to get straight corners.
+            let (width, height) = (self.width, self.height - BAR + RADIUS);
+            self.painter.rounded(0.0, 0.0, width, height, RADIUS, VEIL);
+            let top = self.height - BAR;
+            self.painter.clear(0.0, top, width, BAR);
+        }
         self.draw_bar(fonts, look, apps);
+        if let Some(leave) = &self.leave {
+            let corner = self.corner();
+            leave.draw(&mut self.painter, fonts, look, corner);
+        }
     }
 
     fn draw_field(&mut self, fonts: &mut Fonts, look: &Look) {
-        let width = self.width - 2.0 * PADDING;
-        let middle = PADDING + FIELD / 2.0;
+        let middle = FIELD / 2.0 + 1.0;
         let painter = &mut self.painter;
-        painter.rounded(PADDING, PADDING, width, FIELD, 8.0, look.field);
-        painter.outline(PADDING, PADDING, width, FIELD, 8.0, look.accent);
-        painter.icon(Icon::Search, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
-        let (x, room) = (PADDING + 38.0, width - 52.0);
+        painter.icon(Icon::Search, 14.0, middle - 8.0, 16.0, look.muted);
+        let (x, room) = (40.0, self.width - 56.0);
+        let style = TextStyle::normal(14.0);
+        let mut cursor = x;
         if self.query.is_empty() {
-            painter.text(
-                fonts,
-                "Znajdź aplikacje",
-                x + 4.0,
-                middle,
-                NORMAL,
-                look.muted,
-            );
-            painter.fill(x, middle - 9.0, 1.0, 18.0, TEXT);
+            let hint = "Znajdź aplikacje";
+            painter.text(fonts, hint, x + 4.0, middle, style, look.muted);
         } else {
-            let used = painter.text_within(fonts, &self.query, x, middle, NORMAL, TEXT, room);
-            painter.fill(x + used + 1.0, middle - 9.0, 1.0, 18.0, TEXT);
+            cursor += 1.0 + painter.text_within(fonts, &self.query, x, middle, style, TEXT, room);
         }
+        painter.fill(cursor, middle - 9.0, 1.0, 18.0, TEXT);
     }
 
     fn draw_row(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps, row: usize) {
@@ -438,47 +562,37 @@ impl Menu {
         let top = LIST + (row - self.first) as f32 * ROW;
         let middle = top + ROW / 2.0;
         let width = self.width - 2.0 * PADDING;
+        let pin_left = self.pin_left();
         let painter = &mut self.painter;
-        if row == self.selected {
+        let chosen = row == self.selected;
+        if chosen {
             painter.rounded(PADDING, top, width, ROW, 8.0, look.highlight);
         }
-        let center = PADDING + 22.0;
+        let (left, size) = (PADDING + 8.0, TILE);
+        let tile = if chosen { look.line } else { look.highlight };
+        painter.rounded(left, middle - size / 2.0, size, size, 8.0, tile);
+        let center = left + size / 2.0;
         if let Some(icon) = app.icon {
-            painter.icon(icon, center - 10.0, middle - 10.0, 20.0, SOFT);
+            painter.icon(icon, center - 10.0, middle - 10.0, 20.0, TEXT);
         } else {
             let letter = app.entry.name.chars().next().unwrap_or('?').to_uppercase();
             let letter = letter.to_string();
-            painter.centered(
-                fonts,
-                &letter,
-                center,
-                middle,
-                TextStyle::strong(17.0),
-                SOFT,
-            );
+            let style = TextStyle::strong(17.0);
+            painter.centered(fonts, &letter, center, middle, style, TEXT);
         }
-        let x = PADDING + 44.0;
-        let room = self.width - PADDING - 40.0 - x;
-        let name = &app.entry.name;
-        if app.entry.comment.is_empty() {
-            painter.text_within(fonts, name, x, middle, NORMAL, TEXT, room);
+        let x = left + size + 12.0;
+        let room = pin_left - x;
+        let (name, comment) = (&app.entry.name, &app.entry.comment);
+        if comment.is_empty() {
+            painter.text_within(fonts, name, x, middle, NAME, TEXT, room);
         } else {
-            let comment = &app.entry.comment;
-            painter.text_within(fonts, name, x, middle - 8.0, NORMAL, TEXT, room);
-            painter.text_within(
-                fonts,
-                comment,
-                x,
-                middle + 9.0,
-                SMALL_TEXT,
-                look.muted,
-                room,
-            );
+            painter.text_within(fonts, name, x, middle - 8.0, NAME, TEXT, room);
+            painter.text_within(fonts, comment, x, middle + 9.0, COMMENT, look.muted, room);
         }
         let pinned = apps.pins.contains(&index);
-        // An unpinned application only offers the pin while there is room.
-        if pinned || (row == self.selected && apps.pins.len() < MAX_PINS) {
-            let x = self.width - PADDING - 26.0;
+        // Others only offer the pin while there is room.
+        if pinned || apps.pins.len() < MAX_PINS {
+            let x = self.pin_left() + 14.0;
             let hovered = self.hover == Some(Spot::Pin(row));
             let color = match (pinned, hovered) {
                 (true, _) => look.accent,
@@ -489,8 +603,7 @@ impl Menu {
         }
     }
 
-    fn draw_everywhere(&mut self, fonts: &mut Fonts, look: &Look) {
-        let row = self.matches.len();
+    fn draw_extra(&mut self, fonts: &mut Fonts, look: &Look, row: usize, extra: Extra) {
         let top = LIST + (row - self.first) as f32 * ROW;
         let middle = top + ROW / 2.0;
         let width = self.width - 2.0 * PADDING;
@@ -498,65 +611,60 @@ impl Menu {
         if row == self.selected {
             painter.rounded(PADDING, top, width, ROW, 8.0, look.highlight);
         }
-        painter.icon(Icon::Search, PADDING + 14.0, middle - 8.0, 16.0, look.muted);
-        // The text comes last, where it may be cut off.
-        let text = format!("Szukaj wszędzie: „{}”", self.query.trim());
-        let (x, room) = (PADDING + 44.0, width - 52.0);
+        // The text that was typed comes last, where it may be cut off.
+        let (icon, text) = match extra {
+            Extra::AllCategories => (
+                Icon::Apps,
+                format!("Pokaż w całej liście: {}", self.elsewhere),
+            ),
+            Extra::Everywhere => (
+                Icon::Search,
+                format!("Szukaj wszędzie: „{}”", self.query.trim()),
+            ),
+        };
+        painter.icon(icon, PADDING + 18.0, middle - 8.0, 16.0, look.muted);
+        let (x, room) = (PADDING + 56.0, width - 90.0);
         painter.text_within(fonts, &text, x, middle, NORMAL, TEXT, room);
+        let x = self.width - PADDING - 24.0;
+        painter.icon(Icon::Right, x, middle - 6.0, 12.0, look.muted);
     }
 
     fn draw_bar(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps) {
-        let top = self.bar_top();
+        let top = self.height - BAR + 1.0;
         let middle = top + BUTTON.1 / 2.0;
-        if self.confirming {
-            let question = "Wylogować się?";
-            self.painter
-                .text(fonts, question, PADDING + 4.0, middle, STRONG, TEXT);
-            for (spot, left, label) in self.answers() {
-                let (color, text) = if spot == Spot::Confirm {
-                    (look.accent.into(), look.accent.foreground())
-                } else {
-                    (look.highlight, TEXT)
-                };
-                self.painter
-                    .rounded(left, middle - 17.0, 88.0, 34.0, 8.0, color);
-                self.painter
-                    .centered(fonts, label, left + 44.0, middle, STRONG, text);
-                if self.hover == Some(spot) {
-                    self.painter
-                        .outline(left, middle - 17.0, 88.0, 34.0, 8.0, TEXT);
-                }
-            }
-            return;
-        }
-        let quick = apps.pins.iter().enumerate().map(|(n, pin)| {
+        for (n, pin) in apps.pins.iter().enumerate() {
             let app = &apps.list[*pin];
             let left = PADDING + n as f32 * BUTTON.0;
-            (
-                Spot::Quick(n),
-                left,
-                app.icon,
-                app.entry.name.chars().next(),
-            )
-        });
-        let right = self.width - PADDING - BUTTON.0;
-        let log_out = self
-            .can_log_out
-            .then_some((Spot::LogOut, right, Some(Icon::LogOut), None));
-        for (spot, left, icon, letter) in quick.chain(log_out) {
-            if self.hover == Some(spot) {
+            if self.hover == Some(Spot::Quick(n)) {
+                let (y, h) = (middle - 18.0, 36.0);
                 self.painter
-                    .rounded(left, top, BUTTON.0, BUTTON.1, 8.0, look.highlight);
+                    .rounded(left + 2.0, y, 36.0, h, 8.0, look.highlight);
             }
             let center = left + BUTTON.0 / 2.0;
-            if let Some(icon) = icon {
+            if let Some(icon) = app.icon {
                 self.painter
                     .icon(icon, center - 7.5, middle - 7.5, 15.0, TEXT);
             } else {
-                let letter = letter.unwrap_or('?').to_uppercase().to_string();
+                let letter = app.entry.name.chars().next().unwrap_or('?');
+                let letter = letter.to_uppercase().to_string();
                 self.painter
                     .centered(fonts, &letter, center, middle, STRONG, TEXT);
             }
+        }
+        let open = self.leave.as_ref().map(|leave| leave.group);
+        for (group, icon) in [(Group::Account, Icon::Lock), (Group::Power, Icon::Power)] {
+            let left = self.side(group);
+            let ink = if open == Some(group) {
+                Some(look.line)
+            } else {
+                (self.hover == Some(Spot::Leave(group))).then_some(look.highlight)
+            };
+            if let Some(ink) = ink {
+                self.painter
+                    .rounded(left + 4.0, middle - 18.0, 36.0, 36.0, 8.0, ink);
+            }
+            self.painter
+                .icon(icon, left + 14.0, middle - 8.0, 16.0, TEXT);
         }
     }
 }
@@ -584,7 +692,12 @@ mod tests {
     ];
 
     fn menu(apps: &Apps) -> Menu {
-        Menu::new(1.0, (1000.0, 400.0), &apps.list, true).unwrap()
+        with_abilities(apps, Abilities::default())
+    }
+
+    fn with_abilities(apps: &Apps, abilities: Abilities) -> Menu {
+        let space = (1000.0, 400.0);
+        Menu::new(&mut Fonts::default(), 1.0, space, &apps.list, abilities).unwrap()
     }
 
     #[test]
@@ -646,13 +759,13 @@ mod tests {
         apps.pins = vec![3];
         let mut menu = menu(&apps);
         let row = (LIST + ROW + 5.0) as i16;
-        let bar = (menu.bar_top() + 5.0) as i16;
+        let bar = (menu.height - 20.0) as i16;
         assert_eq!(menu.click(100, row, &apps), Some(Action::Start(1)));
         let pin = (menu.width - PADDING - 10.0) as i16;
         assert_eq!(menu.click(pin, row, &apps), Some(Action::TogglePin(1)));
         assert_eq!(menu.click(20, bar, &apps), Some(Action::Start(3)));
         assert_eq!(menu.click(70, bar, &apps), None);
-        for outside in [(-5, row), (100, -5), (2000, 2000)] {
+        for outside in [(-5, row), (100, -5), (100, 20), (2000, 2000)] {
             assert_eq!(menu.click(outside.0, outside.1, &apps), None);
         }
         assert_eq!(menu.scroll(false), None);
@@ -661,19 +774,62 @@ mod tests {
     }
 
     #[test]
-    fn logging_out_needs_a_second_click() {
+    fn categories_narrow_the_list_and_offer_a_way_back() {
         let apps = sample(&NAMES);
         let mut menu = menu(&apps);
-        let bar = (menu.bar_top() + 20.0) as i16;
-        let button = (menu.width - PADDING - 10.0) as i16;
-        assert_eq!(menu.click(button, bar, &apps), Some(Action::Redraw));
+        // Right goes to Internet, which has one application, the last by name.
+        assert_eq!(menu.key(Key::Right, &apps.list), Some(Action::Redraw));
+        assert_eq!(menu.matches, [NAMES.len() - 1]);
+        menu.key(Key::Character('b'), &apps.list);
+        assert!(menu.matches.is_empty() && menu.elsewhere == 3);
+        assert_eq!(menu.extra_at(0), Some(Extra::AllCategories));
+        assert_eq!(menu.extra_at(1), Some(Extra::Everywhere));
+        assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::Redraw));
+        assert_eq!((menu.matches.len(), menu.elsewhere), (3, 0));
+        assert_eq!(menu.strip.category(), None);
+        // By pointer: the second pill, and once more to leave it.
+        menu.key(Key::Escape, &apps.list);
+        let y = (FIELD + 20.0) as i16;
+        let x = (0..400).find(|x| {
+            let spot = menu.spot(*x, y, 0);
+            spot == Some(Spot::Category(categories::Spot::Pill(1)))
+        });
+        for count in [1, NAMES.len()] {
+            assert_eq!(menu.click(x.unwrap(), y, &apps), Some(Action::Redraw));
+            assert_eq!(menu.matches.len(), count);
+        }
+    }
+
+    #[test]
+    fn logging_out_needs_a_question() {
+        let apps = sample(&NAMES);
+        let all = Abilities {
+            power: true,
+            log_out: true,
+            windows: 2,
+        };
+        let mut menu = with_abilities(&apps, all);
+        let bar = (menu.height - 20.0) as i16;
+        let button = |group, menu: &Menu| (menu.side(group) + 20.0) as i16;
+        let (account, power) = (button(Group::Account, &menu), button(Group::Power, &menu));
+        assert_eq!(menu.click(account, bar, &apps), Some(Action::Redraw));
+        // Typing and the list wait meanwhile.
+        assert_eq!(menu.key(Key::Character('a'), &apps.list), None);
+        assert_eq!(menu.app_at(100, (LIST + 5.0) as i16, &apps), None);
+        menu.key(Key::Up, &apps.list);
+        assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::Redraw));
+        assert_eq!(menu.key(Key::Enter, &apps.list), Some(Action::LogOut));
+        // The other button changes the group, the same one closes.
+        menu.click(power, bar, &apps);
+        assert_eq!(menu.leave.as_ref().unwrap().group, Group::Power);
+        menu.click(power, bar, &apps);
+        assert!(menu.leave.is_none());
+        menu.click(power, bar, &apps);
+        assert_eq!(menu.click(20, 20, &apps), Some(Action::Redraw));
+        assert!(menu.leave.is_none());
+        menu.click(power, bar, &apps);
         assert_eq!(menu.key(Key::Escape, &apps.list), Some(Action::Redraw));
-        assert_eq!(menu.click(button, bar, &apps), Some(Action::Redraw));
-        assert_eq!(menu.click(button, bar, &apps), Some(Action::LogOut));
-        // Without a session to end there is no button.
-        menu.can_log_out = false;
-        menu.confirming = false;
-        assert_eq!(menu.click(button, bar, &apps), None);
+        assert_eq!(menu.key(Key::Escape, &apps.list), Some(Action::Close));
     }
 
     #[test]
@@ -681,9 +837,13 @@ mod tests {
         let apps = sample(&NAMES);
         let look = Look::new(&Default::default(), None);
         for (space, scale) in [((300.0, 100.0), 1.0), ((784.0, 480.0), 2.0)] {
-            let mut menu = Menu::new(scale, space, &apps.list, true).unwrap();
+            let mut fonts = Fonts::default();
+            let abilities = Abilities::default();
+            let menu = Menu::new(&mut fonts, scale, space, &apps.list, abilities);
+            let mut menu = menu.unwrap();
             menu.prepare(&look, None);
-            menu.draw(&mut Fonts::default(), &look, &apps);
+            menu.leave = Some(Leave::new(Group::Account, abilities));
+            menu.draw(&mut fonts, &look, &apps);
             assert!(menu.rows() >= 1);
             assert!(menu.picture().pixels().iter().all(|p| p.is_opaque()));
         }
@@ -703,11 +863,11 @@ mod tests {
         assert!(menu.point(x, 2000, &apps));
         assert_eq!(menu.first, NAMES.len() - menu.rows());
         let (top, length) = menu.handle().unwrap();
-        assert!((top + length - (menu.height - BAR)).abs() < 0.1);
+        assert!((top + length - (menu.height - BAR - PADDING)).abs() < 0.1);
         assert!(menu.point(-500, -500, &apps) && menu.first == 0);
         assert!(menu.release() && !menu.is_scrolling());
         // A click beside the handle goes there.
-        menu.click(x, (menu.height - BAR - 2.0) as i16, &apps);
+        menu.click(x, (menu.height - BAR - PADDING - 2.0) as i16, &apps);
         assert_eq!(menu.first, NAMES.len() - menu.rows());
         menu.release();
         // Without more to see there is no scroll bar.
