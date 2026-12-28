@@ -60,7 +60,7 @@ Opens above the dock from the four dots: a field that filters the applications w
 - **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
 - The right end has lock, log out and power off.
 - The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
-- The field is for applications only and says so ("Filtruj aplikacje"). While it holds a text, a last row, "Szukaj wszędzie", takes that text to the search.
+- The field is for applications only and says so ("Znajdź aplikacje"). While it holds a text, a last row, "Szukaj wszędzie", takes that text to the search.
 
 ## Search
 

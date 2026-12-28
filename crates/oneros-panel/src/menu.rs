@@ -410,12 +410,12 @@ impl Menu {
         let painter = &mut self.painter;
         painter.rounded(PADDING, PADDING, width, FIELD, 8.0, look.field);
         painter.outline(PADDING, PADDING, width, FIELD, 8.0, look.accent);
-        painter.icon(Icon::Filter, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
+        painter.icon(Icon::Search, PADDING + 12.0, middle - 8.0, 16.0, look.muted);
         let (x, room) = (PADDING + 38.0, width - 52.0);
         if self.query.is_empty() {
             painter.text(
                 fonts,
-                "Filtruj aplikacje",
+                "Znajdź aplikacje",
                 x + 4.0,
                 middle,
                 NORMAL,

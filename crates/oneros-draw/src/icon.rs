@@ -10,7 +10,6 @@ pub enum Icon {
     Code,
     Editor,
     Files,
-    Filter,
     Game,
     LogOut,
     Mail,
@@ -74,7 +73,6 @@ impl Icon {
                 &[(16.0, 9.0, 1.0)],
             ),
             Self::Pin => ("M9 4h6l-1 6l4 4h-12l4 -4zM12 14v6", &[]),
-            Self::Filter => ("M4 6h16M7 12h10M10 18h4", &[]),
             Self::Search => ("M16 16l5 5", &[(11.0, 11.0, 6.0)]),
             Self::Settings => (
                 "M4 7h9M17 7h3M4 17h3M11 17h9",
@@ -163,7 +161,6 @@ mod tests {
             Icon::Office,
             Icon::Picture,
             Icon::Pin,
-            Icon::Filter,
             Icon::Search,
             Icon::Settings,
             Icon::Terminal,
