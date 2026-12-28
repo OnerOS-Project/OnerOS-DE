@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use oneros_core::appearance::{Appearance, Frames};
+use oneros_core::appearance::Appearance;
 use oneros_core::desktop::{self, Desktop, Monitor};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
 use oneros_core::settings;
@@ -53,7 +53,7 @@ struct Client {
     /// Invisible and larger than the frame, so that its thin edges can be
     /// grabbed.
     grip: Window,
-    /// Whether the grip is shown.
+    /// Whether the edges can be grabbed and the corners are round.
     grabbed: bool,
     title: String,
     limits: SizeLimits,
@@ -296,8 +296,7 @@ impl Wm {
         let screen = self.conn.get_geometry(self.root)?.reply()?;
         let screen = (screen.width.into(), screen.height.into());
         for client in &mut self.clients {
-            let extents = client.extents.unwrap_or_default();
-            if client.visible != Some(true) || extents.bottom == 0 {
+            if client.visible != Some(true) || !client.grabbed {
                 continue;
             }
             let around = self
@@ -1534,10 +1533,14 @@ impl Wm {
             )?;
             client.answer = true;
         }
-        if resized {
-            let size = (rect.width, rect.height);
+        // Not of windows that fill the screen or want no decoration.
+        let edges = client.decoration != Decoration::None && !model.maximized && !model.fullscreen;
+        if resized || client.look.as_ref().is_none_or(|look| look.round != edges) {
+            let (frame, size) = (client.frame, (rect.width, rect.height));
             self.painter
-                .shape(&self.conn, client.frame, client.corners, size, extents)?;
+                .shape(&self.conn, frame, client.corners, size, extents, edges)?;
+        }
+        if resized {
             self.conn.configure_window(
                 window,
                 &ConfigureWindowAux::new()
@@ -1573,6 +1576,7 @@ impl Wm {
             title: client.title.clone(),
             active: highlighted,
             maximized: model.maximized,
+            round: edges,
             around: client.around,
         };
         if client.look.as_ref() != Some(&look) {
@@ -1585,13 +1589,9 @@ impl Wm {
             client.look = Some(look);
         }
 
-        // Without edges there is nothing to grab, except where only the user's
-        // choice of frames has taken them away.
-        let bare = self.painter.frames == Frames::None && client.decoration != Decoration::None;
-        let grabbed = extents.bottom > 0 || (bare && !model.maximized && !model.fullscreen);
-        if visible && grabbed != client.grabbed {
-            client.grabbed = grabbed;
-            if grabbed {
+        if visible && edges != client.grabbed {
+            client.grabbed = edges;
+            if edges {
                 self.conn.map_window(client.grip)?;
             } else {
                 self.conn.unmap_window(client.grip)?;

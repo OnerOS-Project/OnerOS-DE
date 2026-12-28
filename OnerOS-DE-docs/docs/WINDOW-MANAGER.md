@@ -40,9 +40,9 @@ Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a cen
 |---|---|---|
 | `large` (default) | 32 pixels | 2 pixels |
 | `small` | 24 pixels | 1 pixel |
-| `none` | none | none |
+| `none` | 32 pixels | none |
 
-Without frames, windows are square and nothing marks the active one but the dock. They are moved with Alt and the left button, resized at their edges or with Alt and the right button, and closed from the dock or with Alt+F4.
+With `none` only the coloured line goes: the title bar with its buttons and the round corners stay, and the edges can still be grabbed. The active window is then told by its brighter title.
 
 - An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
 - The SHAPE extension cuts the corners. It only knows whole pixels, so the pixels on the curve are mixed with what lies behind, which is read from the screen next to them. This happens when a window moves, resizes or changes its place in the stack, and again 80 ms and about a second later. If something behind changes by itself, those few pixels keep the old colour until then. On a server without SHAPE the corners are square.

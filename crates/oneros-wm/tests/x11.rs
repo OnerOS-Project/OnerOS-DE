@@ -880,10 +880,20 @@ fn frames_can_be_large_small_or_none() {
     s.wait(vec![1, 1, 24, 1], extents);
     assert_eq!(s.geometry(window), content, "only the frame changes");
     choose("none");
-    s.wait(vec![0; 4], extents);
+    s.wait(vec![0, 0, 32, 0], extents);
     s.wait(content, || s.geometry(window));
+    let (x, y, width, height) = content;
+    let pixel = |x: i16, y: i16| {
+        let format = ImageFormat::Z_PIXMAP;
+        let cookie = s.conn.get_image(format, s.root, x, y, 1, 1, u32::MAX);
+        cookie.unwrap().reply().unwrap().data[..3].to_vec()
+    };
+    // The title bar reaches the edge, and the corner is still round.
+    let bar = pixel(x + 40, y - 30);
+    s.wait(bar.clone(), || pixel(x, y - 16));
+    assert_ne!(pixel(x, y - 32), bar);
 
-    // Without a frame, the edges can still be grabbed from outside, also after
+    // Without a line, the edges can still be grabbed from outside, also after
     // the window was maximized.
     for _ in 0..2 {
         s.message(
@@ -901,7 +911,6 @@ fn frames_can_be_large_small_or_none() {
         sleep(Duration::from_millis(100));
     }
     s.wait(content, || s.geometry(window));
-    let (x, y, width, height) = content;
     s.drag(LEFT, (x + width as i16 + 2, y + 150), (50, 0));
     s.wait((x, y, width + 50, height), || s.geometry(window));
     choose("large");

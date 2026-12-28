@@ -63,7 +63,7 @@ pub enum Frames {
     Large,
     /// A lower title bar and a thinner line.
     Small,
-    /// Neither title bar nor line.
+    /// The large title bar without the coloured line.
     None,
 }
 

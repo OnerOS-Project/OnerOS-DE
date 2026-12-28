@@ -51,7 +51,7 @@ impl Decoration {
         let (border, title) = match frames {
             Frames::Large => (BORDERS.0, TITLES.0),
             Frames::Small => (BORDERS.1, TITLES.1),
-            Frames::None => return NONE,
+            Frames::None => (0, TITLES.0),
         };
         // Maximized windows need no edges to grab.
         let border = if maximized { 0 } else { border };
@@ -168,6 +168,8 @@ pub struct Look {
     pub title: String,
     pub active: bool,
     pub maximized: bool,
+    /// Whether the corners are round.
+    pub round: bool,
     pub around: Around,
 }
 
@@ -223,7 +225,7 @@ impl Painter {
         self.cursors[cursor_index(part)]
     }
 
-    /// Round the corners of a frame that has edges, and only of such.
+    /// Round the corners of a frame, or make them square again.
     ///
     /// The content reaches into the lower corners, and into the upper ones if we
     /// draw no title. `corners` lie above it and show the line there.
@@ -234,12 +236,13 @@ impl Painter {
         [upper, lower]: [Window; 2],
         (width, height): (i32, i32),
         extents: Extents,
+        round: bool,
     ) -> Result<()> {
         if !self.rounded {
             return Ok(());
         }
         let kind = shape::SK::BOUNDING;
-        if extents.bottom == 0 || width < 2 * RADIUS || height < 2 * RADIUS {
+        if !round || width < 2 * RADIUS || height < 2 * RADIUS {
             conn.shape_mask(shape::SO::SET, kind, frame, 0, 0, x11rb::NONE)?;
             conn.unmap_window(upper)?;
             conn.unmap_window(lower)?;
@@ -290,11 +293,16 @@ impl Painter {
             frame,
             &ChangeWindowAttributesAux::new().background_pixel(pixel(BAR)),
         )?;
-        if extents.top == 0 {
+        if extents.top == 0 && !look.round {
             return Ok(());
         }
-        let line = if look.active { self.accent } else { LINE };
         let (border, title) = (extents.left, extents.top);
+        let line = match border {
+            // Also where nothing is known about what lies behind a corner.
+            0 => BAR,
+            _ if look.active => self.accent,
+            _ => LINE,
+        };
         let has_title = has_title(extents);
         if has_title
             && self.pictures
@@ -308,7 +316,7 @@ impl Painter {
             };
             upload(conn, frame, self.gc, bar.pixmap(), area)?;
         }
-        if extents.bottom == 0 {
+        if !look.round {
             return Ok(());
         }
         let rectangle = |x: i32, y: i32, width: i32, height: i32| Rectangle {
@@ -487,7 +495,7 @@ impl Painter {
             }
         }
 
-        if look.extents.bottom > 0 {
+        if look.round {
             let (radius, thick) = (RADIUS as f32, border as f32);
             canvas.fill(radius, 0.0, whole - 2.0 * radius, thick, line);
             canvas.fill(0.0, radius, thick, title_height as f32 - radius, line);
@@ -610,7 +618,7 @@ mod tests {
         assert_eq!(part_at((299, 0), SIZE, maximized()), Part::Close);
         assert_eq!(part_at((0, 0), SIZE, maximized()), Part::Title);
         assert_eq!(part_at((5, 5), SIZE, NONE), Part::Nothing);
-        // Windows without a frame are resized from the outside.
+        // Windows without a line are resized from the outside.
         let left = edge(true, false, false, false);
         assert_eq!(part_at((-1, 100), SIZE, NONE), left);
     }
@@ -630,9 +638,11 @@ mod tests {
             part_at((0, 100), SIZE, small),
             edge(true, false, false, false)
         );
-        for decoration in [Decoration::Full, Decoration::Line] {
-            assert_eq!(decoration.extents(Frames::None, false), NONE);
-        }
+        // Without the line, the title bar stays.
+        let bare = Decoration::Full.extents(Frames::None, false);
+        assert_eq!((bare.top, bare.left, bare.bottom), (normal().top, 0, 0));
+        assert_eq!(part_at((0, 10), SIZE, bare), Part::Title);
+        assert_eq!(Decoration::Line.extents(Frames::None, false), NONE);
     }
 
     #[test]
