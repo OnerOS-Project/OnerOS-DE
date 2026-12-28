@@ -27,6 +27,16 @@ This file records currently agreed project direction. Update it when a decision 
 | D-019 | Glass style | Optional; opaque surfaces stay the default |
 | D-020 | Personal appearance | Users choose the accent colour and the amount of Glass; green stays the default |
 | D-021 | Default wallpaper | `lake-sunset`; `graphite`, one colour, in the Legacy profile |
+| D-022 | Shell processes | Panel, dock, start menu, search, quick actions and desktop icons in one process; the wallpaper in another |
+| D-023 | Session supervision | Our own session manager with a simple session file and limited restarts |
+| D-024 | Messages on X11 | Properties and client messages on the root window, for the appearance and the wallpaper |
+| D-025 | Starting applications | The window manager starts them, on request of the panel |
+| D-026 | Window frames | Large, small, or none, which removes only the coloured line |
+| D-027 | Shortcuts and workspaces | A fixed set of shortcuts and four workspaces for now |
+| D-028 | File search | Without an index, in a thread that lives only during a search |
+| D-029 | Desktop icons | Files of the desktop folder, SVG through `resvg`, and only trusted `.desktop` files start programs |
+| D-030 | Look of applications | Generated GTK and Qt settings with our colours; no style plugin of our own |
+| D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first. Not implemented |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -84,21 +94,83 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** One default for all profiles; rejected because a picture takes 1.8 MiB at 800 by 600, and one colour takes none.
 **Consequences:** Text on shell surfaces must stay readable over both. See [WALLPAPERS.md](WALLPAPERS.md).
 
+### D-022: Processes of the shell (2026-12-28)
+
+**Context:** D-013 asks for separate processes only where isolation is worth its cost.
+**Decision:** Panel, dock, start menu, search, quick actions and desktop icons share `oneros-panel`. The wallpaper is `oneros-wallpaper`.
+**Alternatives:** One process per part; rejected because each would load the fonts and connect to the display again.
+**Consequences:** If the panel crashes, all its parts return together. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) and [WALLPAPERS.md](WALLPAPERS.md).
+
+### D-023: Session supervision (2026-12-28)
+
+**Context:** Components must come back after a crash without endless restarts, also where there is no systemd.
+**Decision:** `oneros-session` starts the components listed in a session file, restarts them after growing delays and gives up after the sixth failure within 60 seconds.
+**Alternatives:** systemd user services; they would tie the desktop to systemd.
+**Consequences:** A critical component that is gone for good ends the session; on X11 that is the window manager. Wayland still needs a way to report readiness. See [SESSION.md](SESSION.md).
+
+### D-024: Messages between components on X11 (2026-12-28)
+
+**Context:** Window manager, panel and wallpaper must learn of a new appearance at once and without polling.
+**Decision:** They use the X server: the client message `_ONEROS_APPEARANCE_CHANGED` and the property `_ONEROS_WALLPAPER`.
+**Alternatives:** A private socket or D-Bus; both would add connections that these few messages do not need.
+**Consequences:** Every X11 client can send and read them, so nothing secret and no permission may depend on them. Wayland needs another way. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) and [WALLPAPERS.md](WALLPAPERS.md).
+
+### D-025: The window manager starts applications (2026-12-28)
+
+**Context:** Applications started by the panel were its children, which looked wrong and tied them to it.
+**Decision:** The panel asks the window manager through `_ONEROS_LAUNCH`, and the window manager starts them, never through a shell.
+**Alternatives:** The panel starts them itself; kept only for window managers without this request.
+**Consequences:** Applications survive a crash of the panel or window manager. See [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
+
+### D-026: Window frames (2026-12-28)
+
+**Context:** Users want to choose how prominent frames are.
+**Decision:** `large` is the default, `small` is thinner, and `none` removes only the coloured line. Title bar, buttons and round corners always stay.
+**Alternatives:** `none` without a title bar; tried and rejected.
+**Consequences:** With `none`, only the brightness of the title marks the active window. See [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
+
+### D-027: Shortcuts and workspaces (2026-12-28)
+
+**Context:** The window manager needs a usable set before there are settings for it.
+**Decision:** The shortcuts listed in [WINDOW-MANAGER.md](WINDOW-MANAGER.md) and four workspaces.
+**Alternatives:** Configurable from the start; postponed.
+**Consequences:** Changing them needs a new build until settings exist.
+
+### D-028: File search without an index (2026-12-28)
+
+**Context:** An index costs memory and disk activity all the time (D-007).
+**Decision:** A thread looks through the names in the home directory only while someone is searching, with limits on results and names.
+**Alternatives:** An index of our own or an existing indexing service.
+**Consequences:** Large home directories on slow disks take longer and may be searched only in part. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
+### D-029: Desktop icons (2026-12-28)
+
+**Context:** The desktop should show files and start programs, but a `.desktop` file can run anything.
+**Decision:** The panel shows the desktop folder. A `.desktop` file starts only if it is executable or runs the same command as an installed application. `resvg` draws SVG icons and cannot load other files.
+**Alternatives:** `librsvg` for SVG, a C library with more dependencies; line icons only.
+**Consequences:** Together the icons and `resvg` made the panel's program file 1.4 MB larger. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
+### D-030: Look of applications (2026-12-28)
+
+**Context:** GTK and Qt programs should match the shell and its accent.
+**Decision:** Generate settings and themes for them, without replacing files of the user. Qt gets its shape from Breeze where that is installed.
+**Alternatives:** Our own Qt style; it would have to be C++, which D-002 rules out.
+**Consequences:** Without Breeze, Qt controls are nearly square. Programs with their own look do not follow. See [APPLICATION-LOOK.md](APPLICATION-LOOK.md).
+
+### D-031: Lock screen (2026-12-28)
+
+**Context:** The session cannot be locked. On X11 a lock is an ordinary program: if it crashes, the desktop is open.
+**Decision:** Write `oneros-lock` as a separate program, first for X11, on `x11rb`, `tiny-skia` and `cosmic-text`, with the accepted design. PAM checks the password.
+**Alternatives:** `xsecurelock` (robust, but C and with its own look), `i3lock` (one process that also draws and checks the password), locking inside the panel (a crash of the panel would unlock).
+**Consequences:** PAM needs one new dependency and a service file installed by the distribution. X11 cannot give the guarantees of Wayland. The construction is a proposal below; see [LOCK-SCREEN.md](LOCK-SCREEN.md). **Not implemented.**
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
-- Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations.
-- The shortcuts and four workspaces described in [WINDOW-MANAGER.md](WINDOW-MANAGER.md). Implemented, open to change.
-- The restart limits and session file format described in [SESSION.md](SESSION.md). Implemented, open to change.
-- Panel, dock and start menu in one process, the wallpaper in another; reasons in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) and [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
-- The `_ONEROS_WALLPAPER` property described in [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
-- The `_ONEROS_APPEARANCE_CHANGED` message described in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md). Implemented, open to change.
-- Searching files without an index, in a thread of the panel that lives only during a search ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a prototype, open to change.
-- Quick actions in the process of the panel, using `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version, open to change.
-- Three sizes of window frames, and the `_ONEROS_LAUNCH` request that makes applications children of the window manager ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented, open to change.
-- Desktop icons in the process of the panel, with `resvg` for SVG files, and which `.desktop` files may start programs ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a first version, open to change.
-- The look of GTK and Qt applications as described in [APPLICATION-LOOK.md](APPLICATION-LOOK.md). Implemented, open to change.
-- A `make` command interface for build, test, run and cross-build targets.
+- Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations. The rules for windows in `oneros-core` are such a part; only X11 uses them so far.
+- Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
+- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws and checks the password, and the crate `nonstick` for PAM ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Not implemented.
+- `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 
 ## Open technical questions
 
@@ -107,7 +179,9 @@ This file records currently agreed project direction. Update it when a decision 
 3. Which IPC contracts are needed between the session manager, compositor, shell and services?
 4. Which exact x86 and ARM ABI/toolchain baselines can dependencies support?
 5. What is the minimum tested hardware baseline for each release?
-6. Which components are critical to session survival, and which can be independently restarted?
+6. Which components are critical on Wayland? On X11 only the window manager is (D-023).
+7. How does the session learn that the computer is about to sleep, for example when the lid closes, so that it is locked first? logind announces this over D-Bus, which no component uses yet.
+8. Which licence does the project get?
 
 ## Decision policy
 

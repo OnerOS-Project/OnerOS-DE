@@ -116,7 +116,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Glass** shows the wallpaper behind the surface, not the windows, because there is no compositing manager. The rounded corners of dock and menus are cut off with the SHAPE extension, so whatever lies behind shows there.
 
-**One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together. This choice is a proposal, listed in [DECISIONS.md](DECISIONS.md).
+**One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together (D-022).
 
 `oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs` and `x11/`.
 
@@ -159,6 +159,5 @@ For comparison, GTK and Qt would bring ready-made controls and accessibility sup
 ## Open points
 
 - The window frames of `oneros-2026`, in three sizes, are the only ones so far. Whether the other layouts need their own is open.
-- Where the layout setting is stored, and how running components learn of a change in the appearance.
-- Which processes to use: panel and dock together or apart.
+- Where the layout setting is stored.
 - How to support screen readers.

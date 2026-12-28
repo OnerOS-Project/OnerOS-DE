@@ -1,6 +1,27 @@
 # Roadmap and Implementation Status
 
-OnerOS DE is in early planning/foundation development. This roadmap records priorities, not completed functionality.
+OnerOS DE is in early development. The lists of priorities say what is wanted; the status table says what exists.
+
+## Status on 2026-12-28
+
+Tested on x86_64 in nested X11 sessions only.
+
+| Area | Status | Missing |
+|---|---|---|
+| Session manager | Done for X11 | Readiness for Wayland, a default session file |
+| Window manager | Done for X11 | Tiling, configurable shortcuts |
+| Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, more than one monitor, real status icons, screen readers |
+| Wallpaper and personalization | Works | A dialog for own colours and pictures |
+| Desktop icons | First version | Moving, renaming, deleting, keyboard |
+| Quick actions | First version | The full action center, Bluetooth, brightness; most of it untried on a real computer |
+| Look of GTK and Qt applications | Works | Qt 5 untried |
+| Lock screen | Designed (D-031) | All code |
+| Notifications | Designed | All code |
+| Settings application | Not started | |
+| Wayland session | Prototype W1 only | The compositor and all components |
+| ARM64, x86, ARMHF | Cross builds defined | Builds of the whole project, tests on hardware |
+| Real hardware | Not tried | A login session, sleep, legacy computers |
+| Packages and installation | Not started | Licence, session entry, PAM file |
 
 ## P0 — Foundation requirements
 
@@ -43,6 +64,7 @@ A roadmap item is not implemented merely because it appears here. Mark a feature
 2. Minimal process/session prototype. **Done:** `oneros-session`, see [SESSION.md](SESSION.md). Not yet ready for Wayland.
 3. Nested window-based development runner. **Done** for X11: `make run`.
 4. Backend feasibility prototypes for Wayland and X11. **Done**, see [DISPLAY-BACKENDS.md](DISPLAY-BACKENDS.md). Not tried on a real screen.
-5. Minimal visible desktop surface.
-6. Window operations and basic application launching. Window operations are **done** for X11, see [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
-7. Initial low-resource measurements.
+5. Minimal visible desktop surface. **Done** for X11, see [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+6. Window operations and basic application launching. **Done** for X11, see [WINDOW-MANAGER.md](WINDOW-MANAGER.md).
+7. Initial low-resource measurements. **Partly:** memory and wakeups on x86_64; nothing on old hardware.
+8. Lock screen for X11, see [LOCK-SCREEN.md](LOCK-SCREEN.md).

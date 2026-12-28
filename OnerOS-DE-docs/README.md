@@ -35,7 +35,7 @@ Start with [docs/README.md](docs/README.md).
 
 ## Project status
 
-The native implementation is at the planning/foundation stage. Documents describe agreed direction and intended requirements; they do not imply that features are implemented.
+Early development: a basic X11 desktop works, a Wayland session does not exist yet. [Roadmap and status](docs/ROADMAP.md) says what is done. Documents also describe intended requirements, which do not imply that features are implemented.
 
 ## Contributing
 
