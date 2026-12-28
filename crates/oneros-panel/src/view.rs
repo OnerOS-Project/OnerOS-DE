@@ -135,6 +135,11 @@ impl View {
         (left..left + width).contains(&(f32::from(x) / self.scale))
     }
 
+    /// Whether this device pixel is on the status icons or the clock.
+    pub fn status_at(&self, x: i16) -> bool {
+        f32::from(x) / self.scale >= self.status() - ICON_STEP / 4.0
+    }
+
     fn status(&self) -> f32 {
         self.width - self.clock_width() - 3.0 * ICON_STEP
     }

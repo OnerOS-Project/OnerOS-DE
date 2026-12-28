@@ -302,6 +302,19 @@ impl Apps {
         xterm(&self.list).or_else(|| self.list.iter().position(is_terminal))
     }
 
+    /// Open a file or folder with the application chosen for it.
+    pub fn open(&mut self, path: &Path) -> std::io::Result<()> {
+        self.reap();
+        let mut command = Command::new("xdg-open");
+        command
+            .arg(path)
+            .env_remove("ONEROS_SESSION_PID")
+            .stdin(Stdio::null())
+            .process_group(0);
+        self.running.push(command.spawn()?);
+        Ok(())
+    }
+
     pub fn start(&mut self, index: usize) {
         self.reap();
         let entry = &self.list[index].entry;

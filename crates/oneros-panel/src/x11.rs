@@ -32,10 +32,14 @@ use crate::clock::MinuteTimer;
 use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
+use crate::finder::{self, Chosen, Finder};
 use crate::look::Look;
 use crate::menu::{self, Action, Key, Menu};
 use crate::personal::{self, Personal};
 use crate::previews::{self, Hit, Preview, Previews};
+use crate::quick::{self, Quick};
+use crate::search::{self, News, Search};
+use crate::system::{self, State};
 use crate::view::{Span, View, Workspaces};
 use crate::xsettings::Settings;
 
@@ -75,6 +79,8 @@ enum Content {
     Desktop(Context),
     Notice(Notice),
     Personal(Personal),
+    Finder(Finder),
+    Quick(Quick),
 }
 
 impl Content {
@@ -84,6 +90,8 @@ impl Content {
             Self::Desktop(menu) => menu.picture(),
             Self::Notice(menu) => menu.picture(),
             Self::Personal(menu) => menu.picture(),
+            Self::Finder(menu) => menu.picture(),
+            Self::Quick(menu) => menu.picture(),
         }
     }
 
@@ -92,6 +100,8 @@ impl Content {
             Self::Start(_) => menu::RADIUS,
             Self::Desktop(_) | Self::Notice(_) => context::RADIUS,
             Self::Personal(_) => personal::RADIUS,
+            Self::Finder(_) => finder::RADIUS,
+            Self::Quick(_) => quick::RADIUS,
         }
     }
 
@@ -101,6 +111,8 @@ impl Content {
             Self::Desktop(menu) => menu.prepare(look, backdrop),
             Self::Notice(menu) => menu.prepare(look, backdrop),
             Self::Personal(menu) => menu.prepare(look, backdrop),
+            Self::Finder(menu) => menu.prepare(look, backdrop),
+            Self::Quick(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -110,6 +122,8 @@ impl Content {
             Self::Desktop(menu) => menu.draw(fonts, look),
             Self::Notice(menu) => menu.draw(fonts, look),
             Self::Personal(menu) => menu.draw(fonts, look),
+            Self::Finder(menu) => menu.draw(fonts, look, apps),
+            Self::Quick(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -119,6 +133,8 @@ impl Content {
             Self::Desktop(menu) => menu.point(x, y),
             Self::Notice(_) => false,
             Self::Personal(menu) => menu.point(x, y),
+            Self::Finder(menu) => menu.point(x, y),
+            Self::Quick(menu) => menu.point(x, y),
         }
     }
 
@@ -128,12 +144,16 @@ impl Content {
             Self::Desktop(menu) => menu.click(x, y),
             Self::Notice(_) => Some(Action::Close),
             Self::Personal(menu) => menu.click(x, y),
+            Self::Finder(menu) => menu.click(x, y, &apps.list),
+            Self::Quick(menu) => menu.click(x, y),
         }
     }
 
     fn scroll(&mut self, down: bool) -> Option<Action> {
         match self {
             Self::Start(menu) => menu.scroll(down),
+            Self::Finder(menu) => menu.scroll(down),
+            Self::Quick(menu) => menu.scroll(!down),
             _ => None,
         }
     }
@@ -144,6 +164,34 @@ impl Content {
             Self::Desktop(menu) => menu.key(key),
             Self::Notice(_) => Some(Action::Close),
             Self::Personal(menu) => menu.key(key),
+            Self::Finder(menu) => menu.key(key, &apps.list),
+            Self::Quick(menu) => menu.key(key),
+        }
+    }
+
+    /// Whether the pointer holds something that follows it everywhere.
+    fn is_held(&self) -> bool {
+        match self {
+            Self::Start(menu) => menu.is_scrolling(),
+            Self::Quick(menu) => menu.is_held(),
+            _ => false,
+        }
+    }
+
+    fn release(&mut self) -> Option<Action> {
+        match self {
+            Self::Start(menu) => menu.release().then_some(Action::Redraw),
+            Self::Quick(menu) => menu.release(),
+            _ => None,
+        }
+    }
+
+    /// The look as chosen in this surface, which stays open to show it.
+    fn appearance(&self) -> Option<&Appearance> {
+        match self {
+            Self::Personal(menu) => Some(&menu.appearance),
+            Self::Quick(menu) => Some(&menu.appearance),
+            _ => None,
         }
     }
 }
@@ -179,11 +227,13 @@ struct Deadlines {
     show: Option<Instant>,
     /// Hide them.
     hide: Option<Instant>,
+    /// Store a picture of the screen.
+    screenshot: Option<Instant>,
 }
 
 impl Deadlines {
     fn timeout(&self) -> PollTimeout {
-        let next = [self.capture, self.show, self.hide]
+        let next = [self.capture, self.show, self.hide, self.screenshot]
             .into_iter()
             .flatten()
             .min();
@@ -228,6 +278,7 @@ struct Shell {
     pictures: HashMap<Window, Rc<Pixmap>>,
     previews: Option<(Window, Previews)>,
     deadlines: Deadlines,
+    search: Search,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -274,15 +325,23 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         let mut sources = [
             PollFd::new(shell.conn.stream().as_fd(), PollFlags::POLLIN),
             PollFd::new(timer.as_fd(), PollFlags::POLLIN),
+            PollFd::new(shell.search.as_fd(), PollFlags::POLLIN),
         ];
         match poll(&mut sources, shell.deadlines.timeout()) {
             Ok(_) | Err(Errno::EINTR) => {}
             Err(error) => return Err(error.into()),
         }
-        if sources[1].any() == Some(true) {
+        let [_, clock, search] = sources.map(|source| source.any() == Some(true));
+        if search {
+            shell.show_found()?;
+        }
+        if clock {
             shell.apps.reap();
             if let Some(span) = shell.view.set_clock(&mut shell.fonts, timer.next()?) {
                 shell.show_panel(span)?;
+            }
+            if matches!(&shell.popup, Some(p) if matches!(p.menu, Content::Quick(_))) {
+                shell.show_menu()?;
             }
         }
     }
@@ -315,6 +374,14 @@ fn window(conn: &RustConnection, root: Window, events: EventMask, popup: bool) -
         b"oneros-panel\0oneros-panel\0",
     )?;
     Ok(window)
+}
+
+/// Whether the session runs in a window of another desktop.
+fn is_nested() -> bool {
+    // The second is set by the development tools, for sessions without a window.
+    ["ONEROS_NESTED", "ONEROS_NESTED_ID"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some())
 }
 
 impl Shell {
@@ -402,6 +469,7 @@ impl Shell {
             pictures: HashMap::new(),
             previews: None,
             deadlines: Deadlines::default(),
+            search: Search::new()?,
             session,
         })
     }
@@ -437,9 +505,9 @@ impl Shell {
     fn refresh(&mut self) -> Result<()> {
         self.update_toolkits()?;
         self.hide_previews()?;
-        // Personalization stays, to show what it changes.
-        let personal = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Personal(_)));
-        if !personal {
+        // What changes the look stays, to show it.
+        let stays = |popup: &Popup| popup.menu.appearance().is_some();
+        if !self.popup.as_ref().is_some_and(stays) {
             self.close_menu()?;
         }
         self.wallpaper = Wallpaper::read(&self.conn, self.root, &self.wallpaper_atoms)?;
@@ -658,15 +726,12 @@ impl Shell {
             }
             Event::MotionNotify(e) => {
                 if let Some(popup) = &mut self.popup {
-                    // A held scroll bar follows the pointer everywhere.
-                    let scrolling =
-                        matches!(&popup.menu, Content::Start(menu) if menu.is_scrolling());
+                    let held = popup.menu.is_held();
                     let (x, y) = (
                         e.root_x - popup.area.x as i16,
                         e.root_y - popup.area.y as i16,
                     );
-                    if (popup.window == e.event || scrolling) && popup.menu.point(x, y, &self.apps)
-                    {
+                    if (popup.window == e.event || held) && popup.menu.point(x, y, &self.apps) {
                         self.show_menu()?;
                     }
                 }
@@ -717,6 +782,9 @@ impl Shell {
     fn on_time(&mut self) -> Result<()> {
         if due(&mut self.deadlines.capture) {
             self.take_picture()?;
+        }
+        if due(&mut self.deadlines.screenshot) {
+            self.screenshot()?;
         }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
@@ -879,7 +947,9 @@ impl Shell {
             let data = [target, e.time, 0, 0, 0];
             self.ask(self.root, self.atoms._NET_CURRENT_DESKTOP, data)?;
         } else if e.detail == 1 && !was_open && self.view.search_at(e.event_x) {
-            self.open_menu()?;
+            self.open_finder()?;
+        } else if e.detail == 1 && !was_open && self.view.status_at(e.event_x) {
+            self.open_quick()?;
         }
         Ok(())
     }
@@ -894,15 +964,8 @@ impl Shell {
             self.apps.save_docked();
             return self.show_dock();
         }
-        if let Some(Popup {
-            menu: Content::Start(menu),
-            ..
-        }) = &mut self.popup
-            && menu.release()
-        {
-            self.show_menu()?;
-        }
-        Ok(())
+        let action = self.popup.as_mut().and_then(|popup| popup.menu.release());
+        action.map_or(Ok(()), |action| self.act(action))
     }
 
     /// Move the pressed application in the dock. The others make room at once.
@@ -1006,7 +1069,7 @@ impl Shell {
 
     /// Open the menu of the desktop at the pointer.
     fn open_context(&mut self, x: i16, y: i16) -> Result<()> {
-        let can_quit = self.session.is_some() && std::env::var_os("ONEROS_NESTED").is_some();
+        let can_quit = self.session.is_some() && is_nested();
         let Some(menu) = Context::new(self.scale, context::desktop(self.apps.terminal(), can_quit))
         else {
             return Ok(());
@@ -1055,6 +1118,11 @@ impl Shell {
                 ("Nie udało się utworzyć".to_owned(), error.to_string())
             }
         };
+        self.notify(title, detail, at)
+    }
+
+    /// Say something, at this place or in the middle.
+    fn notify(&mut self, title: String, detail: String, at: Option<Area>) -> Result<()> {
         let Some(notice) = Notice::new(self.scale, title, detail) else {
             return Ok(());
         };
@@ -1072,6 +1140,161 @@ impl Shell {
         self.open_popup(Content::Notice(notice), area)
     }
 
+    /// Logical space between the panel and the lower edge of the screen, and
+    /// where it begins.
+    fn space_below(&self) -> ((f32, f32), i32) {
+        let gap = self.pixels(dock::GAP);
+        let top = self.view.size().1 + gap;
+        let size = (
+            self.screen.0.saturating_sub(2 * gap) as f32 / self.scale,
+            self.screen.1.saturating_sub(top + gap) as f32 / self.scale,
+        );
+        (size, top as i32)
+    }
+
+    fn open_finder(&mut self) -> Result<()> {
+        self.close_menu()?;
+        if self.apps.refresh() {
+            self.update_dock(true)?;
+        }
+        let (space, top) = self.space_below();
+        let Some(finder) = Finder::new(self.scale, space, &self.apps.list) else {
+            return Ok(());
+        };
+        let size = whole(finder.picture());
+        let area = self.fit(Area {
+            x: (self.screen.0 as i32 - size.width as i32) / 2,
+            y: top,
+            ..size
+        });
+        self.open_popup(Content::Finder(finder), area)
+    }
+
+    /// Look for files with the text that is now in Finder.
+    fn find(&mut self) -> Result<()> {
+        self.search.stop();
+        if let Some(Popup {
+            menu: Content::Finder(finder),
+            ..
+        }) = &mut self.popup
+            && finder.wants_files()
+        {
+            let started = search::home().map(|home| self.search.start(home, finder.query()));
+            if let Some(Err(error)) = &started {
+                eprintln!("oneros-panel: cannot search: {error}");
+            }
+            if !matches!(started, Some(Ok(()))) {
+                finder.done();
+            }
+        }
+        self.show_menu()
+    }
+
+    fn show_found(&mut self) -> Result<()> {
+        let news = self.search.news();
+        let Some(Popup {
+            menu: Content::Finder(finder),
+            ..
+        }) = &mut self.popup
+        else {
+            return Ok(());
+        };
+        if news.is_empty() {
+            return Ok(());
+        }
+        for news in news {
+            match news {
+                News::Found(found) => finder.add(found, &self.apps.list),
+                News::Done => finder.done(),
+            }
+        }
+        self.show_menu()
+    }
+
+    fn open_found(&mut self) -> Result<()> {
+        let Some(Popup {
+            menu: Content::Finder(finder),
+            ..
+        }) = &self.popup
+        else {
+            return Ok(());
+        };
+        match finder.chosen() {
+            Some(Chosen::App(app)) => self.act(Action::Start(app)),
+            Some(Chosen::Setting(action)) => self.act(action),
+            Some(Chosen::Path(path)) => {
+                self.close_menu()?;
+                match self.apps.open(&path) {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("oneros-panel: xdg-open: {error}");
+                        self.notify("Nie udało się otworzyć".to_owned(), error.to_string(), None)
+                    }
+                }
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn open_quick(&mut self) -> Result<()> {
+        self.close_menu()?;
+        // Network and power belong to the desktop that shows our window.
+        let guest = is_nested() || self.session.is_none();
+        let state = State::read(guest);
+        let look = self.appearance.clone();
+        let Some(quick) = Quick::new(self.scale, state, look, self.session.is_some()) else {
+            return Ok(());
+        };
+        let size = whole(quick.picture());
+        let area = self.fit(Area {
+            x: self.screen.0 as i32 - size.width as i32 - self.pixels(dock::GAP) as i32,
+            y: self.space_below().1,
+            ..size
+        });
+        self.open_popup(Content::Quick(quick), area)
+    }
+
+    /// Pass on what was changed in the quick actions, and show it.
+    fn change_system(&mut self, action: Action) -> Result<()> {
+        if let Some(Popup {
+            menu: Content::Quick(quick),
+            ..
+        }) = &self.popup
+        {
+            match (action, quick.state.volume, quick.state.network.wifi) {
+                (Action::SetVolume, Some(volume), _) => system::set_volume(volume.percent),
+                (Action::SetMuted, Some(volume), _) => system::set_muted(volume.muted),
+                (Action::SetWifi, _, Some(on)) => system::set_wifi(on),
+                _ => {}
+            }
+        }
+        self.show_menu()
+    }
+
+    fn screenshot(&mut self) -> Result<()> {
+        let screen = Area {
+            x: 0,
+            y: 0,
+            width: self.screen.0,
+            height: self.screen.1,
+        };
+        let Some(picture) = download(&self.conn, self.root, screen)? else {
+            return Ok(());
+        };
+        let saved = picture
+            .encode_png()
+            .map_err(std::io::Error::other)
+            .and_then(|png| files::save_screenshot(&png));
+        let (title, detail) = match saved {
+            Ok(path) => ("Zapisano zrzut ekranu".to_owned(), files::short(&path)),
+            Err(error) => {
+                eprintln!("oneros-panel: cannot store the screenshot: {error}");
+                ("Nie udało się zapisać".to_owned(), error.to_string())
+            }
+        };
+        self.notify(title, detail, None)
+    }
+
     fn open_personal(&mut self) -> Result<()> {
         self.close_menu()?;
         let Some(personal) = Personal::new(self.scale, self.appearance.clone()) else {
@@ -1083,14 +1306,11 @@ impl Shell {
 
     /// Store what was chosen, tell the other components and draw with it.
     fn apply_look(&mut self) -> Result<()> {
-        let Some(Popup {
-            menu: Content::Personal(personal),
-            ..
-        }) = &self.popup
-        else {
+        let chosen = self.popup.as_ref().and_then(|p| p.menu.appearance());
+        let Some(appearance) = chosen.cloned() else {
             return Ok(());
         };
-        self.appearance = personal.appearance.clone();
+        self.appearance = appearance;
         if let Some(path) = &self.settings {
             match settings::save_appearance(path, &self.appearance) {
                 Ok(()) => {
@@ -1199,6 +1419,7 @@ impl Shell {
 
     fn close_menu(&mut self) -> Result<()> {
         if let Some(popup) = self.popup.take() {
+            self.search.stop();
             self.ungrab()?;
             self.conn.destroy_window(popup.window)?;
             self.dock.menu_open = false;
@@ -1241,6 +1462,24 @@ impl Shell {
         match action {
             Action::Close => self.close_menu(),
             Action::Redraw => self.show_menu(),
+            Action::Find => self.find(),
+            Action::OpenFound => self.open_found(),
+            Action::OpenQuick => self.open_quick(),
+            Action::SetVolume | Action::SetMuted | Action::SetWifi => self.change_system(action),
+            Action::Screenshot => {
+                self.close_menu()?;
+                // Windows need a moment to draw what was covered.
+                self.deadlines.screenshot = Some(Instant::now() + SETTLE);
+                Ok(())
+            }
+            Action::Power(power) => {
+                self.close_menu()?;
+                // Quick actions offer it only outside of a window.
+                if !is_nested() {
+                    system::power(power);
+                }
+                Ok(())
+            }
             Action::Start(app) => {
                 self.close_menu()?;
                 self.apps.start(app);

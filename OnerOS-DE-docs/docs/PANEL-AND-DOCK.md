@@ -1,6 +1,6 @@
 # Panel and Dock
 
-Design specification. **Of all this, only the panel of `oneros-2026` exists, on X11.** The three layouts are agreed (D-017); sizes, colours and details are proposals until tried in the native version.
+Design specification. **Of all this, only the layout `oneros-2026` exists, on X11.** The three layouts are agreed (D-017); sizes, colours and details are proposals until tried in the native version.
 
 ## Layouts
 
@@ -72,7 +72,7 @@ Opens below the search field, arranged like a file manager's search:
 
 It is 680 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
 
-How files are found is open. A permanent index costs memory and disk activity, so the first version should look only at names in the home directory, and only while searching.
+There is no index, which would cost memory and disk activity. A thread looks at the names in the home directory while someone is searching, from two characters on, and ends with the search. It skips hidden folders, does not follow links, and stops after 200 results or 300,000 names. Whether to add an index is open.
 
 ## Cost
 
@@ -86,7 +86,8 @@ How files are found is open. A permanent index costs memory and disk activity, s
 
 | | Works | Missing |
 |---|---|---|
-| Panel | Workspaces with click and wheel, clock; the search field opens the start menu | Network, volume and battery are only drawn; search, action center |
+| Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
+| Search | All four scopes, preview with the first lines of text files, `xdg-open` for files | Pictures in the preview, sorting files, a key to open it |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |

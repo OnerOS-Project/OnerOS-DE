@@ -93,6 +93,8 @@ This file records currently agreed project direction. Update it when a decision 
 - Panel, dock and start menu in one process, the wallpaper in another; reasons in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md) and [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
 - The `_ONEROS_WALLPAPER` property described in [WALLPAPERS.md](WALLPAPERS.md). Implemented, open to change.
 - The `_ONEROS_APPEARANCE_CHANGED` message described in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md). Implemented, open to change.
+- Searching files without an index, in a thread of the panel that lives only during a search ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented as a prototype, open to change.
+- Quick actions in the process of the panel, using `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version, open to change.
 - The look of GTK and Qt applications as described in [APPLICATION-LOOK.md](APPLICATION-LOOK.md). Implemented, open to change.
 - A `make` command interface for build, test, run and cross-build targets.
 

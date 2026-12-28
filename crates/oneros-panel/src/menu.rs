@@ -6,6 +6,7 @@ use oneros_x11::Backdrop;
 use crate::apps::{App, Apps, MAX_PINS};
 use crate::files::Kind;
 use crate::look::{Look, SOFT, TEXT};
+use crate::system::Power;
 
 const PADDING: f32 = 12.0;
 const FIELD: f32 = 40.0;
@@ -35,6 +36,16 @@ pub enum Action {
     ApplyLook,
     LogOut,
     Redraw,
+    /// The text in Finder changed.
+    Find,
+    /// Open what is selected in Finder.
+    OpenFound,
+    OpenQuick,
+    SetVolume,
+    SetMuted,
+    SetWifi,
+    Screenshot,
+    Power(Power),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

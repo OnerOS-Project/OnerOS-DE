@@ -15,7 +15,7 @@ This directory contains project-level specifications for the native OnerOS deskt
 9. [Session manager](SESSION.md) — session file, restarts, shutdown and logs.
 10. [X11 window manager](WINDOW-MANAGER.md) — shortcuts, behaviour, and the interface for panels.
 11. [Panel and dock](PANEL-AND-DOCK.md) — design of the layouts, and what `oneros-panel` implements.
-12. [Action center](ACTION-CENTER.md) — quick settings, network, Bluetooth, notifications and the Glass style; not implemented yet.
+12. [Action center](ACTION-CENTER.md) — quick settings, network, Bluetooth, notifications and the Glass style; only a small first version exists.
 13. [Wallpapers](WALLPAPERS.md) — supplied pictures and how they are changed; pictures only, the code is not written yet.
 14. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
 

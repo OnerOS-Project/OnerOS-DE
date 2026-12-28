@@ -1,8 +1,24 @@
 # Action Center
 
-Design specification. **Nothing here is implemented yet.** That there will be an optional Glass style is agreed (D-019); contents and sizes are proposals.
+Design specification. **Only a small first version exists**, called quick actions; see [What exists](#what-exists). That there will be an optional Glass style is agreed (D-019); contents and sizes are proposals.
 
 The action center opens from the status area or the clock in the panel. It makes one thing easy: changing a setting without leaving the current work. It is the same in all three panel layouts.
+
+## What exists
+
+A click on the status icons or the clock opens it, on X11 only:
+
+| Part | Works | Condition |
+|---|---|---|
+| Wi-Fi switch | Through `nmcli` | A wireless device and NetworkManager; otherwise the tile only shows whether there is a connection |
+| Glass, Personalization, screenshot | Yes; the picture goes to the folder for pictures | None |
+| Volume and mute | Through `wpctl` (PipeWire) | Its server can be reached |
+| Battery | Percent, read when it opens | There is a battery |
+| Suspend, restart, power off | Through `systemctl`; the last two and logging out ask for a second click | Not in a session that runs in a window |
+
+- The values are read when it opens and do not follow changes from elsewhere.
+- The shell waits for these programs, at most 0.4 s each. Following events over D-Bus would avoid that; see the open points.
+- The volume was only tried with a stand-in for `wpctl`. The Wi-Fi switch, battery, suspend, restart and power off have not been tried on a real computer.
 
 ## Contents
 
