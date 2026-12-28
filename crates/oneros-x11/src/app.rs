@@ -8,7 +8,7 @@ use nix::poll::{PollFd, PollFlags, poll};
 use oneros_core::appearance::{Appearance, Style};
 use oneros_core::settings;
 use oneros_draw::{Fonts, Painter};
-use oneros_ui::{App, Button, Held, Input, Look, Request, timeout};
+use oneros_ui::{App, Button, Held, Input, Look, Pointer, Request, timeout};
 use x11rb::connection::Connection as _;
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::Event;
@@ -22,6 +22,9 @@ use crate::{Area, Result, create_window, place, read_key, upload, whole};
 
 /// Two clicks within this many milliseconds and pixels are one double click.
 const TWICE: (u32, f32) = (400, 6.0);
+
+/// The arrow for both sides in the standard X11 cursor font.
+const SIDEWAYS: u16 = 108;
 
 /// Rows of pixels that are compared and sent together.
 const STRIP: u32 = 16;
@@ -105,6 +108,9 @@ struct Host<'a, A> {
     /// What the server has, as one number for each strip.
     sent: Vec<u64>,
     closed: bool,
+    pointer: Pointer,
+    /// Made when it is needed first.
+    sideways: Option<Cursor>,
 }
 
 pub fn held(state: KeyButMask) -> Held {
@@ -208,6 +214,8 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         visible: true,
         sent: Vec::new(),
         closed: false,
+        pointer: Pointer::Arrow,
+        sideways: None,
     };
     host.restyle(&appearance)?;
     host.show()?;
@@ -422,6 +430,44 @@ impl<A: App> Host<'_, A> {
                 Request::Close => self.close(),
             }
         }
+        self.point()
+    }
+
+    /// Give the pointer the look that the application wants.
+    fn point(&mut self) -> Result<()> {
+        let pointer = self.app.pointer();
+        if std::mem::replace(&mut self.pointer, pointer) == pointer {
+            return Ok(());
+        }
+        let cursor = match (pointer, self.sideways) {
+            // The one of the window around ours.
+            (Pointer::Arrow, _) => x11rb::NONE,
+            (Pointer::Sideways, Some(cursor)) => cursor,
+            (Pointer::Sideways, None) => {
+                let font = self.conn.generate_id()?;
+                self.conn.open_font(font, b"cursor")?;
+                let cursor = self.conn.generate_id()?;
+                let (glyph, white) = (SIDEWAYS, u16::MAX);
+                self.conn.create_glyph_cursor(
+                    cursor,
+                    font,
+                    font,
+                    glyph,
+                    glyph + 1,
+                    white,
+                    white,
+                    white,
+                    0,
+                    0,
+                    0,
+                )?;
+                self.conn.close_font(font)?;
+                self.sideways = Some(cursor);
+                cursor
+            }
+        };
+        let aux = ChangeWindowAttributesAux::new().cursor(cursor);
+        self.conn.change_window_attributes(self.window, &aux)?;
         Ok(())
     }
 

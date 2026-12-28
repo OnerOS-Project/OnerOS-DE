@@ -13,7 +13,7 @@ pub mod parts;
 mod text;
 mod timer;
 
-pub use app::{App, Button, Clip, Held, Input, Request};
+pub use app::{App, Button, Clip, Held, Input, Pointer, Request};
 pub use editing::{Editing, Fields, Outcome};
 pub use key::Key;
 pub use look::{Look, Place};

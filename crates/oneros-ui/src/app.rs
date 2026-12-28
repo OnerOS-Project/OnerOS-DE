@@ -62,6 +62,15 @@ pub enum Request {
     Close,
 }
 
+/// What the pointer looks like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+    #[default]
+    Arrow,
+    /// Something can be moved to the left and right.
+    Sideways,
+}
+
 pub trait App {
     /// Shown by the window manager. Read after every change.
     fn title(&self) -> String;
@@ -76,6 +85,11 @@ pub trait App {
 
     /// Returns whether to draw.
     fn input(&mut self, input: Input, requests: &mut Vec<Request>) -> bool;
+
+    /// What the pointer looks like where it is now. Read after every input.
+    fn pointer(&self) -> Pointer {
+        Pointer::Arrow
+    }
 
     fn draw(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look);
 

@@ -53,7 +53,7 @@ Logs can hold private data. Ctrl+C copies one entry; nothing is sent anywhere.
 
 ## Task manager: `oneros-tasks`
 
-- The edges between columns can be dragged: one column gets what its neighbour loses, and the names have the rest. A double click on an edge brings all of them back. Widths are kept in `tasks.conf`, apart for the advanced view.
+- The edges between columns can be dragged: one column gets what its neighbour loses, and the names have the rest. Over an edge the pointer turns into a double arrow. A double click on an edge brings all of them back. Widths are kept in `tasks.conf`, apart for the advanced view.
 - **Aplikacje** are processes with a window, found through `_NET_WM_PID`. Their numbers include the processes they started. **Wszystkie procesy** and **Drzewo** show everything but the threads of the kernel. "Zaawansowane" adds state, nice, unit of systemd, the place in the kernel where a process waits, and priority.
 - **Zasoby** has a chart of the last minute for processor, memory, disk and network. Only real disks and network devices count, so nothing is counted twice.
 - "Procesor" is the share of all processors together. "Pamięć" is what only this process uses (resident minus shared). Disk use of other users' processes is unknown, shown as "–".

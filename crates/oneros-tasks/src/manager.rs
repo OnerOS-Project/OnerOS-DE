@@ -11,7 +11,7 @@ use oneros_core::appearance::Appearance;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
 use oneros_ui::parts::Scroll;
-use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
+use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Pointer, Request};
 use oneros_ui::{Editing, Fields, Outcome, Text};
 
 use crate::names::{Application, Names};
@@ -479,6 +479,14 @@ impl Fields for Manager {
 
 impl App for Manager {
     fn title(&self) -> String {
+    fn pointer(&self) -> Pointer {
+        if self.held_edge.is_some() || matches!(self.hover, Some(Control::Edge(_))) {
+            Pointer::Sideways
+        } else {
+            Pointer::Arrow
+        }
+    }
+
         "Menedżer zadań".to_owned()
     }
 
