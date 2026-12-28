@@ -161,6 +161,12 @@ impl Guard {
                 self.tell(Input::Refused);
             }
             self.conn.flush()?;
+            // Sending can also have received events. They wait in the connection,
+            // where `poll` does not see them.
+            if let Some(event) = self.conn.poll_for_event()? {
+                self.handle(&event)?;
+                continue;
+            }
             let mut sources = vec![PollFd::new(self.conn.stream().as_fd(), PollFlags::POLLIN)];
             let face = self.face.as_ref().map(|face| {
                 sources.push(PollFd::new(face.wire.stream().as_fd(), PollFlags::POLLIN));

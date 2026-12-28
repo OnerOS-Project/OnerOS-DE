@@ -9,7 +9,8 @@ mod window;
 use std::error::Error;
 
 use oneros_draw::Pixmap;
-use x11rb::connection::RequestConnection;
+use x11rb::connection::{Connection as _, RequestConnection};
+use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
@@ -103,6 +104,14 @@ pub fn download(conn: &RustConnection, source: Drawable, area: Area) -> Result<O
         *pixel = [from[2], from[1], from[0], 255];
     }
     Ok(Some(picture))
+}
+
+/// The event that was put aside, or the next one.
+pub fn next_event(conn: &RustConnection, waiting: &mut Option<Event>) -> Result<Option<Event>> {
+    match waiting.take() {
+        None => Ok(conn.poll_for_event()?),
+        event => Ok(event),
+    }
 }
 
 /// Read a property made of 32-bit values. Empty if the window or property does

@@ -25,8 +25,8 @@ use oneros_draw::{Fonts, Icon, Pixmap};
 use oneros_ui::clock::MinuteTimer;
 use oneros_ui::{Key, Look, due, timeout};
 use oneros_x11::{
-    Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, download, grab, keep_picture, place,
-    read_key, read32, round_corners, show_popup, ungrab, upload, whole,
+    Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, download, grab, keep_picture,
+    next_event, place, read_key, read32, round_corners, show_popup, ungrab, upload, whole,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -360,9 +360,10 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         shell.apps.list.len()
     );
 
+    let mut waiting = None;
     loop {
         let mut changes = Changes::default();
-        while let Some(event) = shell.conn.poll_for_event()? {
+        while let Some(event) = next_event(&shell.conn, &mut waiting)? {
             shell.handle(&event, &mut changes)?;
         }
         if changes.wallpaper {
@@ -383,6 +384,12 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         }
         shell.on_time()?;
         shell.conn.flush()?;
+        // Sending can also have received events. They wait in the connection,
+        // where `poll` does not see them.
+        waiting = shell.conn.poll_for_event()?;
+        if waiting.is_some() {
+            continue;
+        }
         let mut sources = [
             PollFd::new(shell.conn.stream().as_fd(), PollFlags::POLLIN),
             PollFd::new(timer.as_fd(), PollFlags::POLLIN),

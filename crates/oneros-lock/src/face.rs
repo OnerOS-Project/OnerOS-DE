@@ -15,7 +15,8 @@ use oneros_draw::Fonts;
 use oneros_ui::clock::{MinuteTimer, day_month, weekday_name};
 use oneros_ui::{Look, Place, due, timeout};
 use oneros_x11::{
-    Area, Result, Wallpaper, WallpaperAtoms, create_window, place, read_layouts, set_layout, upload,
+    Area, Result, Wallpaper, WallpaperAtoms, create_window, next_event, place, read_layouts,
+    set_layout, upload,
 };
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
@@ -191,8 +192,9 @@ impl Face {
         let mut changed = true;
         let mut shown = false;
         let mut rest = Some(Instant::now() + REST);
+        let mut waiting = None;
         loop {
-            while let Some(event) = self.conn.poll_for_event()? {
+            while let Some(event) = next_event(&self.conn, &mut waiting)? {
                 match event {
                     Event::Expose(e) => {
                         let area = Area {
@@ -224,6 +226,12 @@ impl Face {
                 }
             }
             self.conn.flush()?;
+            // Sending can also have received events. They wait in the connection,
+            // where `poll` does not see them.
+            waiting = self.conn.poll_for_event()?;
+            if waiting.is_some() {
+                continue;
+            }
             let mut sources = [
                 PollFd::new(self.conn.stream().as_fd(), PollFlags::POLLIN),
                 PollFd::new(self.wire.stream().as_fd(), PollFlags::POLLIN),
