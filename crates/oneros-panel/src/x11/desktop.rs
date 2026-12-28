@@ -7,8 +7,7 @@ use std::time::Instant;
 
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
 use oneros_draw::Pixmap;
-use oneros_x11::{Area, upload};
-use x11rb::connection::Connection as _;
+use oneros_x11::Area;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -88,8 +87,10 @@ impl Shell {
         {
             return Ok(());
         }
-        // Its entries refer to icons by position.
-        if matches!(&self.popup, Some(popup) if matches!(popup.menu, Content::Desktop(_))) {
+        // Its entries refer to icons by position, unless they are of the start menu.
+        if self.under.is_none()
+            && matches!(&self.popup, Some(popup) if matches!(popup.menu, Content::Desktop(_)))
+        {
             self.close_menu()?;
         }
         let pictures = self.apps.pictures();
@@ -176,16 +177,8 @@ impl Shell {
         ) else {
             return Ok(());
         };
-        // Kept by the server, which then draws it without asking us.
-        let conn = &self.conn;
-        let (picture, pixmap) = (painter.pixmap(), conn.generate_id()?);
-        let (width, height) = (picture.width() as u16, picture.height() as u16);
-        conn.create_pixmap(24, pixmap, self.root, width, height)?;
-        upload(conn, pixmap, self.gc, picture, whole(picture))?;
-        let aux = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
-        conn.change_window_attributes(tile.window, &aux)?;
-        conn.clear_area(false, tile.window, 0, 0, 0, 0)?;
-        conn.free_pixmap(pixmap)?;
+        self.keep_picture(tile.window, painter.pixmap())?;
+        self.conn.clear_area(false, tile.window, 0, 0, 0, 0)?;
         Ok(())
     }
 
@@ -292,7 +285,7 @@ impl Shell {
     }
 
     pub(super) fn add_icon(&mut self, app: usize) -> Result<()> {
-        self.close_menu()?;
+        self.close_front()?;
         let Some(file) = self.apps.file(app) else {
             return Ok(());
         };
@@ -301,6 +294,7 @@ impl Shell {
                 std::io::ErrorKind::AlreadyExists => "Ta ikona już tam jest".to_owned(),
                 _ => error.to_string(),
             };
+            self.close_menu()?;
             return self.notify("Nie dodano do pulpitu".to_owned(), detail, None);
         }
         self.read_desktop()

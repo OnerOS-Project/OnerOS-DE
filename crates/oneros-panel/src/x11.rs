@@ -287,6 +287,8 @@ struct Shell {
     dock_window: Window,
     dock_area: Area,
     popup: Option<Popup>,
+    /// The start menu, while the menu of an application lies above it.
+    under: Option<Popup>,
     press: Option<Press>,
     /// For GTK applications.
     toolkits: Option<Toolkits>,
@@ -485,6 +487,7 @@ impl Shell {
             dock,
             dock_window,
             popup: None,
+            under: None,
             press: None,
             toolkits,
             capture,
@@ -667,6 +670,7 @@ impl Shell {
                     _ if e.window == self.panel_window => self.view.picture(),
                     _ if e.window == self.dock_window => self.dock.picture(),
                     Some(popup) if e.window == popup.window => popup.menu.picture(),
+                    _ if self.is_under(e.window) => return Ok(()),
                     _ => match &self.previews {
                         Some((window, view)) if e.window == *window => view.picture(),
                         _ => return Ok(()),
@@ -1458,16 +1462,23 @@ impl Shell {
         let window = window(conn, self.root, events, true)?;
         self.place(window, area)?;
         self.round(window, area, radius)?;
-        let pixmap = conn.generate_id()?;
-        let (width, height) = (area.width as u16, area.height as u16);
+        self.keep_picture(window, picture)?;
+        conn.map_window(window)?;
+        Ok(window)
+    }
+
+    /// Give a window its picture as the background, which the server then draws
+    /// without asking us.
+    fn keep_picture(&self, window: Window, picture: &Pixmap) -> Result<()> {
+        let (conn, pixmap) = (&self.conn, self.conn.generate_id()?);
+        let (width, height) = (picture.width() as u16, picture.height() as u16);
         conn.create_pixmap(24, pixmap, self.root, width, height)?;
         upload(conn, pixmap, self.gc, picture, whole(picture))?;
         let aux = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
         conn.change_window_attributes(window, &aux)?;
-        conn.map_window(window)?;
         // The server keeps it as long as the window needs it.
         conn.free_pixmap(pixmap)?;
-        Ok(window)
+        Ok(())
     }
 
     fn round(&self, window: Window, area: Area, radius: f32) -> Result<()> {
@@ -1499,8 +1510,26 @@ impl Shell {
             self.search.stop();
             self.ungrab()?;
             self.conn.destroy_window(popup.window)?;
+            if let Some(under) = self.under.take() {
+                self.conn.destroy_window(under.window)?;
+            }
             self.dock.menu_open = false;
             self.show_dock()?;
+        }
+        Ok(())
+    }
+
+    fn is_under(&self, window: Window) -> bool {
+        self.under.as_ref().is_some_and(|u| u.window == window)
+    }
+
+    /// Close only the menu in front.
+    fn close_front(&mut self) -> Result<()> {
+        let Some(under) = self.under.take() else {
+            return self.close_menu();
+        };
+        if let Some(front) = self.popup.replace(under) {
+            self.conn.destroy_window(front.window)?;
         }
         Ok(())
     }
@@ -1528,11 +1557,29 @@ impl Shell {
             _ => None,
         });
         if let (3, Some(app)) = (e.detail, in_start) {
-            self.close_menu()?;
+            // It is uncovered later as it looks now.
+            if let Some(start) = &self.popup {
+                self.keep_picture(start.window, start.menu.picture())?;
+            }
+            self.under = self.popup.take();
             let icon = self.apps.list[app].icon.unwrap_or(Icon::Window);
             let (docked, file) = (self.apps.docked.contains(&app), self.apps.file(app));
             let entries = context::application(app, "Uruchom", icon, docked, file.is_some());
-            return self.open_entries(vec![entries], e.root_x, e.root_y);
+            self.open_entries(vec![entries], e.root_x, e.root_y)?;
+            if self.popup.is_none() {
+                self.popup = self.under.take();
+                return self.close_menu();
+            }
+            return Ok(());
+        }
+        if matches!(e.detail, 1..=3) && self.is_under(e.event) {
+            self.close_front()?;
+            // Another application may be meant.
+            return if e.detail == 3 {
+                self.menu_click(e)
+            } else {
+                Ok(())
+            };
         }
         if e.detail == 3 && desktop {
             self.close_menu()?;
@@ -1543,7 +1590,7 @@ impl Shell {
         };
         let inside = e.event == popup.window;
         let action = match e.detail {
-            1..=3 if !inside => Some(Action::Close),
+            1..=3 if !inside => return self.close_menu(),
             1 => popup.menu.click(e.event_x, e.event_y, &self.apps),
             4 | 5 if inside => popup.menu.scroll(e.detail == 5),
             _ => None,
@@ -1553,7 +1600,7 @@ impl Shell {
 
     fn act(&mut self, action: Action) -> Result<()> {
         match action {
-            Action::Close => self.close_menu(),
+            Action::Close => self.close_front(),
             Action::Redraw => self.show_menu(),
             Action::Find => self.find(),
             Action::OpenFound => self.open_found(),
@@ -1585,7 +1632,7 @@ impl Shell {
             Action::TrustIcon(index) => self.trust_icon(index),
             Action::RemoveIcon(index) => self.remove_icon(index),
             Action::ToggleDocked(app) => {
-                self.close_menu()?;
+                self.close_front()?;
                 self.apps.toggle_docked(app);
                 self.update_dock(true)
             }

@@ -106,7 +106,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 - `.desktop` files show the name and the icon of their program. The icon comes from `Icon=`: PNG and SVG files in the theme chosen for GTK, `hicolor`, then all other themes, then `pixmaps`. `index.theme` is not read. Without a picture, the line icon of the category or the first letter stands in. SVG files are drawn once by `resvg` (Rust, Apache-2.0 or MIT, on the same `tiny-skia`), without text, embedded pictures and compressed files. They cannot load other files.
 - A `.desktop` file could start anything, so it only does if it is executable or starts the same command as an installed application. Others keep their file name, and their menu offers to allow them, which makes the file executable.
-- "Dodaj do pulpitu" in the menu of an application, in the dock or by a right click in the start menu, puts a link on the desktop. "Usuń z pulpitu" is offered for links only and never removes a real file.
+- "Dodaj do pulpitu" in the menu of an application, in the dock or by a right click in the start menu, puts a link on the desktop. The start menu stays open below that menu. "Usuń z pulpitu" is offered for links only and never removes a real file.
 - Each icon is a small window of the type desktop. The server keeps its picture, so an exposed icon needs no work from the panel. Icons that do not fit on the screen are not shown.
 - Not there yet: moving icons, selecting several, renaming, deleting, and the keyboard.
 
