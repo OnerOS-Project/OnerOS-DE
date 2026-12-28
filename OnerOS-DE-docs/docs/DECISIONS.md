@@ -70,6 +70,8 @@ This file records currently agreed project direction. Update it when a decision 
 | D-062 | Screensaver | A state of the lock screen |
 | D-063 | Monitors | Arranged by the settings through RandR, confirmed within 15 seconds, remembered for each set |
 | D-064 | Hiding panel and dock | Never, always, or only from windows, each with its own setting |
+| D-068 | Card for volume and light | In the middle of the screen, for the keys that change them |
+| D-069 | Sound and Bluetooth | Outputs, inputs, programs and devices with pairing in the settings |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -321,7 +323,7 @@ This file records currently agreed project direction. Update it when a decision 
 
 ### D-055: Quick actions (2026-12-28)
 
-**Decision:** Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
+**Decision:** Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them. Since 2026-12-29 the sound goes directly to its server, and network, Bluetooth and lights over D-Bus; see the proposals.
 
 ### D-056: Construction of the lock screen (2026-12-28)
 
@@ -374,8 +376,18 @@ This file records currently agreed project direction. Update it when a decision 
 **Decision:** As in the design of `oneros-2026`, the dock ends with a button for notifications, which opens their list and marks new ones.
 **Consequences:** The list is the same as in the action center, which keeps it. Implemented on X11.
 
+### D-068: Card for volume and light (2026-12-29)
+
+**Decision:** When a key changes the volume, the brightness or the light below the keys, a card in the middle of the screen shows it with a bar ([ACTION-CENTER.md](ACTION-CENTER.md#keys-for-volume-and-light)). Implemented on X11.
+
+### D-069: Sound and Bluetooth in the settings (2026-12-29)
+
+**Decision:** The settings offer the output and the input of the sound, the volume of programs, and Bluetooth devices with pairing ([ACTION-CENTER.md](ACTION-CENTER.md#sound)). Implemented on X11 as a first version, not tried with real devices.
+
 ## Proposals requiring validation
 
+- An own small client for the native protocol of PulseAudio, on a thread of `oneros-panel`, for PipeWire and PulseAudio. `wpctl` only knows PipeWire and tells no changes; `libpulse` is a C library with its own main loop; the crate `pulseaudio` brings an asynchronous runtime. The price is about 600 lines to keep. Implemented as a first version.
+- Network, Bluetooth, battery and lights on another thread, over D-Bus, with `nmcli`, `rfkill` and `busctl` left for the switches. Implemented as a first version.
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations. The rules for windows in `oneros-core` are such a part; only X11 uses them so far.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
