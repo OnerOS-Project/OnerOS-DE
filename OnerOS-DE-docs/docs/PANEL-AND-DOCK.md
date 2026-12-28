@@ -93,7 +93,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 | | Works | Missing |
 |---|---|---|
 | Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
-| Search | All four scopes, preview with the first lines of text files, the default application for files | Pictures in the preview, sorting files, a key to open it |
+| Search | All four scopes, preview with the first lines of text files, the default application for files | Pictures in the preview, sorting files |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, Wayland |
@@ -120,7 +120,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 - A `.desktop` file could start anything, so it only does if it is executable or starts the same command as an installed application. Others keep their file name, and their menu offers to allow them, which makes the file executable.
 - "Dodaj do pulpitu" in the menu of an application, in the dock or by a right click in the start menu, puts a link on the desktop. The start menu stays open below that menu. "Usuń z pulpitu" is offered for links only and never removes a real file.
 - Each icon is a small window of the type desktop. The server keeps its picture, so an exposed icon needs no work from the panel. Icons that do not fit on the screen are not shown.
-- Not there yet: moving icons, selecting several, renaming, deleting, and the keyboard.
+- Not there yet: selecting several, deleting real files, opening with another application, and the keyboard.
 
 **Settings** are an ordinary window with a frame (D-038), so they appear in the dock and take part in switching and snapping. They open from the start menu, the search, the menu of the desktop and the action center. The pages are at the left below a field that finds them, also by further words; typing always goes there. Back and forward go through the pages that were open.
 

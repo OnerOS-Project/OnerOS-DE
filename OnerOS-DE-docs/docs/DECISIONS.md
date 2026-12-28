@@ -48,6 +48,18 @@ This file records currently agreed project direction. Update it when a decision 
 | D-040 | Content of windows | The server keeps it for all windows but fullscreen ones; no compositing manager |
 | D-041 | Calendar | A window of the shell process; events in an iCalendar file |
 | D-042 | Shared UI code | A small library of our own, `oneros-ui`; no toolkit |
+| D-043 | Asking for passwords | `oneros-agent`, a process of its own as the agent of polkit |
+| D-044 | Drives | Mounted through `udisksctl`; the list from the files of udev |
+| D-045 | Icons of themes | `oneros-icons`, drawn with `resvg` |
+| D-046 | Glass in applications | From the blurred wallpaper |
+| D-047 | Scale and resolutions | One scale for the whole desktop; own resolutions through RandR |
+| D-048 | Default applications | The files of freedesktop.org, for OnerOS only |
+| D-049 | `nix` in `oneros-core` | To rename files without overwriting others |
+| D-050 | Dock and workspaces | Running applications of the current workspace only; a setting adds the others |
+| D-051 | Growing icons of the dock | Settings of their own: on or off, size and time |
+| D-052 | Several monitors | Panel and dock on the main one; settings add either to all others |
+| D-053 | Text fields | One common field with selection and a menu; passwords can be pasted, not copied |
+| D-054 | Another desktop from the lock screen | Off by default; two questions, then the password |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -272,6 +284,31 @@ This file records currently agreed project direction. Update it when a decision 
 
 **Decision:** `oneros-core` depends on `nix` (feature `fs`), to rename files without overwriting others.
 
+### D-050: The dock follows the workspace (2026-12-28)
+
+**Decision:** Beside the pinned applications, the dock shows only those with a window on the current workspace. "Pokazuj aplikacje z innych pulpitów" (`dock-all-workspaces`), off by default, adds those of all others.
+**Consequences:** It matches Alt+Tab (D-035). What runs elsewhere is seen in the overview and by the marks below the numbers of workspaces. Implemented on X11.
+
+### D-051: Growing icons of the dock (2026-12-28)
+
+**Decision:** Icons grow below the pointer, by 20% within 160 ms. Whether, how much and how fast are settings apart from the one for all animations.
+**Consequences:** Without animations, icons still grow, but at once. Implemented on X11.
+
+### D-052: Panel and dock on several monitors (2026-12-28)
+
+**Decision:** Both are on the main monitor. Two settings, off by default, add the panel or the dock to all others, where they show the same.
+**Consequences:** Every further monitor needs memory for its own surfaces; this has not been measured. Implemented on X11, tried with virtual monitors only.
+
+### D-053: Text fields (2026-12-28)
+
+**Decision:** All fields share one implementation in `oneros-ui`, with selection, the keys for the clipboard and a menu. Passwords, on the lock screen and in `oneros-agent`, have the same field, but cutting and copying are never possible.
+**Consequences:** A password that was pasted cannot be made visible on the lock screen, or anyone in front of it could read the clipboard ([LOCK-SCREEN.md](LOCK-SCREEN.md)). `oneros-ui` depends on `zeroize`, which was in use already.
+
+### D-054: Another desktop from the lock screen (2026-12-28)
+
+**Decision:** Off by default. Choosing one asks twice, because it ends the session, and nothing happens without the right password. A preview asks once.
+**Consequences:** Unsaved changes are lost, and the password is needed again at the login screen. How the choice reaches the login screen is still a proposal, see below. Implemented as a first version, never run against a real login screen.
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
@@ -282,9 +319,9 @@ This file records currently agreed project direction. Update it when a decision 
 - Applications of our own, such as the file manager and the log viewer, each as a separate process on one shared window layer (`App` in `oneros-ui`, `app` in `oneros-x11`), without a toolkit ([APPLICATIONS.md](APPLICATIONS.md)). Implemented as a first version. A crash then ends one window, at the price of about 14 MB for each.
 - The music player of the action center speaks MPRIS from a thread of `oneros-panel` that lives only while the action center is open, with `rustbus` as elsewhere. Pictures of covers are decoded by `oneros-image`, a small library that was part of `oneros-files` (`jpeg-decoder`, `png`, `gif`, `image-webp`: all pure Rust, MIT or Apache-2.0). They come from other programs, which makes the memory-safe decoders and their limits on size matter. Implemented and tried with mpv on x86_64 only.
 - Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. If notifications or a tray need D-Bus as a server, this choice should be looked at again. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
-- Changing the desktop environment from the lock screen by storing the choice in AccountsService and ending the session, only after two questions and the right password, and off by default ([LOCK-SCREEN.md](LOCK-SCREEN.md)). The alternative, a second session beside the locked one through `dm-tool`, keeps programs open but takes the memory of two desktops and works with LightDM only. Implemented as a first version.
+- For D-054, storing the choice in AccountsService and then ending the session ([LOCK-SCREEN.md](LOCK-SCREEN.md)). The alternative, a second session beside the locked one through `dm-tool`, keeps programs open but takes the memory of two desktops and works with LightDM only. Implemented as a first version.
 - The screensaver as a state of the lock screen, not a program of its own ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented as a first version.
-- Monitors arranged by the settings page inside the panel through RandR, not by a program such as `xrandr` or `autorandr`: changes are applied together, must be confirmed within 15 seconds, and are remembered for each set of monitors in `displays.conf` ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Panel and dock are on the main monitor only. Implemented on X11 as a first version.
+- Monitors arranged by the settings page inside the panel through RandR, not by a program such as `xrandr` or `autorandr`: changes are applied together, must be confirmed within 15 seconds, and are remembered for each set of monitors in `displays.conf` ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented on X11 as a first version.
 - Panel and dock that hide always or only from windows, each with its own setting, visible by default. The window manager tells whether a window reaches into their place, so that the panel need not follow every window ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented on X11 as a first version.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 

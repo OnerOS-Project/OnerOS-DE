@@ -10,16 +10,18 @@ Tested on x86_64 in nested X11 sessions only.
 |---|---|---|
 | Session manager | Done for X11 | Readiness for Wayland, a default session file |
 | Window manager | Done for X11 | Tiling, configurable shortcuts |
-| Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, a panel on every monitor, real status icons, screen readers |
+| Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, real status icons, screen readers |
 | Wallpaper and settings | Works | A dialog for own colours and pictures |
-| Desktop icons | First version | Moving, renaming, deleting, keyboard |
-| Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
+| Desktop icons | First version | Selecting several, deleting files, keyboard |
+| Quick actions | Works | Lists of networks and devices, events over D-Bus; the music player tried with mpv only; most of it untried on a real computer |
 | Calendar | Works | Editing events, repeated events, other time zones |
 | File manager | Works | See the next steps |
 | Task manager | Works | Icons of applications |
 | Log viewer | Works | Searches only the newest 2000 entries |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
-| Lock screen | Works on X11 | Trying a real account and real sleep; turning monitors off |
+| Lock screen | Works on X11 | Trying a real account, real sleep and the change to another desktop; turning monitors off |
+| Password dialog | First version | Trying the real polkit |
+| Restart of a hanging shell | First version | Trying games that take the whole screen by themselves |
 | Notifications | Designed | All code |
 | Displays | Works on X11 with imitated monitors | Trying real monitors, a scale for each one |
 | Wayland session | Prototype W1 only | The compositor and all components |
