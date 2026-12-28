@@ -92,7 +92,7 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 
 | | Works | Missing |
 |---|---|---|
-| Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons and the clock open the [quick actions](ACTION-CENTER.md) | The status icons always look the same |
+| Panel | Workspaces with click and wheel, clock; the search field opens the search, the status icons show the network, the volume, and the battery if there is one; they and the clock open the [quick actions](ACTION-CENTER.md) | — |
 | Search | All four scopes, preview with the first lines of text files, the default application for files | Pictures in the preview, sorting files |
 | Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
 | Start menu | Typing, arrow keys, wheel, scroll bar, categories, quick launch with up to five pins, [lock](LOCK-SCREEN.md), log out, suspend, restart and power off with a question | Switch user, which is on the lock screen, pinning by keyboard, accent-coloured quick launch |
@@ -140,7 +140,9 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 | Wallpaper | The supplied wallpapers, fit |
 | Windows | Snapping, what Alt+Tab shows |
 | Displays | Arrangement of the monitors, resolution, refresh rate, rotation, main monitor, profiles |
-| Network, sound | State; Wi-Fi switch, volume and mute where they can be changed |
+| Network | State; Wi-Fi switch where it can be changed |
+| [Bluetooth](ACTION-CENTER.md#bluetooth) | Switch, devices, search, pairing |
+| [Sound](ACTION-CENTER.md#sound) | Output, microphone, volume of programs |
 | Lock screen | When to lock ([LOCK-SCREEN.md](LOCK-SCREEN.md)) |
 | Screensaver | When it starts, what it shows, "Testuj" |
 | About | The computer, and the memory and processor time that our own processes in this session take. Measured every two seconds, only while this page can be seen; shared memory is divided among its users |

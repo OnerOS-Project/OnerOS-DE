@@ -18,6 +18,7 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 | Super+S | [Search everywhere](PANEL-AND-DOCK.md#search), and close the search again |
 | Super+P | [Choose which monitors show what](PANEL-AND-DOCK.md#implemented-oneros-panel) |
 | Ctrl+Alt+Shift+End | [Restart a shell that hangs](SESSION.md#when-the-shell-hangs); applications stay |
+| Keys for volume and light | [Change them](ACTION-CENTER.md#keys-for-volume-and-light) |
 | Super+L | [Lock the screen](LOCK-SCREEN.md) |
 | Super+Left, Super+Right | Left or right half of the screen |
 | Super+Up | From a half to a quarter, or maximize |
@@ -49,6 +50,8 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 The rules are in `oneros-core` (D-035). An application is all windows with the same `WM_CLASS`; a window without one counts for itself. Alt+Tab offers one window for each application, the one used last that is not minimized. Only the current workspace takes part, unless `switcher = all` is set in `appearance.conf`.
 
 The window that is chosen comes to the front at once, so switching works without the panel. For the panel, the root window has the property `_ONEROS_SWITCHER` (32-bit numbers): 1 if these are the windows of one application or else 0, the position of the chosen window, then the windows. It is empty when nothing is being switched. The panel shows it after 120 ms, so a quick Alt+Tab draws nothing. `_NET_ACTIVE_WINDOW` sent meanwhile ends the switch, which is how a click in it chooses.
+
+For the keys for volume and light it sends `_ONEROS_ADJUST` to the root window, with the number of the key in the list of `oneros-core/src/adjust.rs`, and keeps the keyboard, so that the keys repeat.
 
 For the overview, `oneros-wm` releases the keyboard and sends the client message `_ONEROS_OVERVIEW` to the root window. Without a panel nothing happens. The overview itself is described in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
 

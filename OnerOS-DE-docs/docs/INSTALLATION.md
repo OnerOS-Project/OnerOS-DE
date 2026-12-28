@@ -21,7 +21,7 @@ OnerOS DE is under the GPL, version 3 only. There are no ready packages. Whoever
 | Linux-PAM and its development files | The lock screen |
 | D-Bus | Notifications, icons of programs, passwords for polkit, the player, sleep |
 
-Useful, and looked for when needed: Roboto and Fira Code (fonts), Papirus (icons), a terminal such as `xterm`, `wpctl` (volume), `nmcli` (networks), `udisks2` (drives), `polkit`, `systemd` (sleep and shutting down), AccountsService (choosing another desktop on the lock screen).
+Useful, and looked for when needed: Roboto and Fira Code (fonts), Papirus (icons), a terminal such as `xterm`, PipeWire with `pipewire-pulse` or PulseAudio (sound), NetworkManager with `nmcli` (networks), BlueZ (Bluetooth), `rfkill`, `udisks2` (drives), `polkit`, `systemd` (sleep and shutting down), AccountsService (choosing another desktop on the lock screen).
 
 ## Linux other than NixOS
 

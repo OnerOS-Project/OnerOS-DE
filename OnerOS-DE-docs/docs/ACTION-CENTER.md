@@ -12,14 +12,15 @@ A click on the status icons or the clock opens it, on X11 only:
 |---|---|---|
 | Header | Takes a picture of the screen, into the folder for pictures. The line below the title says whether there is a connection and the battery in percent, or the name and state of what is below the pointer | None |
 | Wi-Fi, hotspot | `nmcli` | A wireless device and NetworkManager |
-| Bluetooth, airplane mode | `/sys/class/rfkill`, changed with `rfkill` | A radio, and the right to use `/dev/rfkill` |
+| Bluetooth | BlueZ over D-Bus, or `rfkill` without it. The right button opens the page with devices | A radio |
+| Airplane mode | `/sys/class/rfkill`, changed with `rfkill` | A radio, and the right to use `/dev/rfkill` |
 | Night light | Warmer colours through RandR; kept as `night-light` in `appearance.conf` | A screen with adjustable colours |
 | Power saving | The profile `power-saver` of power-profiles-daemon, through `busctl` | The daemon runs |
 | Screen casting | Starts `gnome-network-displays` | It is installed |
 | Rotation | Turns the screen by a quarter through RandR, and back | The driver can |
 | Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for notifications and the reminders of the calendar | None |
 | Settings | Opens the settings | None |
-| Volume and mute | `wpctl` (PipeWire) | Its server can be reached |
+| Volume and mute | The sound server, see [Sound](#sound). The arrow at the end opens the page with outputs, microphone and programs | PipeWire with `pipewire-pulse`, or PulseAudio |
 | Brightness | `/sys/class/backlight`, changed through logind | A built-in screen |
 | Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today. Days with events have a dot, and a line below names those of the chosen day. A double click on the clock or a day, or a click on that line, opens the [calendar](PANEL-AND-DOCK.md) | None |
 
@@ -33,9 +34,37 @@ A click on the status icons or the clock opens it, on X11 only:
 - A session that runs in a window must not change the computer below it. There every switch and slider can be tried, but those of the computer change nothing; the line below the title says that it is a preview.
 - With less than about 600 pixels of height, the calendar takes the place of the sliders and its weeks move closer together.
 - Suspend, restart, power off and log out are in the start menu ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)).
-- The values are read when it opens and do not follow changes from elsewhere.
-- The shell waits for these programs, at most 0.4 s, all at the same time. Following events over D-Bus would avoid that; see the open points.
-- The volume was only tried with a stand-in for `wpctl`. None of the other switches, nor the brightness and the battery, have been tried on a real computer.
+- The values follow changes from elsewhere at once, except those that nobody announces: brightness changed by other programs and the state of all radios are read when the action center or the settings open, the battery also once a minute.
+- The shell never waits for programs or services. A thread talks to NetworkManager, BlueZ and logind over the D-Bus of the computer, another one to the sound server. Both sleep until something happens.
+
+## Sound
+
+`oneros-panel` speaks the native protocol of PulseAudio (version 13, records of a few hundred bytes), which PipeWire answers through `pipewire-pulse`. No program has to be started and no crate was added. It looks for the server at `PULSE_SERVER` or in `XDG_RUNTIME_DIR`; if it ends, it is looked for again after 1, 2, 4 and up to 32 seconds, and then when somebody uses the volume.
+
+- The page "Dźwięk" of the settings has the output and the input to use, their volume and mute, and the volume of every program that plays or records sound through an output.
+- Our volumes end at 100%. What another program made louder is shown and stays until it is changed. The balance of the channels is kept.
+- Not there: profiles and ports of a sound card, such as HDMI or the headset mode of Bluetooth headphones, choosing an output for one program, and a level meter. Plain ALSA without a server is not supported.
+- Tried on x86_64 with PipeWire 1.6 and PulseAudio 17, both with virtual outputs in a nested session and without access to a sound card; not with real speakers.
+
+## Bluetooth
+
+The page "Bluetooth" of the settings has the switch, the devices that are paired with their state and battery, and a search for new ones.
+
+- The search ends after a minute, or when pairing begins. Devices without a name are left out.
+- Pairing asks whether both devices show the same number, shows a number to type on a keyboard, and gives `0000` to old headphones. We answer such questions only for the device the user has chosen, and only while it is being paired. Requests that come from another device by itself are refused; programs such as Blueman can still handle them.
+- A device that was paired may connect by itself from then on.
+- Not there: sending files, several adapters (the first one is used), names of devices that can be changed.
+- Tried with a stand-in for BlueZ on a private D-Bus; not with a real radio.
+
+## Keys for volume and light
+
+The keys of keyboards for volume, mute, microphone, brightness of the screen and light below the keys work everywhere. A card in the middle of the monitor with the pointer shows what changed: icon, name, percent and a bar. It stays for 1.5 seconds, takes no clicks and no keyboard, and is left out while the action center is open, which shows the same.
+
+- One press is 5%, or one step of a light that has fewer. The screen never gets completely dark. Louder also ends mute.
+- The window manager hears the keys and tells the panel ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). On a locked screen the lock does that; then the keys work, but nothing shows.
+- Some notebooks change the light below the keys, or the brightness, in their firmware without telling anybody. Then no card appears.
+- The light goes through logind. Monitors on a cable have no brightness here; that would need DDC.
+- Tried with stand-ins for logind and the files of the kernel; not on a real notebook.
 
 ## Notifications
 
