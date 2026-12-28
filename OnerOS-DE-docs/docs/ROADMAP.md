@@ -29,11 +29,10 @@ Tested on x86_64 in nested X11 sessions only.
 
 ## Next steps
 
-Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, dragging windows to workspaces, Glass in our applications, refreshing the session, actions in Finder, and default applications.
+Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, dragging windows to workspaces, Glass in our applications, refreshing the session, actions in Finder, default applications, and editing the path in the file manager.
 
 - **Icons:** the theme first for applications only; our own applications keep their icons unless the settings say otherwise.
 - **Desktop:** drag icons anywhere, with snapping to a grid as a setting; rename files, also their extension.
-- **File manager:** a cursor in the field with the path that can be placed, a double click selects all of it; ask before deleting.
 - **Animations:** changing pages in the settings, pointing at the dock.
 - **Screensaver** with a button to try it; it goes away when the pointer moves.
 - **Dialog for the administrator's password** when something needs it (a polkit agent).

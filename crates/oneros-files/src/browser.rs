@@ -17,7 +17,8 @@ use oneros_core::mime::Openers;
 use oneros_core::programs::FILES;
 use oneros_draw::{Fonts, Icon, Painter};
 use oneros_icons::Shelf;
-use oneros_ui::parts::{Answer, Popup, Question, Scroll, Text};
+use oneros_ui::Text;
+use oneros_ui::parts::{Answer, Popup, Question, Scroll};
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
 
 use crate::drives::{self, Change, Drive};
@@ -106,6 +107,7 @@ pub enum Action {
 pub enum Subject {
     Create { folder: bool },
     Rename(PathBuf),
+    Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
 }
 
@@ -554,7 +556,7 @@ impl Browser {
                 requests.push(Request::Copy(Clip::Text(paths.join("\n"))));
             }
             Action::Paste => requests.push(Request::Paste),
-            Action::Trash => self.start(Work::Trash, chosen, PathBuf::new()),
+            Action::Trash => self.ask_trash(chosen),
             Action::Restore => self.start(Work::Restore, chosen, PathBuf::new()),
             Action::Rename => self.ask_name(),
             Action::NewFolder | Action::NewFile => {
@@ -658,7 +660,30 @@ impl Browser {
         let (path, name) = (entry.path.clone(), entry.name.clone());
         let title = "Zmień nazwę".to_owned();
         let question = Question::new(title, name.clone(), "Zmień", Subject::Rename(path));
-        self.question = Some(question.with_text(name));
+        // The ending is kept unless somebody wants to change it too.
+        let ending = match entry.path.extension() {
+            Some(ending) if !entry.path.is_dir() => ending.len() + 1,
+            _ => 0,
+        };
+        let stem = name.len() - ending.min(name.len());
+        let mut question = question.with_text(name);
+        if let Some(text) = &mut question.text {
+            text.select(stem);
+        }
+        self.question = Some(question);
+    }
+
+    fn ask_trash(&mut self, paths: Vec<PathBuf>) {
+        let title = match self.now().single() {
+            Some(entry) => format!("Przenieść do Kosza „{}”?", entry.name),
+            None => format!(
+                "Przenieść do Kosza: {}?",
+                crate::listing::count(paths.len())
+            ),
+        };
+        let detail = "Z Kosza można to przywrócić.".to_owned();
+        let question = Question::new(title, detail, "Przenieś", Subject::Trash(paths));
+        self.question = Some(question.ready());
     }
 
     fn ask_delete(&mut self, paths: Vec<PathBuf>) {
@@ -678,8 +703,12 @@ impl Browser {
         let Some(mut question) = self.question.take() else {
             return;
         };
-        let name = question.text.as_ref().map(|t| t.0.trim().to_owned());
+        let name = question.text.as_ref().map(|t| t.as_str().trim().to_owned());
         let result = match (&question.subject, name) {
+            (Subject::Trash(paths), _) => {
+                self.start(Work::Trash, paths.clone(), PathBuf::new());
+                return;
+            }
             (Subject::Delete(paths), _) => {
                 self.start(Work::Delete, paths.clone(), PathBuf::new());
                 return;
@@ -750,9 +779,7 @@ impl Browser {
         if let Some(text) = text
             && let Some(field) = self.typing()
         {
-            for letter in text.lines().next().unwrap_or_default().chars() {
-                field.key(Key::Character(letter));
-            }
+            field.insert(&text);
             return self.arrange();
         }
         // Not behind a question.
@@ -790,10 +817,10 @@ impl Browser {
 
     /// Go to what was typed into the field with the path.
     fn go_to_typed(&mut self) {
-        let Some(Text(text)) = self.path.take() else {
+        let Some(text) = self.path.take() else {
             return;
         };
-        let text = text.trim();
+        let text = text.as_str().trim();
         let path = match (text.strip_prefix('~'), home()) {
             (Some(rest), Ok(home)) => home.join(rest.trim_start_matches('/')),
             _ => match self.now().folder() {
@@ -886,8 +913,19 @@ impl Browser {
         if key == Key::Command('v') && (named || self.path.is_some()) {
             return requests.push(Request::Paste);
         }
+        if let (Key::Command(letter @ ('c' | 'x')), true) = (key, named || self.path.is_some())
+            && let Some(text) = self.typing()
+        {
+            if let Some(selected) = text.selected() {
+                requests.push(Request::Copy(Clip::Text(selected.to_owned())));
+                if letter == 'x' {
+                    text.insert("");
+                }
+            }
+            return;
+        }
         if let Some(question) = &mut self.question {
-            match question.key(key) {
+            match question.key(key, held) {
                 Answer::Yes => self.agree(),
                 Answer::No => self.question = None,
                 Answer::Open => {}
@@ -908,7 +946,7 @@ impl Browser {
                 Key::Enter => self.go_to_typed(),
                 Key::Escape => self.path = None,
                 key => {
-                    text.key(key);
+                    text.key(key, held);
                 }
             }
             return;
@@ -958,7 +996,7 @@ impl Browser {
             Key::Backspace if self.now().filter.is_none() => self.go_up(),
             Key::Command(letter) => self.command(letter, requests),
             Key::Backspace | Key::Character(_) => {
-                self.now_mut().filter.get_or_insert_default().key(key);
+                self.now_mut().filter.get_or_insert_default().key(key, held);
                 let view = self.view;
                 let tab = self.now_mut();
                 tab.arrange(view);
@@ -981,7 +1019,13 @@ impl Browser {
             'h' => Action::Hidden,
             'r' => Action::Refresh,
             'n' => Action::NewFolder,
-            'l' => return self.edit_path(),
+            'l' => {
+                self.edit_path();
+                if let Some(text) = &mut self.path {
+                    text.select_all();
+                }
+                return;
+            }
             't' => return self.open_tab(self.now().location.clone()),
             'w' => return self.close_tab(self.tab, requests),
             '1'..='9' => {
@@ -998,7 +1042,7 @@ impl Browser {
 
     fn edit_path(&mut self) {
         let path = self.now().folder().map(|p| p.display().to_string());
-        self.path = Some(Text(path.unwrap_or_default()));
+        self.path = Some(Text::new(path.unwrap_or_default()));
     }
 
     fn now_go(&mut self, go: fn(&mut Tab, View)) {
@@ -1171,8 +1215,8 @@ impl Browser {
         held: Held,
         requests: &mut Vec<Request>,
     ) {
-        if let Some(question) = &self.question {
-            match question.press(at, self.size) {
+        if let Some(question) = &mut self.question {
+            match question.press(at, self.size, (twice, held.shift)) {
                 Answer::Yes => self.agree(),
                 Answer::No => self.question = None,
                 Answer::Open => {}
@@ -1207,6 +1251,15 @@ impl Browser {
             (Button::Main, Some(Control::Entry(entry))) => {
                 self.now_mut().select(entry, held.control, held.shift);
             }
+            (Button::Main, Some(Control::Path)) => {
+                let new = self.path.is_none();
+                if new {
+                    self.edit_path();
+                }
+                if let Some(text) = self.path.as_mut().filter(|_| twice || !new) {
+                    text.press(at.0, twice, held.shift);
+                }
+            }
             (Button::Main, Some(Control::Ground)) => self.now_mut().selected.clear(),
             (Button::Main, Some(control)) => self.activate(control, requests),
             (Button::Menu, Some(Control::Entry(entry))) => self.context(at, Some(entry)),
@@ -1237,6 +1290,11 @@ impl Browser {
                 return true;
             }
             return changed;
+        }
+        if let (Some(text), Some((x, _))) = (&mut self.path, at)
+            && text.drag(x)
+        {
+            return true;
         }
         let (track, total) = (self.side_track(), self.side_total());
         if let Some((_, y)) = at
@@ -1291,6 +1349,9 @@ impl App for Browser {
             Input::Release => {
                 self.now_mut().scroll.release();
                 self.side.release();
+                if let Some(text) = self.typing() {
+                    text.release();
+                }
                 return false;
             }
             Input::Scroll { at, down } => {

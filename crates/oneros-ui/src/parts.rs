@@ -3,41 +3,19 @@
 use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, TextStyle};
 
-use crate::Key;
-use crate::controls::{SMALL, Touch, WARNING, button, cursor, typed};
+use crate::controls::{SMALL, Touch, WARNING, button};
 use crate::look::{Look, Place, SOFT, TEXT};
+use crate::{Held, Key, Text};
 
 /// Behind the content of an application.
 pub use crate::look::GROUND;
-const LONGEST: usize = 1024;
-
-/// What was typed into a field.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Text(pub String);
-
-impl Text {
-    /// Returns whether the key belongs to a field.
-    pub fn key(&mut self, key: Key) -> bool {
-        match key {
-            Key::Character(c) if !c.is_control() && self.0.len() < LONGEST => self.0.push(c),
-            Key::Backspace => {
-                self.0.pop();
-            }
-            // As in terminals and browsers.
-            Key::Command('u') => self.0.clear(),
-            _ => return false,
-        }
-        true
-    }
-}
-
 /// A field with one line. `icon` stands at its start.
 pub fn field(
     painter: &mut Painter,
     fonts: &mut Fonts,
     look: &Look,
     place: Place,
-    (icon, text, hint): (Icon, &str, &str),
+    (icon, text, hint): (Icon, &Text, &str),
     active: bool,
 ) {
     let Place { x, y, w, h } = place;
@@ -51,14 +29,13 @@ pub fn field(
     painter.outline(x, y, w, h, 8.0, line);
     painter.icon(icon, x + 11.0, middle - 8.0, 16.0, look.muted);
     let (left, room) = (x + 36.0, (w - 48.0).max(1.0));
-    let end = if text.is_empty() {
+    if text.is_empty() {
         painter.text_within(fonts, hint, left + 3.0, middle, NORMAL, look.muted, room);
-        left
-    } else {
-        typed(painter, fonts, text, (left, middle), room)
-    };
+    }
     if active {
-        cursor(painter, end, middle);
+        text.draw(painter, fonts, look, (left, middle), room);
+    } else if !text.is_empty() {
+        painter.text_within(fonts, text.as_str(), left, middle, NORMAL, TEXT, room);
     }
 }
 
@@ -299,7 +276,12 @@ impl<T> Question<T> {
 
     /// Ask for a text. Enter then agrees at once.
     pub fn with_text(mut self, text: String) -> Self {
-        self.text = Some(Text(text));
+        self.text = Some(Text::new(text));
+        self.ready()
+    }
+
+    /// Enter agrees at once, for what can be taken back.
+    pub fn ready(mut self) -> Self {
         self.yes = true;
         self
     }
@@ -309,6 +291,12 @@ impl<T> Question<T> {
         let w = QUESTION.min(window.0 - 24.0);
         let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
         Place::new(x.round(), y.round(), w, h)
+    }
+
+    /// Of the field, if there is one.
+    fn field(&self, window: (f32, f32)) -> Place {
+        let Place { x, y, w, .. } = self.place(window);
+        Place::new(x + 24.0, y + 82.0, w - 48.0, 40.0)
     }
 
     /// No on the left, yes on the right.
@@ -327,11 +315,30 @@ impl<T> Question<T> {
     }
 
     pub fn point(&mut self, at: (f32, f32), window: (f32, f32)) -> bool {
+        if self.text.as_mut().is_some_and(|text| text.drag(at.0)) {
+            return true;
+        }
         let hover = self.at(at, window);
         std::mem::replace(&mut self.hover, hover) != hover
     }
 
-    pub fn press(&self, at: (f32, f32), window: (f32, f32)) -> Answer {
+    pub fn release(&mut self) {
+        if let Some(text) = &mut self.text {
+            text.release();
+        }
+    }
+
+    /// `twice` and `extend` select in the field.
+    pub fn press(
+        &mut self,
+        at: (f32, f32),
+        window: (f32, f32),
+        (twice, extend): (bool, bool),
+    ) -> Answer {
+        let inside = self.field(window).has(at.0, at.1);
+        if let Some(text) = self.text.as_mut().filter(|_| inside) {
+            text.press(at.0, twice, extend);
+        }
         match self.at(at, window) {
             Some(true) => Answer::Yes,
             Some(false) => Answer::No,
@@ -339,15 +346,16 @@ impl<T> Question<T> {
         }
     }
 
-    pub fn key(&mut self, key: Key) -> Answer {
+    pub fn key(&mut self, key: Key, held: Held) -> Answer {
         match key {
             Key::Escape => return Answer::No,
             Key::Enter if self.yes => return Answer::Yes,
             Key::Enter => return Answer::No,
-            Key::Tab | Key::Left | Key::Right => self.yes = !self.yes,
+            Key::Tab => self.yes = !self.yes,
+            Key::Left | Key::Right if self.text.is_none() => self.yes = !self.yes,
             key => {
                 if let Some(text) = &mut self.text
-                    && text.key(key)
+                    && text.key(key, held)
                 {
                     self.problem = None;
                     self.yes = true;
@@ -374,8 +382,8 @@ impl<T> Question<T> {
             None => (&self.detail, look.muted),
         };
         painter.text_within(fonts, detail, left, y + 60.0, SMALL, color, room);
-        if let Some(Text(text)) = &self.text {
-            let place = Place::new(left, y + 82.0, room, 40.0);
+        if let Some(text) = &self.text {
+            let place = self.field(window);
             field(painter, fonts, look, place, (Icon::Editor, text, ""), true);
         }
         for (yes, place) in self.buttons(window) {
@@ -427,13 +435,13 @@ mod tests {
     fn enter_does_not_agree_to_a_warning() {
         let ask = || Question::new("?".to_owned(), String::new(), "Usuń", ());
         let mut question = ask();
-        assert_eq!(question.key(Key::Enter), Answer::No);
-        question.key(Key::Right);
-        assert_eq!(question.key(Key::Enter), Answer::Yes);
+        assert_eq!(question.key(Key::Enter, Held::default()), Answer::No);
+        question.key(Key::Right, Held::default());
+        assert_eq!(question.key(Key::Enter, Held::default()), Answer::Yes);
         let mut named = ask().with_text("a".to_owned());
-        named.key(Key::Character('b'));
-        assert_eq!(named.text, Some(Text("ab".to_owned())));
-        assert_eq!(named.key(Key::Enter), Answer::Yes);
-        assert_eq!(named.key(Key::Escape), Answer::No);
+        named.key(Key::Character('b'), Held::default());
+        assert_eq!(named.text.as_ref().map(Text::as_str), Some("ab"));
+        assert_eq!(named.key(Key::Enter, Held::default()), Answer::Yes);
+        assert_eq!(named.key(Key::Escape, Held::default()), Answer::No);
     }
 }

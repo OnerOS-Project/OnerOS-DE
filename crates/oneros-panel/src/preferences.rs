@@ -840,8 +840,8 @@ impl Preferences {
 
     pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
         let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
-        if let Some(question) = &self.screens.asking {
-            let answer = question.press((x, y), self.size);
+        if let Some(question) = &mut self.screens.asking {
+            let answer = question.press((x, y), self.size, (false, false));
             return Some(self.answered(answer));
         }
         if let Some((at, popup)) = self.offer.take() {
@@ -1007,7 +1007,7 @@ impl Preferences {
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
         if let Some(question) = &mut self.screens.asking {
-            let answer = question.key(key);
+            let answer = question.key(key, oneros_ui::Held::default());
             return Some(self.answered(answer));
         }
         if let Some((at, popup)) = &mut self.offer {

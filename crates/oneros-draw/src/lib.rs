@@ -112,6 +112,20 @@ impl Fonts {
         width(&self.shape(text, style, scale)) / scale
     }
 
+    /// Every place in one line where a cursor can be: the byte in the text and
+    /// how far it is from the start, in logical pixels.
+    pub fn stops(&mut self, text: &str, style: TextStyle, scale: f32) -> Vec<(usize, f32)> {
+        let buffer = self.shape(text, style, scale);
+        let mut stops = vec![(0, 0.0)];
+        for run in buffer.layout_runs() {
+            let ends = run.glyphs.iter().map(|g| (g.end, (g.x + g.w) / scale));
+            stops.extend(ends);
+        }
+        stops.sort_by_key(|stop| stop.0);
+        stops.dedup_by_key(|stop| stop.0);
+        stops
+    }
+
     fn shape(&mut self, text: &str, style: TextStyle, scale: f32) -> Buffer {
         let size = style.size * scale;
         let mut buffer = Buffer::new(&mut self.system, Metrics::new(size, line_height(size)));

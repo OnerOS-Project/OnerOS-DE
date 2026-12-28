@@ -281,15 +281,8 @@ impl Manager {
             268.0
         };
         let place = Place::new(right - wide, top, wide, height);
-        let texts = (Icon::Filter, self.filter.0.as_str(), "Nazwa albo numer");
-        field(
-            painter,
-            fonts,
-            look,
-            place,
-            texts,
-            !self.filter.0.is_empty(),
-        );
+        let texts = (Icon::Filter, &self.filter, "Nazwa albo numer");
+        field(painter, fonts, look, place, texts, !self.filter.is_empty());
         self.spots.push((Control::Filter, place));
         right -= wide + 8.0;
 
@@ -457,7 +450,7 @@ impl Manager {
     fn paint_rows(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
         let list = self.list();
         if self.rows.is_empty() {
-            let text = if self.filter.0.is_empty() {
+            let text = if self.filter.is_empty() {
                 "Żadna aplikacja nie ma okna"
             } else {
                 "Nic nie pasuje"

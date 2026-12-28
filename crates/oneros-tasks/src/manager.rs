@@ -9,7 +9,8 @@ use nix::unistd::{Pid, getuid};
 use oneros_core::appearance::Appearance;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
-use oneros_ui::parts::{Scroll, Text};
+use oneros_ui::Text;
+use oneros_ui::parts::Scroll;
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
 
 use crate::names::{Application, Names};
@@ -158,7 +159,7 @@ impl Manager {
 
     /// Make the rows again from what is known.
     pub fn arrange(&mut self) {
-        let words = fold(self.filter.0.trim());
+        let words = fold(self.filter.as_str().trim());
         let order = Order {
             view: self.view,
             column: self.column,
@@ -391,8 +392,8 @@ impl Manager {
             }
             Key::Delete => self.ask(held.shift),
             Key::Escape if self.focus.is_some() => self.focus = None,
-            Key::Escape if !self.filter.0.is_empty() => {
-                self.filter.0.clear();
+            Key::Escape if !self.filter.is_empty() => {
+                self.filter.clear();
                 self.arrange();
             }
             Key::Escape => self.selected = None,
@@ -406,7 +407,7 @@ impl Manager {
             Key::Command('v') => requests.push(Request::Paste),
             Key::Command('r') | Key::Function(5) => self.look(),
             key => {
-                if self.view != View::Resources && self.filter.key(key) {
+                if self.view != View::Resources && self.filter.key(key, held) {
                     self.arrange();
                 }
             }
@@ -488,9 +489,7 @@ impl App for Manager {
             Input::Press { .. } => return false,
             Input::Key(key, held) => self.key(key, held, requests),
             Input::Pasted(Clip::Text(text)) => {
-                for letter in text.lines().next().unwrap_or_default().chars() {
-                    self.filter.key(Key::Character(letter));
-                }
+                self.filter.insert(&text);
                 self.arrange();
             }
             Input::Pasted(_) => return false,

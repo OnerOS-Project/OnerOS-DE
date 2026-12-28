@@ -9,7 +9,8 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, STRONG, TextStyle};
 use oneros_ui::Key;
 use oneros_ui::controls::{SMALL, Touch, WARNING, button};
 use oneros_ui::look::{Look, Place, TEXT};
-use oneros_ui::parts::{Question, Text, field};
+use oneros_ui::parts::{Question, field};
+use oneros_ui::{Held, Text};
 
 use crate::menu::Action;
 use crate::project;
@@ -535,7 +536,7 @@ impl Screens {
         Some(match key {
             Key::Enter => self.activate(Hit::Store),
             Key::Escape => self.activate(Hit::Cancel),
-            key => naming.key(key).then_some(Action::Redraw),
+            key => naming.key(key, Held::default()).then_some(Action::Redraw),
         })
     }
 
@@ -558,7 +559,7 @@ impl Screens {
         let typed = question
             .text
             .as_ref()
-            .and_then(|text| timing::parse(&text.0));
+            .and_then(|text| timing::parse(text.as_str()));
         let Some((size, rate)) = typed else {
             question.problem = Some("Wpisz szerokość x wysokość, najmniej 320x200.".to_owned());
             return;
@@ -675,11 +676,11 @@ impl Screens {
                     let name = format!("Układ {number}");
                     (!taken(&name)).then_some(name)
                 });
-                self.naming = Some(Text(name.unwrap_or_default()));
+                self.naming = Some(Text::new(name.unwrap_or_default()));
             }
             Hit::Cancel => self.naming = None,
             Hit::Store => {
-                let name = self.naming.take()?.0;
+                let name = self.naming.take()?.as_str().to_owned();
                 if self.profiles.store(&name, &self.plan) {
                     return Some(Action::StoreProfiles);
                 }
@@ -761,7 +762,7 @@ impl Screens {
         {
             let used = 2.0 * (BUTTON.0 + GAP) + 28.0;
             let place = Place::new(left, middle - 17.0, (w - used).max(40.0), 34.0);
-            let text = (Icon::Monitors, name.0.as_str(), "Nazwa");
+            let text = (Icon::Monitors, name, "Nazwa");
             field(painter, fonts, look, place, text, true);
             return;
         }
@@ -1033,7 +1034,7 @@ pub mod tests {
         let mut answer = |text: &str| {
             screens.activate(Hit::Custom);
             if let Some(question) = &mut screens.asking {
-                question.text = Some(Text(text.to_owned()));
+                question.text = Some(Text::new(text));
             }
             screens.agree();
             let open = screens.asking.take().is_some();

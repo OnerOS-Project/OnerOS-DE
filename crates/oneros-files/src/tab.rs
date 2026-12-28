@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use oneros_core::entry::fold;
 use oneros_draw::Icon;
-use oneros_ui::parts::{Scroll, Text};
+use oneros_ui::Text;
+use oneros_ui::parts::Scroll;
 
 use crate::job::explain;
 use crate::listing::{self, Entry, Order};
@@ -179,7 +180,7 @@ impl Tab {
 
     fn show(&mut self, view: View, current: Option<PathBuf>) {
         listing::sort(&mut self.entries, view.order, view.backwards);
-        let words = self.filter.as_ref().map(|f| fold(f.0.trim()));
+        let words = self.filter.as_ref().map(|f| fold(f.as_str().trim()));
         let shows = |entry: &Entry| {
             (view.hidden || !entry.is_hidden())
                 && words.as_ref().is_none_or(|words| entry.matches(words))

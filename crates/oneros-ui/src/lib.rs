@@ -9,9 +9,11 @@ mod key;
 pub mod kind;
 pub mod look;
 pub mod parts;
+mod text;
 mod timer;
 
 pub use app::{App, Button, Clip, Held, Input, Request};
 pub use key::Key;
 pub use look::{Look, Place};
+pub use text::Text;
 pub use timer::{due, timeout};

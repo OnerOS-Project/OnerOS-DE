@@ -191,15 +191,8 @@ impl Viewer {
             right -= 10.0;
         }
         let place = Place::new(12.0, top, (right - 12.0).max(80.0), height);
-        let texts = (Icon::Search, self.search.0.as_str(), "Szukaj we wpisach");
-        field(
-            painter,
-            fonts,
-            look,
-            place,
-            texts,
-            !self.search.0.is_empty(),
-        );
+        let texts = (Icon::Search, &self.search, "Szukaj we wpisach");
+        field(painter, fonts, look, place, texts, !self.search.is_empty());
         self.spots.push((Control::Search, place));
     }
 

@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Painter};
-use oneros_ui::parts::{Scroll, Text};
+use oneros_ui::Text;
+use oneros_ui::parts::Scroll;
 use oneros_ui::{App, Button, Clip, Held, Input, Key, Look, Place, Request};
 
 use crate::reader::Reader;
@@ -113,7 +114,7 @@ impl Viewer {
     }
 
     fn arrange(&mut self) {
-        let words = fold(self.search.0.trim());
+        let words = fold(self.search.as_str().trim());
         self.shown = (0..self.records.len())
             .filter(|at| self.fits(&self.records[*at], &words))
             .collect();
@@ -132,7 +133,7 @@ impl Viewer {
     }
 
     fn add(&mut self, records: Vec<Record>) {
-        let words = fold(self.search.0.trim());
+        let words = fold(self.search.as_str().trim());
         for record in records {
             if self.fits(&record, &words) {
                 self.shown.push(self.records.len());
@@ -281,7 +282,7 @@ impl Viewer {
                 self.activate(Control::Close, requests);
             }
             Key::Escape => {
-                self.search.0.clear();
+                self.search.clear();
                 self.arrange();
             }
             Key::Command('c') => self.copy(requests),
@@ -289,7 +290,7 @@ impl Viewer {
             Key::Command('w') => requests.push(Request::Close),
             Key::Command('r') | Key::Function(5) => self.load(),
             key => {
-                if self.search.key(key) {
+                if self.search.key(key, held) {
                     self.arrange();
                 }
             }
@@ -348,8 +349,7 @@ impl App for Viewer {
                 }
             }
             Input::Pasted(Clip::Text(text)) => {
-                let text = text.lines().next().unwrap_or_default();
-                self.search.0.extend(text.chars().take(100));
+                self.search.insert(&text);
                 self.arrange();
             }
             Input::Pasted(Clip::Files { .. }) => return false,

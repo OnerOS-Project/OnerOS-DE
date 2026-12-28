@@ -8,9 +8,9 @@ use oneros_core::color::Rgb;
 use oneros_core::folders::{home, short};
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_icons::{file_names, place_names};
-use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed};
+use oneros_ui::controls::{SMALL, Touch, WARNING, button};
 use oneros_ui::look::{SOFT, TEXT};
-use oneros_ui::parts::{GROUND, Text, Tool, field, side_row, tool};
+use oneros_ui::parts::{GROUND, Tool, field, side_row, tool};
 use oneros_ui::{Look, Place};
 
 use crate::browser::{Action, Browser, Control};
@@ -398,8 +398,8 @@ impl Browser {
 
     fn paint_path(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look, place: Place) {
         let filter = self.now().filter.clone();
-        if let Some(Text(text)) = filter {
-            let texts = (Icon::Search, text.as_str(), "Szukaj w tym folderze");
+        if let Some(text) = filter {
+            let texts = (Icon::Search, &text, "Szukaj w tym folderze");
             return field(painter, fonts, look, place, texts, true);
         }
         let Place { x, y, w, h } = place;
@@ -416,9 +416,8 @@ impl Browser {
         painter.icon(icon, x + 11.0, middle - 8.0, 16.0, look.muted);
         self.spots.push((Control::Path, place));
         let (left, room) = (x + 36.0, w - 48.0);
-        if let Some(Text(text)) = &self.path {
-            let end = typed(painter, fonts, text, (left, middle), room);
-            return cursor(painter, end, middle);
+        if let Some(text) = &self.path {
+            return text.draw(painter, fonts, look, (left, middle), room);
         }
         let Some(folder) = self.now().folder().map(Path::to_owned) else {
             painter.text(fonts, "Kosz", left, middle, NORMAL, TEXT);
@@ -608,7 +607,7 @@ impl Browser {
         if tab.shown.is_empty() {
             let text = match (&tab.problem, &tab.filter) {
                 (Some(problem), _) => problem.as_str(),
-                (None, Some(filter)) if !filter.0.is_empty() => "Nic nie pasuje",
+                (None, Some(filter)) if !filter.is_empty() => "Nic nie pasuje",
                 _ if self.in_trash() => "Kosz jest pusty",
                 _ => "Ten folder jest pusty",
             };
@@ -1335,6 +1334,44 @@ mod tests {
     }
 
     #[test]
+    fn the_path_can_be_edited() {
+        let p = Playground::new("path");
+        let mut window = Window::new(&p, (900, 560));
+        let click =
+            |window: &mut Window, twice| window.click(Control::Path, twice, Held::default());
+        click(&mut window, false);
+        let selected = |window: &Window| {
+            let text = window.browser.path.as_ref().unwrap();
+            text.selected().map(str::to_owned)
+        };
+        assert_eq!(selected(&window), None);
+        click(&mut window, true);
+        let path = p.0.display().to_string();
+        assert_eq!(selected(&window), Some(path.clone()));
+        let key = Input::Key(Key::Command('c'), Held::default());
+        assert_eq!(window.input(key), [Request::Copy(Clip::Text(path))]);
+        // Typing replaces what is selected.
+        window.input(Input::Pasted(Clip::Text("/usr".to_owned())));
+        window.input(Input::Key(Key::Enter, Held::default()));
+        assert_eq!(
+            window.browser.now().folder(),
+            Some(std::path::Path::new("/usr"))
+        );
+    }
+
+    #[test]
+    fn renaming_starts_with_the_name_without_its_ending() {
+        let p = Playground::new("ending");
+        p.file("a.tar.gz", "x");
+        let mut window = Window::new(&p, (900, 560));
+        window.click(Control::Entry(0), false, Held::default());
+        window.input(Input::Key(Key::Function(2), Held::default()));
+        window.input(Input::Key(Key::Character('b'), Held::default()));
+        window.input(Input::Key(Key::Enter, Held::default()));
+        assert!(p.0.join("b.gz").exists());
+    }
+
+    #[test]
     fn a_filter_hides_the_selection_too() {
         let p = Playground::new("filter");
         for name in ["Łódź.txt", "lato.txt", "zima.txt"] {
@@ -1364,7 +1401,10 @@ mod tests {
         window.key(Key::Command('l'));
         window.key(Key::Command('u'));
         window.browser.input(text("/usr\n/etc"), &mut requests);
-        assert_eq!(window.browser.path, Some(Text("/usr".to_owned())));
+        assert_eq!(
+            window.browser.path.as_ref().map(|text| text.as_str()),
+            Some("/usr")
+        );
         window.key(Key::Escape);
         window.key(Key::Command('n'));
         window.key(Key::Command('u'));
@@ -1373,7 +1413,15 @@ mod tests {
         assert_eq!(window.names(), ["Nowe", "a"]);
         window.type_text("x");
         window.browser.input(text("yz"), &mut requests);
-        assert_eq!(window.browser.now().filter, Some(Text("xyz".to_owned())));
+        assert_eq!(
+            window
+                .browser
+                .now()
+                .filter
+                .as_ref()
+                .map(|text| text.as_str()),
+            Some("xyz")
+        );
         window.key(Key::Escape);
         // Otherwise it becomes a file.
         window.browser.input(text("treść"), &mut requests);
@@ -1453,6 +1501,7 @@ mod tests {
         window.key(Key::Enter);
         assert_eq!(window.chosen(), ["bis"]);
         window.key(Key::Function(2));
+        window.key(Key::End);
         window.key(Key::Backspace);
         window.key(Key::Enter);
         assert_eq!(window.names(), ["b", "bi"]);
