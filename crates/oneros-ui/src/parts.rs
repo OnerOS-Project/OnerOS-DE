@@ -1,0 +1,435 @@
+//! Larger parts of applications: bars, fields, menus and questions.
+
+use oneros_core::color::Rgb;
+use oneros_draw::{Fonts, Icon, NORMAL, Painter, TextStyle};
+
+use crate::Key;
+use crate::controls::{SMALL, Touch, WARNING, button, cursor, typed};
+use crate::look::{Look, Place, SOFT, TEXT};
+
+/// Behind the content of an application.
+pub const GROUND: Rgb = Rgb::new(0x18, 0x18, 0x18);
+const LONGEST: usize = 1024;
+
+/// What was typed into a field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Text(pub String);
+
+impl Text {
+    /// Returns whether the key belongs to a field.
+    pub fn key(&mut self, key: Key) -> bool {
+        match key {
+            Key::Character(c) if !c.is_control() && self.0.len() < LONGEST => self.0.push(c),
+            Key::Backspace => {
+                self.0.pop();
+            }
+            // As in terminals and browsers.
+            Key::Command('u') => self.0.clear(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A field with one line. `icon` stands at its start.
+pub fn field(
+    painter: &mut Painter,
+    fonts: &mut Fonts,
+    look: &Look,
+    place: Place,
+    (icon, text, hint): (Icon, &str, &str),
+    active: bool,
+) {
+    let Place { x, y, w, h } = place;
+    let middle = y + h / 2.0;
+    painter.rounded(x, y, w, h, 8.0, GROUND);
+    let line = if active {
+        look.accent.into()
+    } else {
+        look.line
+    };
+    painter.outline(x, y, w, h, 8.0, line);
+    painter.icon(icon, x + 11.0, middle - 8.0, 16.0, look.muted);
+    let (left, room) = (x + 36.0, (w - 48.0).max(1.0));
+    let end = if text.is_empty() {
+        painter.text_within(fonts, hint, left + 3.0, middle, NORMAL, look.muted, room);
+        left
+    } else {
+        typed(painter, fonts, text, (left, middle), room)
+    };
+    if active {
+        cursor(painter, end, middle);
+    }
+}
+
+/// How a button with an icon looks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tool {
+    pub enabled: bool,
+    pub active: bool,
+    pub touch: Touch,
+}
+
+pub fn tool(painter: &mut Painter, look: &Look, icon: Icon, place: Place, state: Tool) {
+    let Place { x, y, w, h } = place;
+    if state.active || (state.enabled && state.touch.hover) {
+        painter.rounded(x, y, w, h, 8.0, look.raised);
+    }
+    if state.touch.focus {
+        painter.outline(x, y, w, h, 8.0, look.accent);
+    }
+    let color = if state.enabled {
+        TEXT
+    } else {
+        Rgb::new(0x5a, 0x61, 0x6e)
+    };
+    let (x, y) = (x + w / 2.0 - 9.0, y + h / 2.0 - 9.0);
+    painter.icon(icon, x, y, 18.0, color);
+}
+
+/// One of the places in a side bar.
+pub fn side_row(
+    painter: &mut Painter,
+    fonts: &mut Fonts,
+    look: &Look,
+    place: Place,
+    (icon, text): (Icon, &str),
+    chosen: bool,
+    touch: Touch,
+) {
+    let Place { x, y, w, h } = place;
+    let middle = y + h / 2.0;
+    if chosen || touch.hover {
+        painter.rounded(x, y, w, h, 8.0, look.raised);
+    }
+    if chosen {
+        painter.rounded(x, middle - 8.0, 3.0, 16.0, 1.5, look.accent);
+    }
+    let color = if chosen { TEXT } else { SOFT };
+    painter.icon(icon, x + 11.0, middle - 9.0, 18.0, color);
+    painter.text_within(fonts, text, x + 41.0, middle, NORMAL, color, w - 49.0);
+}
+
+/// The part of something long that is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Scroll {
+    pub offset: f32,
+    /// Where in the thumb the pointer holds it.
+    held: Option<f32>,
+}
+
+impl Scroll {
+    /// Returns whether anything moves.
+    pub fn to(&mut self, offset: f32, seen: f32, total: f32) -> bool {
+        let offset = offset.clamp(0.0, (total - seen).max(0.0)).round();
+        std::mem::replace(&mut self.offset, offset) != offset
+    }
+
+    pub fn by(&mut self, step: f32, seen: f32, total: f32) -> bool {
+        self.to(self.offset + step, seen, total)
+    }
+
+    /// Move just far enough to show a part.
+    pub fn show(&mut self, (top, height): (f32, f32), seen: f32, total: f32) -> bool {
+        let offset = self.offset.min(top).max(top + height - seen);
+        self.to(offset, seen, total)
+    }
+
+    /// Position and length of the thumb in a track, if there is more to see.
+    fn thumb(&self, track: Place, total: f32) -> Option<(f32, f32)> {
+        if total <= track.h {
+            return None;
+        }
+        let length = (track.h * track.h / total).max(28.0).min(track.h);
+        let way = track.h - length;
+        Some((track.y + way * self.offset / (total - track.h), length))
+    }
+
+    /// The button went down. Returns whether that was on the scroll bar.
+    pub fn press(&mut self, (x, y): (f32, f32), track: Place, total: f32) -> bool {
+        let Some((top, length)) = self.thumb(track, total) else {
+            return false;
+        };
+        if !track.has(x, y) {
+            return false;
+        }
+        let inside = (top..top + length).contains(&y);
+        self.held = Some(if inside { y - top } else { length / 2.0 });
+        self.drag(y, track, total);
+        true
+    }
+
+    /// Follow the pointer while the thumb is held. Returns whether it is.
+    pub fn drag(&mut self, y: f32, track: Place, total: f32) -> bool {
+        let (Some(held), Some((_, length))) = (self.held, self.thumb(track, total)) else {
+            return false;
+        };
+        let way = (track.h - length).max(1.0);
+        let share = (y - held - track.y) / way;
+        self.to(share * (total - track.h), track.h, total);
+        true
+    }
+
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    pub fn draw(&self, painter: &mut Painter, track: Place, total: f32) {
+        if let Some((top, length)) = self.thumb(track, total) {
+            let color = Rgb::new(0x4a, 0x4f, 0x5c);
+            let x = track.x + (track.w - 6.0) / 2.0;
+            painter.rounded(x, top, 6.0, length, 3.0, color);
+        }
+    }
+}
+
+/// A menu inside the window. `T` is what an entry does.
+#[derive(Clone, Debug)]
+pub struct Popup<T> {
+    place: Place,
+    items: Vec<(Icon, String, T)>,
+    current: Option<usize>,
+}
+
+const MENU_ROW: f32 = 34.0;
+
+impl<T: Clone> Popup<T> {
+    /// Open at a point, moved so that it fits into the window.
+    pub fn new(at: (f32, f32), window: (f32, f32), items: Vec<(Icon, String, T)>) -> Self {
+        let (w, h) = (224.0, 12.0 + items.len() as f32 * MENU_ROW);
+        let x = at.0.min(window.0 - w - 6.0).max(6.0);
+        let y = at.1.min(window.1 - h - 6.0).max(6.0);
+        Self {
+            place: Place::new(x, y, w, h),
+            items,
+            current: None,
+        }
+    }
+
+    /// The entry at a point. `None` outside.
+    pub fn at(&self, x: f32, y: f32) -> Option<T> {
+        self.index(x, y).map(|at| self.items[at].2.clone())
+    }
+
+    fn index(&self, x: f32, y: f32) -> Option<usize> {
+        let row = ((y - self.place.y - 6.0) / MENU_ROW).floor();
+        (self.place.has(x, y) && row >= 0.0 && (row as usize) < self.items.len())
+            .then_some(row as usize)
+    }
+
+    pub fn point(&mut self, x: f32, y: f32) -> bool {
+        let current = self.index(x, y);
+        current.is_some() && std::mem::replace(&mut self.current, current) != current
+    }
+
+    /// Move with the keyboard, or choose with Enter.
+    pub fn key(&mut self, key: Key) -> Option<T> {
+        let count = self.items.len();
+        match key {
+            Key::Down | Key::Tab => {
+                self.current = Some(self.current.map_or(0, |at| (at + 1) % count));
+            }
+            Key::Up => {
+                let last = count - 1;
+                self.current = Some(self.current.map_or(last, |at| (at + last) % count));
+            }
+            Key::Enter => return self.current.map(|at| self.items[at].2.clone()),
+            _ => {}
+        }
+        None
+    }
+
+    pub fn draw(&self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
+        let Place { x, y, w, h } = self.place;
+        painter.rounded(x, y, w, h, 10.0, look.solid);
+        painter.outline(x, y, w, h, 10.0, look.line);
+        for (row, (icon, text, _)) in self.items.iter().enumerate() {
+            let top = y + 6.0 + row as f32 * MENU_ROW;
+            let middle = top + MENU_ROW / 2.0;
+            if self.current == Some(row) {
+                painter.rounded(x + 6.0, top, w - 12.0, MENU_ROW, 7.0, look.raised);
+            }
+            painter.icon(*icon, x + 17.0, middle - 8.0, 16.0, TEXT);
+            painter.text_within(fonts, text, x + 45.0, middle, NORMAL, TEXT, w - 57.0);
+        }
+    }
+}
+
+/// A question over the window, with a field if something has to be typed.
+#[derive(Clone, Debug)]
+pub struct Question<T> {
+    pub title: String,
+    pub detail: String,
+    pub text: Option<Text>,
+    /// Why the answer was not accepted.
+    pub problem: Option<String>,
+    agree: &'static str,
+    pub subject: T,
+    yes: bool,
+    hover: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// Still open. Draw it again.
+    Open,
+}
+
+const QUESTION: f32 = 420.0;
+
+impl<T> Question<T> {
+    pub fn new(title: String, detail: String, agree: &'static str, subject: T) -> Self {
+        Self {
+            title,
+            detail,
+            text: None,
+            problem: None,
+            agree,
+            subject,
+            yes: false,
+            hover: None,
+        }
+    }
+
+    /// Ask for a text. Enter then agrees at once.
+    pub fn with_text(mut self, text: String) -> Self {
+        self.text = Some(Text(text));
+        self.yes = true;
+        self
+    }
+
+    fn place(&self, window: (f32, f32)) -> Place {
+        let h = if self.text.is_some() { 200.0 } else { 156.0 };
+        let w = QUESTION.min(window.0 - 24.0);
+        let (x, y) = ((window.0 - w) / 2.0, (window.1 - h) / 2.0);
+        Place::new(x.round(), y.round(), w, h)
+    }
+
+    /// No on the left, yes on the right.
+    fn buttons(&self, window: (f32, f32)) -> [(bool, Place); 2] {
+        let Place { x, y, w, h } = self.place(window);
+        let (wide, top) = ((w - 58.0) / 2.0, y + h - 62.0);
+        [
+            (false, Place::new(x + 24.0, top, wide, 40.0)),
+            (true, Place::new(x + 34.0 + wide, top, wide, 40.0)),
+        ]
+    }
+
+    fn at(&self, (x, y): (f32, f32), window: (f32, f32)) -> Option<bool> {
+        let buttons = self.buttons(window);
+        buttons.iter().find(|b| b.1.has(x, y)).map(|b| b.0)
+    }
+
+    pub fn point(&mut self, at: (f32, f32), window: (f32, f32)) -> bool {
+        let hover = self.at(at, window);
+        std::mem::replace(&mut self.hover, hover) != hover
+    }
+
+    pub fn press(&self, at: (f32, f32), window: (f32, f32)) -> Answer {
+        match self.at(at, window) {
+            Some(true) => Answer::Yes,
+            Some(false) => Answer::No,
+            None => Answer::Open,
+        }
+    }
+
+    pub fn key(&mut self, key: Key) -> Answer {
+        match key {
+            Key::Escape => return Answer::No,
+            Key::Enter if self.yes => return Answer::Yes,
+            Key::Enter => return Answer::No,
+            Key::Tab | Key::Left | Key::Right => self.yes = !self.yes,
+            key => {
+                if let Some(text) = &mut self.text
+                    && text.key(key)
+                {
+                    self.problem = None;
+                    self.yes = true;
+                }
+            }
+        }
+        Answer::Open
+    }
+
+    pub fn draw(&self, painter: &mut Painter, fonts: &mut Fonts, look: &Look, window: (f32, f32)) {
+        let veil = oneros_draw::Ink {
+            color: Rgb::new(0, 0, 0),
+            alpha: 0.45,
+        };
+        painter.fill(0.0, 0.0, window.0, window.1, veil);
+        let Place { x, y, w, h } = self.place(window);
+        painter.rounded(x, y, w, h, 14.0, look.solid);
+        painter.outline(x, y, w, h, 14.0, look.line);
+        let (left, room) = (x + 24.0, w - 48.0);
+        let title = TextStyle::strong(16.0);
+        painter.text_within(fonts, &self.title, left, y + 32.0, title, TEXT, room);
+        let (detail, color) = match &self.problem {
+            Some(problem) => (problem, WARNING),
+            None => (&self.detail, look.muted),
+        };
+        painter.text_within(fonts, detail, left, y + 60.0, SMALL, color, room);
+        if let Some(Text(text)) = &self.text {
+            let place = Place::new(left, y + 82.0, room, 40.0);
+            field(painter, fonts, look, place, (Icon::Editor, text, ""), true);
+        }
+        for (yes, place) in self.buttons(window) {
+            let touch = Touch {
+                hover: self.hover == Some(yes),
+                focus: self.yes == yes,
+            };
+            let text = if yes { self.agree } else { "Anuluj" };
+            button(painter, fonts, look, text, place, yes, touch);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrolling_stays_inside() {
+        let mut scroll = Scroll::default();
+        assert!(!scroll.by(-10.0, 100.0, 500.0));
+        assert!(scroll.by(1000.0, 100.0, 500.0));
+        assert_eq!(scroll.offset, 400.0);
+        assert!(scroll.show((50.0, 30.0), 100.0, 500.0));
+        assert_eq!(scroll.offset, 50.0);
+        assert!(scroll.show((200.0, 30.0), 100.0, 500.0));
+        assert_eq!(scroll.offset, 130.0);
+        let track = Place::new(90.0, 0.0, 10.0, 100.0);
+        assert!(scroll.press((95.0, 99.0), track, 500.0));
+        assert!(scroll.drag(500.0, track, 500.0));
+        assert_eq!(scroll.offset, 400.0);
+        scroll.release();
+        assert!(!scroll.drag(0.0, track, 500.0));
+        assert!(!scroll.press((95.0, 5.0), track, 80.0), "nothing to scroll");
+    }
+
+    #[test]
+    fn menus_fit_into_the_window() {
+        let items = |count| vec![(Icon::Check, "x".to_owned(), 7); count];
+        let mut menu = Popup::new((790.0, 590.0), (800.0, 600.0), items(3));
+        assert_eq!(menu.at(700.0, 560.0), Some(7));
+        assert_eq!(menu.at(10.0, 10.0), None);
+        assert_eq!(menu.key(Key::Enter), None);
+        menu.key(Key::Up);
+        assert_eq!(menu.key(Key::Enter), Some(7));
+    }
+
+    #[test]
+    fn enter_does_not_agree_to_a_warning() {
+        let ask = || Question::new("?".to_owned(), String::new(), "Usuń", ());
+        let mut question = ask();
+        assert_eq!(question.key(Key::Enter), Answer::No);
+        question.key(Key::Right);
+        assert_eq!(question.key(Key::Enter), Answer::Yes);
+        let mut named = ask().with_text("a".to_owned());
+        named.key(Key::Character('b'));
+        assert_eq!(named.text, Some(Text("ab".to_owned())));
+        assert_eq!(named.key(Key::Enter), Answer::Yes);
+        assert_eq!(named.key(Key::Escape), Answer::No);
+    }
+}

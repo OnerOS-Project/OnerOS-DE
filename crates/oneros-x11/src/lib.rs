@@ -1,6 +1,8 @@
 //! What the X11 parts of several components share: moving pictures to and from
 //! the server, and the contract between the wallpaper and the glass surfaces.
 
+pub mod app;
+mod clipboard;
 mod keyboard;
 mod round;
 mod wallpaper;

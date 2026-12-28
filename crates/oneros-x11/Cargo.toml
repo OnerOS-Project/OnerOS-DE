@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+nix = { workspace = true, features = ["poll"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-ui.workspace = true

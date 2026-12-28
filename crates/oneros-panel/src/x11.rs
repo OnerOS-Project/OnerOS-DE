@@ -1226,7 +1226,9 @@ impl Shell {
     /// Open a file or folder with the application chosen for it.
     fn open_path(&mut self, path: &Path) -> Result<()> {
         const OPENER: &str = "xdg-open";
+        let ours = oneros_core::program(apps::FILES).filter(|_| path.is_dir());
         match path.to_str() {
+            Some(path) if let Some(program) = ours => self.launch(vec![program, path.to_owned()]),
             Some(path) if apps::installed(OPENER) => {
                 self.launch(vec![OPENER.to_owned(), path.to_owned()])
             }
@@ -1324,7 +1326,7 @@ impl Shell {
             Ok(path) => {
                 self.read_desktop()?;
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let place = files::short(path.parent().unwrap_or(&path));
+                let place = oneros_core::folders::short(path.parent().unwrap_or(&path));
                 (format!("Utworzono „{name}”"), place)
             }
             Err(error) => {
@@ -1620,7 +1622,10 @@ impl Shell {
             .map_err(std::io::Error::other)
             .and_then(|png| files::save_screenshot(&png));
         let (title, detail) = match saved {
-            Ok(path) => ("Zapisano zrzut ekranu".to_owned(), files::short(&path)),
+            Ok(path) => (
+                "Zapisano zrzut ekranu".to_owned(),
+                oneros_core::folders::short(&path),
+            ),
             Err(error) => {
                 eprintln!("oneros-panel: cannot store the screenshot: {error}");
                 ("Nie udało się zapisać".to_owned(), error.to_string())

@@ -1,6 +1,6 @@
 //! How the other components start the lock screen.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The name under which PAM knows us.
 pub const SERVICE: &str = "oneros-lock";
@@ -24,12 +24,7 @@ pub fn missing_service() -> Option<String> {
 /// The program beside ours, with a preview where the computer is not ours to
 /// lock. The error tells people what is missing.
 pub fn command() -> Result<Vec<String>, String> {
-    let beside = |ours: PathBuf| Some(ours.parent()?.join(SERVICE));
-    let program = std::env::current_exe().ok().and_then(beside);
-    let program = program
-        .filter(|path| path.is_file())
-        .and_then(|path| path.into_os_string().into_string().ok())
-        .ok_or("Nie ma programu oneros-lock")?;
+    let program = crate::program(SERVICE).ok_or("Nie ma programu oneros-lock")?;
     if is_nested() {
         return Ok(vec![program, "--preview".to_owned()]);
     }

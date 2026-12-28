@@ -2,12 +2,15 @@
 //! run on: colours, places, keys, timers, dates and simple controls. Windows,
 //! popups and the keyboard of X11 are in `oneros-x11`.
 
+mod app;
 pub mod clock;
 pub mod controls;
 mod key;
 pub mod look;
+pub mod parts;
 mod timer;
 
+pub use app::{App, Button, Clip, Held, Input, Request};
 pub use key::Key;
 pub use look::{Look, Place};
 pub use timer::{due, timeout};

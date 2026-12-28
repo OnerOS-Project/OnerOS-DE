@@ -452,6 +452,7 @@ impl Menu {
                 self.query.push(c);
                 self.filter(apps);
             }
+            Key::Delete | Key::Function(_) | Key::Command(_) => return None,
         }
         // Keep the selection visible.
         self.first = self

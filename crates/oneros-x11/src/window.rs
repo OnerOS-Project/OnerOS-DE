@@ -146,6 +146,14 @@ pub fn read_key(conn: &RustConnection, e: &KeyPressEvent) -> Result<Option<Key>>
         Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
         Keysym::Escape => Some(Key::Escape),
         Keysym::BackSpace => Some(Key::Backspace),
+        Keysym::Delete => Some(Key::Delete),
+        symbol if (Keysym::F1..=Keysym::F12).contains(&symbol) => {
+            Some(Key::Function((symbol.raw() - Keysym::F1.raw()) as u8 + 1))
+        }
+        symbol if state & commands == u16::from(ModMask::CONTROL) => {
+            let letter = symbol.key_char().filter(char::is_ascii_alphanumeric);
+            letter.map(|c| Key::Command(c.to_ascii_lowercase()))
+        }
         _ if state & commands != 0 => None,
         symbol => symbol.key_char().map(Key::Character),
     })

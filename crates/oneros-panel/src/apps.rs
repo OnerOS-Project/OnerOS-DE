@@ -21,6 +21,8 @@ pub const MAX_PINS: usize = 5;
 /// Our own window with the settings, by this name and class.
 pub const SETTINGS: &str = "oneros-settings";
 pub const CALENDAR: &str = "oneros-calendar";
+/// Our own program.
+pub const FILES: &str = "oneros-files";
 const MAX_ENTRY: u64 = 256 * 1024;
 /// Pixels of a picture from an icon theme, enough for a double scale.
 const PICTURE: u32 = 64;
@@ -200,6 +202,23 @@ impl Apps {
                 ..Entry::default()
             });
         }
+        for (id, name, comment, category) in [
+            (FILES, "Pliki", "Foldery, dyski i Kosz", "FileManager"),
+        ] {
+            // An installed entry could describe it as well.
+            let Some(program) = oneros_core::program(id) else {
+                continue;
+            };
+            found.retain(|entry| entry.id != id);
+            found.push(Entry {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                comment: comment.to_owned(),
+                command: vec![program],
+                categories: vec!["System".to_owned(), category.to_owned()],
+                ..Entry::default()
+            });
+        }
         // There are no such programs: the shell opens the windows itself.
         found.push(Entry {
             id: CALENDAR.to_owned(),
@@ -247,7 +266,11 @@ impl Apps {
             })
             .collect();
         // One application of each kind.
-        let first = |icon: Icon| list.iter().position(|app| app.icon == Some(icon));
+        let first = |icon: Icon| {
+            let ours = list.iter().position(|app| app.entry.id == FILES);
+            let any = || list.iter().position(|app| app.icon == Some(icon));
+            ours.filter(|_| icon == Icon::Files).or_else(any)
+        };
         // xterm is sure to work on X11, without graphics acceleration too.
         let terminal = xterm(&list);
         let choose = |icons: &[Icon]| {

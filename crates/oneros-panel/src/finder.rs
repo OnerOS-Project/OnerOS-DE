@@ -9,7 +9,6 @@ use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps};
 use crate::face::Face;
-use crate::files;
 use crate::menu::Action;
 use crate::preferences::Page;
 use crate::search::Found;
@@ -401,7 +400,9 @@ impl Finder {
             Key::PageDown => self.selected = (self.selected + page).min(last),
             Key::Home => self.selected = 0,
             Key::End => self.selected = last,
-            Key::Left | Key::Right => return None,
+            Key::Left | Key::Right | Key::Delete | Key::Function(_) | Key::Command(_) => {
+                return None;
+            }
             Key::Tab => {
                 let at = SCOPES.iter().position(|s| s.0 == self.scope).unwrap_or(0);
                 self.show(SCOPES[(at + 1) % SCOPES.len()].0);
@@ -437,7 +438,7 @@ impl Finder {
         };
         // Files keep their number only while the search goes on.
         let place = |finder: &Self| match item {
-            Item::File(at) => files::short(&finder.files[at].path),
+            Item::File(at) => oneros_core::folders::short(&finder.files[at].path),
             Item::App(at) => format!("Aplikacje/{}", apps[at].entry.name),
             Item::Setting(at) => format!("Ustawienia/{}", SETTINGS[at].0),
         };

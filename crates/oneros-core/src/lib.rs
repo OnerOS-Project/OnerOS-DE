@@ -7,11 +7,19 @@ pub mod battery;
 pub mod color;
 pub mod desktop;
 pub mod entry;
+pub mod folders;
 pub mod geometry;
 pub mod lock;
 pub mod settings;
 pub mod snap;
 pub mod toolkit;
+
+/// Another program of ours, which is installed beside the running one.
+pub fn program(name: &str) -> Option<String> {
+    let path = std::env::current_exe().ok()?.parent()?.join(name);
+    path.is_file()
+        .then(|| path.into_os_string().into_string().ok())?
+}
 
 /// Version of the OnerOS DE workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

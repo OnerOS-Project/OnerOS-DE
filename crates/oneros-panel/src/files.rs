@@ -4,47 +4,12 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
-const MAX_ATTEMPTS: u32 = 1000;
+use oneros_core::folders::{self, first_free, folder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     File,
     Folder,
-}
-
-/// A folder named in `user-dirs.dirs`, usually translated.
-fn named(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
-    let value = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(key)?.strip_prefix('='))?
-        .trim_matches('"');
-    match value.strip_prefix("$HOME") {
-        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
-        None => Some(PathBuf::from(value)).filter(|path| path.is_absolute()),
-    }
-}
-
-fn folder(key: &str, default: &str) -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "HOME is not set"))?;
-    let names = oneros_core::settings::directory()
-        .and_then(|ours| fs::read_to_string(ours.parent()?.join("user-dirs.dirs")).ok());
-    let path = names.and_then(|text| named(&text, key, &home));
-    Ok(path.unwrap_or_else(|| home.join(default)))
-}
-
-/// The path for people to read, with `~` for the home directory.
-pub fn short(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
-        .as_deref()
-        .and_then(|home| path.strip_prefix(home).ok())
-    {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// The folder whose files the desktop shows.
@@ -99,17 +64,6 @@ fn save_in(directory: &Path, png: &[u8]) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Try names until one is free.
-fn first_free<T>(mut create: impl FnMut(u32) -> io::Result<T>) -> io::Result<T> {
-    for number in 1..=MAX_ATTEMPTS {
-        match create(number) {
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            result => return result,
-        }
-    }
-    Err(ErrorKind::AlreadyExists.into())
-}
-
 fn create_in(directory: &Path, kind: Kind) -> io::Result<PathBuf> {
     fs::create_dir_all(directory)?;
     let name = match kind {
@@ -121,11 +75,7 @@ fn create_in(directory: &Path, kind: Kind) -> io::Result<PathBuf> {
             1 => name.to_owned(),
             _ => format!("{name} {number}"),
         });
-        // Both fail if the name is taken, so nothing is ever overwritten.
-        match kind {
-            Kind::File => File::create_new(&path).map(drop)?,
-            Kind::Folder => fs::create_dir(&path)?,
-        }
+        folders::create(&path, kind == Kind::Folder)?;
         Ok(path)
     })
 }
@@ -172,16 +122,5 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(results.map(|r| r.is_ok()), [false, true, false]);
         assert!(kept);
-    }
-
-    #[test]
-    fn finds_the_translated_desktop() {
-        let home = Path::new("/home/me");
-        let find = |text| named(text, "XDG_DESKTOP_DIR", home);
-        let text = "# x\nXDG_DESKTOP_DIR=\"$HOME/Pulpit\"\n";
-        assert_eq!(find(text), Some("/home/me/Pulpit".into()));
-        assert_eq!(find("XDG_DESKTOP_DIR=\"/data/d\""), Some("/data/d".into()));
-        assert_eq!(find("XDG_DESKTOP_DIR=\"d\""), None);
-        assert_eq!(find(""), None);
     }
 }

@@ -19,7 +19,8 @@ This directory contains project-level specifications for the native OnerOS deskt
 13. [Wallpapers](WALLPAPERS.md) — supplied pictures, and how `oneros-wallpaper` shows them.
 14. [Look of applications](APPLICATION-LOOK.md) — how GTK and Qt programs get our colours.
 15. [Lock screen](LOCK-SCREEN.md) — design and construction of `oneros-lock`.
-16. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
+16. [Applications](APPLICATIONS.md) — file manager.
+17. [Agent instructions](../SKILLS/AGENTS.md) — contributor and coding-agent rules.
 
 ## Status vocabulary
 

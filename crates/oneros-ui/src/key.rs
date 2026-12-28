@@ -14,5 +14,10 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    Delete,
+    /// F1 is 1.
+    Function(u8),
+    /// A letter or digit together with Control.
+    Command(char),
     Character(char),
 }

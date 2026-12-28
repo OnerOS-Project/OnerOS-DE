@@ -551,6 +551,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oneros-files"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "nix",
+ "oneros-core",
+ "oneros-draw",
+ "oneros-ui",
+ "oneros-x11",
+]
+
+[[package]]
 name = "oneros-lock"
 version = "0.0.0"
 dependencies = [
@@ -624,6 +636,7 @@ dependencies = [
 name = "oneros-x11"
 version = "0.0.0"
 dependencies = [
+ "nix",
  "oneros-core",
  "oneros-draw",
  "oneros-ui",

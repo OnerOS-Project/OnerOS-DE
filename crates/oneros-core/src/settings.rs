@@ -23,7 +23,7 @@ pub(crate) fn base_directory(variable: &str, default: &str) -> Option<PathBuf> {
 }
 
 /// Where programs keep data of the user.
-fn data_home() -> Option<PathBuf> {
+pub fn data_home() -> Option<PathBuf> {
     base_directory("XDG_DATA_HOME", ".local/share")
 }
 
