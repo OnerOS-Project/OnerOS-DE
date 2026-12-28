@@ -8,6 +8,7 @@ members = ["x1-x11-wm", "w1-smithay-pixman", "p1-panel"]
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.101"
+license = "GPL-3.0-only"
 publish = false
 
 [workspace.dependencies]

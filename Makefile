@@ -22,7 +22,7 @@ PROGRAMS := $(addprefix oneros-,session wm panel wallpaper lock files logs tasks
 FILL = sed -e 's|@BIN@|$(BIN)|g' -e 's|@SHARE@|$(SHARE)|g'
 
 .DEFAULT_GOAL := build
-.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel test-install test-nixos \
+.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel test-install test-nixos licences \
 	install uninstall wallpapers clean \
 	$(ARCHES:%=target-%) $(ARCHES:%=build-%) $(ARCHES:%=test-%)
 
@@ -74,6 +74,7 @@ install: ## Copy a release build to PREFIX; scripts/install.sh does the rest too
 	install -d "$(DESTDIR)$(BIN)" "$(DESTDIR)$(SHARE)/wallpapers" "$(DESTDIR)$(XSESSIONS)"
 	install -m 755 $(PROGRAMS:%=$(BUILT)/%) "$(DESTDIR)$(BIN)"
 	install -m 644 assets/wallpapers/*.svg assets/wallpapers/*.png "$(DESTDIR)$(SHARE)/wallpapers"
+	install -m 644 LICENSE "$(DESTDIR)$(SHARE)/LICENSE"
 	$(FILL) data/oneros-start.in > "$(DESTDIR)$(BIN)/oneros-start"
 	chmod 755 "$(DESTDIR)$(BIN)/oneros-start"
 	$(FILL) data/session.conf.in > "$(DESTDIR)$(SHARE)/session.conf"
@@ -82,7 +83,7 @@ install: ## Copy a release build to PREFIX; scripts/install.sh does the rest too
 
 uninstall: ## Remove what `make install` copied, with the same variables
 	rm -f $(PROGRAMS:%="$(DESTDIR)$(BIN)/%") "$(DESTDIR)$(BIN)/oneros-start"
-	rm -f "$(DESTDIR)$(XSESSIONS)/oneros.desktop" "$(DESTDIR)$(SHARE)/session.conf"
+	rm -f "$(DESTDIR)$(XSESSIONS)/oneros.desktop" "$(DESTDIR)$(SHARE)/session.conf" "$(DESTDIR)$(SHARE)/LICENSE"
 	rm -f $(patsubst assets/%,"$(DESTDIR)$(SHARE)/%",$(wildcard assets/wallpapers/*.svg assets/wallpapers/*.png))
 	-rmdir "$(DESTDIR)$(SHARE)/wallpapers" "$(DESTDIR)$(SHARE)"
 
@@ -91,6 +92,9 @@ test-install: build ## Test the installer in a temporary directory
 
 test-nixos: ## Log in, lock and unlock in a virtual machine; needs KVM
 	nix build --no-link -L "git+file://$(CURDIR)#checks.$(shell uname -m)-linux.login"
+
+licences: ## Check that the licences of all dependencies fit ours
+	cargo deny --offline check licenses sources
 
 wallpapers: ## Render the supplied wallpapers from SVG to PNG
 	for name in lake-sunset aurora misty-forest dunes hills; do for width in 960 1920; do \

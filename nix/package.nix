@@ -17,6 +17,7 @@ rustPlatform.buildRustPackage {
     root = ../.;
     fileset = lib.fileset.unions [
       ../Cargo.toml
+      ../LICENSE
       ../Cargo.lock
       ../Makefile
       ../assets
@@ -47,6 +48,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Lightweight desktop environment for low-end and legacy hardware";
+    license = lib.licenses.gpl3Only;
     platforms = lib.platforms.linux;
     mainProgram = "oneros-start";
   };

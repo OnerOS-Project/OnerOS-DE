@@ -12,7 +12,7 @@ Target priorities are in `OnerOS-DE-docs/docs/BUILD-AND-PLATFORMS.md`. A success
 Establish each point from the actual source, `Cargo.toml`, or official documentation, looked up now and not recalled:
 
 1. **Need:** what it replaces, and the cost of writing the needed part ourselves.
-2. **Licence**, including transitive dependencies. The project's native licence is not recorded in the docs; raise it if the choice depends on it.
+2. **Licence**, including transitive dependencies. The project is under GPL-3.0-only (D-065); `make licences` checks the tree against `deny.toml`.
 3. **C++:** look for `cc::Build` with `.cpp(true)`, `cxx`, `cmake`, or bundled C++ sources in the tree. Agreed decision D-002 rules out C++ in the project; a dependency that pulls it in goes to the user.
 4. **Architectures:** 32-bit support, 64-bit atomics, and assembly or SIMD. SIMD must have runtime detection or a scalar fallback.
 5. **Graphics floor:** the minimum GL, GLES or Vulkan version, and whether software rendering works.

@@ -598,7 +598,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oneros-agent"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -611,14 +611,14 @@ dependencies = [
 
 [[package]]
 name = "oneros-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
 ]
 
 [[package]]
 name = "oneros-draw"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "oneros-core",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-files"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "libc",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-icons"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "oneros-core",
  "oneros-draw",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-image"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gif",
  "image-webp",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-lock"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "nix 0.32.0",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-logs"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "nix 0.32.0",
@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-nested"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-panel"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "nix 0.32.0",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-rescue"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-session"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-tasks"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-ui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "nix 0.32.0",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-wallpaper"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "oneros-core",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-wm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "oneros-x11"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "nix 0.32.0",
  "oneros-core",

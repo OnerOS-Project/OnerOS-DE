@@ -538,6 +538,7 @@ impl Preferences {
                 format!("OnerOS DE {}", env!("CARGO_PKG_VERSION")),
             ),
             ("Serwer ekranu", screen),
+            ("Licencja", "GNU GPL, wersja 3".to_owned()),
         ];
         facts.extend(crate::system::facts());
         let decode = |(_, _, png): &(_, _, &[u8])| Pixmap::decode_png(png).ok();

@@ -15,7 +15,7 @@ The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 | `hills.svg` | Wzgórza | Dark |
 | `graphite.svg` | Grafit | Dark, one colour |
 
-They were drawn for this project, not taken from another source, and follow the project's licence once that is chosen. They are drawn as SVG at 1920 by 1200. The desktop uses the PNG files next to them, 960 and 1920 pixels wide, about 1.3 MB in all, and thumbnails that are built into the panel; `make wallpapers` renders them again after a change. `graphite` needs no file. Pictures from elsewhere need a licence that allows redistribution.
+They were drawn for this project, not taken from another source, and are under the licence of the project. They are drawn as SVG at 1920 by 1200. The desktop uses the PNG files next to them, 960 and 1920 pixels wide, about 1.3 MB in all, and thumbnails that are built into the panel; `make wallpapers` renders them again after a change. `graphite` needs no file. Pictures from elsewhere need a licence that allows redistribution.
 
 ## Changing the wallpaper
 

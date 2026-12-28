@@ -40,7 +40,7 @@ def staged(tmp):
     assert files(stage) == {"etc/pam.d/common-auth"}, "a dry run changes nothing"
     install(stage, "--no-build", "--prefix", "/usr")
     there = files(stage)
-    for name in ("usr/bin/oneros-start", "usr/bin/oneros-lock", "usr/share/oneros/session.conf",
+    for name in ("usr/bin/oneros-start", "usr/bin/oneros-lock", "usr/share/oneros/session.conf", "usr/share/oneros/LICENSE",
                  "usr/share/oneros/wallpapers/dunes-960.png", "usr/share/xsessions/oneros.desktop"):
         assert name in there, name
     assert "usr/bin/oneros-nested" not in there
