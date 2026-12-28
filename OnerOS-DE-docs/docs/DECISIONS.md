@@ -39,6 +39,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-031 | Lock screen | Our own program `oneros-lock` on `x11rb` and the shell's drawing code, passwords checked by PAM; X11 first. Not implemented |
 | D-032 | PAM library | `nonstick`. Tried, not used yet |
 | D-033 | Search field | The field in the panel is the only one; the start menu only filters applications |
+| D-034 | Icons of applications | Papirus-Dark where it is installed and the user chose no other theme |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -178,6 +179,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** The search opened with a field of its own right below the one in the panel, and the start menu had a third that also said "search".
 **Decision:** Typing happens in the panel's field, and the search window shows only scopes, examples and results. The start menu keeps a field, which filters applications and can hand its text to the search.
 **Consequences:** Layouts without a field in the panel need one in the window. See [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
+### D-034: Icons of applications (2026-12-28)
+
+**Context:** The icons that toolkits bring did not fit the shell.
+**Decision:** Applications with GTK and Qt, and the shell, use the icon theme Papirus-Dark, whose small symbols are white. A theme that the user chose for GTK wins.
+**Alternatives:** An icon theme of our own; far more work than one set of icons for the shell.
+**Consequences:** Papirus (GPL-3.0) is not part of OnerOS DE: a distribution has to install it, about 250 MB with its variants. Without it, the toolkits use their own icons. Icons of applications stay coloured. See [APPLICATION-LOOK.md](APPLICATION-LOOK.md).
 
 ## Proposals requiring validation
 

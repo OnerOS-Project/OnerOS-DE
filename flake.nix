@@ -30,6 +30,7 @@
           xprop
           xterm
           resvg # make wallpapers
+          papirus-icon-theme # icons for GTK, Qt and the shell in `make run`
           # Prototypes
           foot
           libxkbcommon

@@ -19,6 +19,13 @@ Programs that use GTK 3, GTK 4, libadwaita, Qt 5 or Qt 6, and xterm, get the dar
 - If another program already provides XSETTINGS, the panel leaves it to that.
 - Without a session, `oneros-panel` changes nothing.
 
+## Icons
+
+- GTK, Qt and the shell use the icon theme that the user chose for GTK (`gtk-icon-theme-name` in `~/.config/gtk-3.0/settings.ini`), otherwise Papirus-Dark if it is installed. GTK learns its name through XSETTINGS, Qt through `kdeglobals`.
+- Without Papirus, GTK uses its own icons and Qt asks for Breeze.
+- Papirus consists of SVG files. GTK 3 draws them only with the `gdk-pixbuf` module of `librsvg`; without it, it shows its own icons.
+- The development shell brings Papirus (about 250 MB, licence GPL-3.0), and `make run` uses it; it is not part of OnerOS DE.
+
 ## Shape
 
 - Controls have a corner radius of 8, menu entries 6, menus 8 to 10, like the shell. The buttons of title bars drawn by GTK have the size of ours.
@@ -29,6 +36,6 @@ Programs that use GTK 3, GTK 4, libadwaita, Qt 5 or Qt 6, and xterm, get the dar
 
 - Other terminals keep the colours of their own profiles.
 - Programs with their own look, such as Audacity 4, OBS or Electron applications, do not follow.
-- There is only a dark look, and icons are those of the toolkit.
+- There is only a dark look. A new icon theme applies when the panel starts.
 - Seen with GTK 3 (widget factory), libadwaita (GNOME Calculator) and Qt 6 (Designer, with Fusion and with Breeze 6.7). Not tried: Qt 5, and GTK 4 without libadwaita.
 - Check marks in GTK 3 tables can keep the old accent until they are drawn again.

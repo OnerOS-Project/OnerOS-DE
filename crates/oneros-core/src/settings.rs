@@ -22,6 +22,19 @@ pub(crate) fn base_directory(variable: &str, default: &str) -> Option<PathBuf> {
     set(variable).or_else(|| Some(set("HOME")?.join(default)))
 }
 
+/// Directories with data of applications, such as icons, the most important
+/// first.
+pub fn data_directories() -> Vec<PathBuf> {
+    let system = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    base_directory("XDG_DATA_HOME", ".local/share")
+        .into_iter()
+        .chain(std::env::split_paths(&system))
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
 /// The file with the look, unless the user names another.
 pub fn appearance_file() -> Option<PathBuf> {
     Some(directory()?.join("appearance.conf"))

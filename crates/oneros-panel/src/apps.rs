@@ -97,15 +97,8 @@ pub fn language() -> String {
 
 /// Directories with entries, the most important first.
 fn directories() -> Vec<PathBuf> {
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")));
-    let system = std::env::var_os("XDG_DATA_DIRS")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    home.into_iter()
-        .chain(std::env::split_paths(&system))
-        .filter(|path| path.is_absolute())
+    oneros_core::settings::data_directories()
+        .into_iter()
         .map(|path| path.join("applications"))
         .collect()
 }
@@ -134,18 +127,6 @@ fn entries(directories: &[PathBuf], language: &str) -> Vec<Entry> {
         }
     }
     found.into_values().flatten().collect()
-}
-
-/// The icon theme that the user chose for GTK applications.
-fn icon_theme() -> Option<String> {
-    let path = oneros_core::settings::directory()?
-        .parent()?
-        .join("gtk-3.0/settings.ini");
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        (key.trim() == "gtk-icon-theme-name").then(|| value.trim().to_owned())
-    })
 }
 
 /// Application names in one of our files, one per line. `None` if the file does
@@ -326,11 +307,8 @@ impl Apps {
     }
 
     pub fn pictures(&self) -> Pictures {
-        let data: Vec<PathBuf> = directories()
-            .into_iter()
-            .filter_map(|path| path.parent().map(Path::to_owned))
-            .collect();
-        Pictures::new(&data, icon_theme().as_deref())
+        let data = oneros_core::settings::data_directories();
+        Pictures::new(&data, oneros_core::toolkit::icon_theme().as_deref())
     }
 
     /// Program and arguments that start an application, in a terminal if it

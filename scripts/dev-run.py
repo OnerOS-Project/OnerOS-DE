@@ -173,6 +173,9 @@ def run(check=None):
             env["XDG_DATA_DIRS"] = os.environ["XDG_DATA_DIRS"]
         if "ONEROS_QT_PLUGINS" in os.environ:
             env["QT_PLUGIN_PATH"] = os.environ["ONEROS_QT_PLUGINS"]
+        if not check and "GDK_PIXBUF_MODULE_FILE" in os.environ:
+            # NixOS: where GTK finds what draws SVG icons.
+            env["GDK_PIXBUF_MODULE_FILE"] = os.environ["GDK_PIXBUF_MODULE_FILE"]
         proc = subprocess.Popen(SESSION, env=env, stdin=subprocess.DEVNULL)
 
         def children():

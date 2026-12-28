@@ -47,11 +47,17 @@ impl Settings {
 
     pub fn publish(&mut self, conn: &RustConnection, accent: Rgb, font: &str) -> Result<()> {
         self.serial += 1;
-        let settings = [
+        let (font, theme) = (format!("{font} 10"), toolkit::theme_name(accent));
+        let icons = toolkit::icon_theme();
+        let mut settings = vec![
             ("Gtk/DecorationLayout", "menu:minimize,maximize,close"),
-            ("Gtk/FontName", &format!("{font} 10")),
-            ("Net/ThemeName", &toolkit::theme_name(accent)),
+            ("Gtk/FontName", &font),
+            ("Net/ThemeName", &theme),
         ];
+        // Otherwise GTK decides.
+        if let Some(icons) = &icons {
+            settings.push(("Net/IconThemeName", icons));
+        }
         let data = encode(self.serial, &settings);
         let (window, kind) = (self.window, self.property);
         conn.change_property8(PropMode::REPLACE, window, kind, kind, &data)?;
