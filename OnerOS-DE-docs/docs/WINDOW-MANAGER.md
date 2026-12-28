@@ -35,7 +35,7 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
 
 - An invisible window reaches 5 pixels beyond the frame, so that the thin edges can be grabbed.
-- The SHAPE extension cuts the corners, without smoothing. On a server without it they are square.
+- The SHAPE extension cuts the corners. It only knows whole pixels, so the pixels on the curve are mixed with what lies behind, which is read from the screen next to them. This happens when a window moves, resizes or changes its place in the stack, and once more 80 ms later. If something behind changes by itself, those few pixels keep the old colour until then. On a server without SHAPE the corners are square.
 - Titles use the font of the shell. On screens with other than 24 bits per pixel the title bar stays empty, but its buttons work.
 
 ## Transparent windows

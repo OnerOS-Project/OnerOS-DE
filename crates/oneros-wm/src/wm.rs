@@ -21,7 +21,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::Result;
 use crate::cutout::Cutouts;
-use crate::frame::{self, Look, Painter, Part};
+use crate::frame::{self, Around, Look, Painter, Part};
 use crate::keys::{Action, Keys};
 use crate::props::{Atoms, Props};
 
@@ -29,6 +29,9 @@ const WORKSPACES: usize = 4;
 const DOUBLE_CLICK_MS: u32 = 400;
 /// Pointer movement, in pixels, that turns a click into a drag.
 const DRAG_THRESHOLD: i32 = 4;
+/// How long the windows behind may take to draw themselves again before the
+/// corners of frames are matched with them for good.
+const SETTLE: Duration = Duration::from_millis(80);
 /// Smallest content of a framed window, so that its title bar stays usable.
 const MIN_CONTENT: (i32, i32) = (80, 20);
 
@@ -66,6 +69,8 @@ struct Client {
     expected_unmaps: u32,
     /// The application asked for a geometry and must be told the outcome.
     answer: bool,
+    /// Colours at the corners, as last seen.
+    around: Around,
 }
 
 /// A window that stays where it is, without a frame: a panel, dock or wallpaper.
@@ -108,6 +113,9 @@ pub struct Wm {
     clients: Vec<Client>,
     fixtures: Vec<Fixture>,
     cutouts: Cutouts,
+    /// Something moved, so the corners need another look, now and once more.
+    moved: bool,
+    settled_at: Option<Instant>,
 
     queue: VecDeque<Event>,
     drag: Option<Drag>,
@@ -158,7 +166,8 @@ impl Wm {
         let atoms = Atoms::new(&conn)?.reply()?;
         let mask = EventMask::SUBSTRUCTURE_REDIRECT
             | EventMask::SUBSTRUCTURE_NOTIFY
-            | EventMask::STRUCTURE_NOTIFY;
+            | EventMask::STRUCTURE_NOTIFY
+            | EventMask::PROPERTY_CHANGE;
         conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(mask))?
             .check()
             .map_err(|_| "another window manager is already running")?;
@@ -213,6 +222,8 @@ impl Wm {
             clients: Vec::new(),
             fixtures: Vec::new(),
             cutouts,
+            moved: false,
+            settled_at: None,
             queue: VecDeque::new(),
             drag: None,
             pressed: None,
@@ -250,14 +261,50 @@ impl Wm {
             }
             self.sync()?;
             self.cutouts.update(&self.conn)?;
+            self.match_corners()?;
             self.conn.flush()?;
         }
+    }
+
+    /// Smooth the corners of frames with what lies behind them now.
+    fn match_corners(&mut self) -> Result<()> {
+        let settled = self
+            .settled_at
+            .take_if(|at| *at <= Instant::now())
+            .is_some();
+        if std::mem::take(&mut self.moved) {
+            self.settled_at = Some(Instant::now() + SETTLE);
+        } else if !settled {
+            return Ok(());
+        }
+        let screen = self.conn.get_geometry(self.root)?.reply()?;
+        let screen = (screen.width.into(), screen.height.into());
+        for client in &mut self.clients {
+            let edges = client.extents.is_some_and(|extents| extents.bottom > 0);
+            if client.visible != Some(true) || !edges {
+                continue;
+            }
+            let around = self
+                .painter
+                .look_around(&self.conn, self.root, screen, client.rect)?;
+            if around != client.around
+                && let Some(look) = &mut client.look
+            {
+                client.around = around;
+                look.around = around;
+                let windows = (client.frame, client.corners);
+                let size = (client.rect.width, client.rect.height);
+                self.painter.draw(&self.conn, windows, size, look)?;
+            }
+        }
+        Ok(())
     }
 
     /// Sleep until the server has something to say. There is only a time limit
     /// while a transparent window is changing.
     fn wait(&self) -> Result<()> {
-        let timeout = self.cutouts.due().map_or(PollTimeout::NONE, |due| {
+        let due = self.cutouts.due().into_iter().chain(self.settled_at).min();
+        let timeout = due.map_or(PollTimeout::NONE, |due| {
             // Rounded up, or we would wake just before the time.
             let wait = due.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
             PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX)
@@ -538,6 +585,7 @@ impl Wm {
             written: Written::new(),
             expected_unmaps: 0,
             answer: true,
+            around: Around::default(),
         });
         self.desktop.add(model);
         if undecorated {
@@ -802,6 +850,11 @@ impl Wm {
     }
 
     fn property_changed(&mut self, window: Window, property: Atom) -> Result<()> {
+        if property == self.atoms._XROOTPMAP_ID {
+            // Another wallpaper shows at the corners.
+            self.moved = true;
+            return Ok(());
+        }
         if let Some(index) = self.fixtures.iter().position(|f| f.window == window) {
             if [self.atoms._NET_WM_STRUT, self.atoms._NET_WM_STRUT_PARTIAL].contains(&property) {
                 self.fixtures[index].struts = self.props().struts(window)?;
@@ -1356,6 +1409,7 @@ impl Wm {
             let visible = highlighted || self.desktop.visible(client.window);
             if !visible && client.visible != Some(false) {
                 client.visible = Some(false);
+                self.moved = true;
                 self.conn.unmap_window(client.frame)?;
                 self.conn.unmap_window(client.grip)?;
                 if client.window_mapped {
@@ -1399,6 +1453,7 @@ impl Wm {
         let new_extents = client.extents != Some(extents);
         let content = extents.inner(rect);
         if resized || client.rect != rect {
+            self.moved = true;
             self.conn.configure_window(
                 client.frame,
                 &ConfigureWindowAux::new()
@@ -1457,6 +1512,7 @@ impl Wm {
             title: client.title.clone(),
             active: highlighted,
             maximized: model.maximized,
+            around: client.around,
         };
         if client.look.as_ref() != Some(&look) {
             self.painter.draw(
@@ -1483,6 +1539,7 @@ impl Wm {
         };
         if visible && client.visible != Some(true) {
             client.visible = Some(true);
+            self.moved = true;
             client.window_mapped = true;
             self.conn.map_window(window)?;
             self.conn.map_window(client.frame)?;
@@ -1577,6 +1634,7 @@ impl Wm {
             self.conn.configure_window(pair[0], &aux)?;
         }
         self.stacking = order;
+        self.moved = true;
         Ok(())
     }
 

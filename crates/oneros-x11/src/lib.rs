@@ -11,7 +11,7 @@ use x11rb::connection::RequestConnection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 
-pub use round::{inset, round_corners};
+pub use round::{coverage, inset, round_corners};
 pub use wallpaper::{Backdrop, Glass, Wallpaper, WallpaperAtoms};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

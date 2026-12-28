@@ -1,9 +1,9 @@
 //! Window frames: their shape, what is where on them, and drawing.
 
 use oneros_core::color::Rgb;
-use oneros_core::geometry::{Extents, Sides};
+use oneros_core::geometry::{Extents, Rect, Sides};
 use oneros_draw::{Fonts, Icon, Painter as Canvas, TextStyle};
-use oneros_x11::{Area, inset, round_corners, upload};
+use oneros_x11::{Area, coverage, inset, round_corners, upload};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
@@ -132,6 +132,7 @@ pub struct Look {
     pub title: String,
     pub active: bool,
     pub maximized: bool,
+    pub around: Around,
 }
 
 pub fn pixel(color: Rgb) -> u32 {
@@ -188,7 +189,7 @@ impl Painter {
     /// Round the corners of a frame that has edges, and only of such.
     ///
     /// The content reaches into the lower corners. `corners` lies above it and
-    /// has the shape of the line there.
+    /// shows the line there.
     pub fn shape(
         &self,
         conn: &RustConnection,
@@ -207,12 +208,14 @@ impl Painter {
             return Ok(());
         }
         round_corners(conn, frame, (width, height), RADIUS)?;
-        let line: Vec<_> = corner_line()
-            .flat_map(|(y, start, length)| {
-                [start, width - start - length].map(|x| Rectangle {
+        let line: Vec<_> = (0..RADIUS)
+            .flat_map(|y| {
+                let row = RADIUS - 1 - y;
+                let (start, end) = drawn_part(row);
+                [start, width - end].map(|x| Rectangle {
                     x: x as i16,
-                    y: (RADIUS - 1 - y) as i16,
-                    width: length as u16,
+                    y: y as i16,
+                    width: (end - start) as u16,
                     height: 1,
                 })
             })
@@ -274,10 +277,112 @@ impl Painter {
             rectangle(0, height - BORDER, width, BORDER),
         ];
         conn.poly_fill_rectangle(frame, self.gc, &outline)?;
-        let aux = ChangeWindowAttributesAux::new().background_pixel(pixel(line));
+        if self.pictures {
+            self.draw_lower_corners(conn, frame, corners, width, line, &look.around)?;
+        }
+        Ok(())
+    }
+
+    /// A picture that the server shows by itself whenever it has to.
+    fn draw_lower_corners(
+        &self,
+        conn: &RustConnection,
+        frame: Window,
+        corners: Window,
+        width: i32,
+        line: Rgb,
+        around: &Around,
+    ) -> Result<()> {
+        let Some(mut canvas) = Canvas::new(1.0, (width as u32, RADIUS as u32)) else {
+            return Ok(());
+        };
+        canvas.fill(0.0, 0.0, width as f32, RADIUS as f32, line);
+        for (side, corner) in around.0[2..].iter().enumerate() {
+            for (x, y) in square() {
+                let color = corner.mix(x, y, line);
+                let across = if side == 0 { x } else { width - 1 - x };
+                canvas.fill(across as f32, (RADIUS - 1 - y) as f32, 1.0, 1.0, color);
+            }
+        }
+        let pixmap = conn.generate_id()?;
+        conn.create_pixmap(24, pixmap, frame, width as u16, RADIUS as u16)?;
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: width as u32,
+            height: RADIUS as u32,
+        };
+        upload(conn, pixmap, self.gc, canvas.pixmap(), area)?;
+        let aux = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
         conn.change_window_attributes(corners, &aux)?;
+        conn.free_pixmap(pixmap)?;
         conn.clear_area(false, corners, 0, 0, 0, 0)?;
         Ok(())
+    }
+
+    /// Look at the screen around the corners of a visible window, so that their
+    /// edge can be mixed with it. The pixels that are cut off show what lies
+    /// behind.
+    pub fn look_around(
+        &self,
+        conn: &RustConnection,
+        root: Window,
+        screen: (i32, i32),
+        rect: Rect,
+    ) -> Result<Around> {
+        let mut around = Around::default();
+        if !self.pictures || !self.rounded {
+            return Ok(around);
+        }
+        let places = [
+            (rect.x, rect.y),
+            (rect.right() - RADIUS, rect.y),
+            (rect.x, rect.bottom() - RADIUS),
+            (rect.right() - RADIUS, rect.bottom() - RADIUS),
+        ];
+        let mut requests = Vec::new();
+        for (x, y) in places {
+            let on_screen = x >= 0 && y >= 0 && x + RADIUS <= screen.0 && y + RADIUS <= screen.1;
+            requests.push(if on_screen {
+                let (size, format) = (RADIUS as u16, ImageFormat::Z_PIXMAP);
+                let (x, y) = (x as i16, y as i16);
+                Some(conn.get_image(format, root, x, y, size, size, u32::MAX)?)
+            } else {
+                None
+            });
+        }
+        let little = conn.setup().image_byte_order == ImageOrder::LSB_FIRST;
+        for (index, request) in requests.into_iter().enumerate() {
+            let Some(Ok(image)) = request.map(|r| r.reply()) else {
+                continue;
+            };
+            let (right, bottom) = (index % 2 == 1, index >= 2);
+            // Coordinates from here on count from the corner.
+            let at = |x: i32, y: i32| {
+                let x = if right { RADIUS - 1 - x } else { x };
+                let y = if bottom { RADIUS - 1 - y } else { y };
+                let start = ((y * RADIUS + x) * 4) as usize;
+                let part = image.data.get(start..start + 4)?;
+                Some(if little {
+                    Rgb::new(part[2], part[1], part[0])
+                } else {
+                    Rgb::new(part[1], part[2], part[3])
+                })
+            };
+            let corner = &mut around.0[index];
+            for (place, (x, y)) in corner.behind.iter_mut().zip(square()) {
+                // The nearest pixel outside, on the way to the corner.
+                *place = (0..RADIUS)
+                    .map(|step| (x - step, y - step))
+                    .find(|(x, y)| *x < 0 || *y < 0 || *x < inset(*y, RADIUS))
+                    .and_then(|(x, y)| at(x.max(0), y.max(0)));
+            }
+            // At the lower corners the line also borders on the content.
+            if bottom {
+                corner.content = at(RADIUS - 1, RADIUS - 1);
+            }
+        }
+        Ok(around)
     }
 
     /// Title, buttons and the top of the outline.
@@ -343,28 +448,68 @@ impl Painter {
             canvas.fill(radius, 0.0, whole - 2.0 * radius, border, line);
             canvas.fill(0.0, radius, border, TITLE as f32 - radius, line);
             canvas.fill(whole - border, radius, border, TITLE as f32 - radius, line);
-            for (y, start, length) in corner_line() {
-                let (y, start, length) = (y as f32, start as f32, length as f32);
-                canvas.fill(start, y, length, 1.0, line);
-                canvas.fill(whole - start - length, y, length, 1.0, line);
+            for (side, corner) in look.around.0[..2].iter().enumerate() {
+                for (x, y) in square() {
+                    let across = if side == 0 { x } else { width - 1 - x };
+                    let color = corner.mix(x, y, line);
+                    canvas.fill(across as f32, y as f32, 1.0, 1.0, color);
+                }
             }
         }
         Some(canvas)
     }
 }
 
-/// The line along the corner: row from the edge, first pixel and length.
-fn corner_line() -> impl Iterator<Item = (i32, i32, i32)> {
-    (0..RADIUS).map(|row| {
-        let start = inset(row, RADIUS);
-        let inside = if row < BORDER {
-            RADIUS
-        } else {
-            BORDER + inset(row - BORDER, RADIUS - BORDER)
-        };
-        (row, start, inside - start)
-    })
+/// The pixels of a corner, row by row, counted from the corner itself.
+fn square() -> impl Iterator<Item = (i32, i32)> {
+    (0..RADIUS * RADIUS).map(|n| (n % RADIUS, n / RADIUS))
 }
+
+/// First pixel and end of the line in a row of a corner.
+fn drawn_part(row: i32) -> (i32, i32) {
+    let end = (0..RADIUS)
+        .rev()
+        .find(|x| coverage(x - BORDER, row - BORDER, RADIUS - BORDER) < 1.0)
+        .map_or(BORDER, |x| x + 1);
+    (inset(row, RADIUS), end)
+}
+
+/// Colours around one corner of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Corner {
+    /// What lies behind each pixel of [`square`], where the screen shows it.
+    behind: [Option<Rgb>; (RADIUS * RADIUS) as usize],
+    /// The content of the window; the title bar if there is none.
+    content: Option<Rgb>,
+}
+
+impl Default for Corner {
+    fn default() -> Self {
+        Self {
+            behind: [None; (RADIUS * RADIUS) as usize],
+            content: None,
+        }
+    }
+}
+
+impl Corner {
+    /// Colour of a pixel, with the line smoothed on both sides.
+    fn mix(&self, x: i32, y: i32, line: Rgb) -> Rgb {
+        let outside = self.behind[(y * RADIUS + x) as usize].unwrap_or(line);
+        let inside = self.content.unwrap_or(BAR);
+        let window = coverage(x, y, RADIUS);
+        let content = coverage(x - BORDER, y - BORDER, RADIUS - BORDER);
+        // The content's share is taken of the part that the window covers.
+        let share = if window > 0.0 { content / window } else { 0.0 };
+        inside
+            .over(line, f64::from(share.min(1.0)))
+            .over(outside, f64::from(window))
+    }
+}
+
+/// Colours around the corners: upper left, upper right, lower left, lower right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Around([Corner; 4]);
 
 #[cfg(test)]
 mod tests {
@@ -432,12 +577,23 @@ mod tests {
     }
 
     #[test]
-    fn the_line_along_corners_has_no_gaps() {
-        let mut below = RADIUS;
-        for (row, start, length) in corner_line() {
-            assert!(length >= BORDER.min(RADIUS - start), "row {row}");
-            assert!(start + length >= below, "row {row}");
-            below = start;
+    fn corners_are_smooth() {
+        let white = Rgb::new(0xff, 0xff, 0xff);
+        let corner = Corner {
+            behind: [Some(white); (RADIUS * RADIUS) as usize],
+            content: None,
+        };
+        let line = Rgb::new(0, 0, 0);
+        let last = RADIUS - 1;
+        assert_eq!(corner.mix(0, 0, line), white);
+        assert_eq!(corner.mix(last, 0, line), line);
+        assert_eq!(corner.mix(last, last, line), BAR);
+        // Some pixels lie between the colours on both sides of the line.
+        let colors: Vec<_> = square().map(|(x, y)| corner.mix(x, y, line).r).collect();
+        assert!(colors.iter().filter(|r| (0x40..0xf0).contains(*r)).count() >= 4);
+        for row in 0..RADIUS {
+            let (start, end) = drawn_part(row);
+            assert!(start < end && end - start >= BORDER, "row {row}");
         }
     }
 }
