@@ -244,6 +244,34 @@ This file records currently agreed project direction. Update it when a decision 
 **Alternatives:** `iced`, `egui` and `slint` bring their own look and event loop, and more memory; GTK and Qt are not in Rust, and Qt needs C++.
 **Consequences:** No new dependency. It is a first version: controls move there once a second program needs them, not before.
 
+### D-043: An agent of our own for passwords (2026-12-28)
+
+**Decision:** `oneros-agent`, a process of its own as the authentication agent of polkit ([SESSION.md](SESSION.md#asking-for-a-password)). In the panel, a password would be in the memory of a large process that also shows pictures and icons of others. It takes about 2 MB while it waits. `rustbus` 0.19 is used here as well; it cannot send error messages, so the agent writes these itself, which is one more reason to look at that choice again. Implemented as a first version, not tried with the real polkit.
+
+### D-044: Drives through UDisks (2026-12-28)
+
+**Decision:** Mounting through `udisksctl`, as a program, and the list of drives from the files of udev ([APPLICATIONS.md](APPLICATIONS.md)). Speaking to UDisks over D-Bus would give better messages. Implemented, not tried with real drives.
+
+### D-045: Icons of installed themes (2026-12-28)
+
+**Decision:** `oneros-icons`, a library that finds icons of installed themes and draws them with `resvg` ([APPLICATION-LOOK.md](APPLICATION-LOOK.md)). Implemented as a first version.
+
+### D-046: Glass in our applications (2026-12-28)
+
+**Decision:** Glass in windows of our applications, from the blurred wallpaper, not from what is behind the window. Implemented as a first version.
+
+### D-047: One scale, and own resolutions (2026-12-28)
+
+**Decision:** One scale for the whole desktop, set in the settings and handed to GTK and Qt, and own resolutions through RandR ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Not a scale for each monitor. Implemented on X11 as a first version.
+
+### D-048: Default applications (2026-12-28)
+
+**Decision:** Default applications in `oneros-mimeapps.list` and `xdg-terminals.list`, as the standards of freedesktop.org describe, so that `xdg-open` follows them and other desktops of the same user do not.
+
+### D-049: `nix` in `oneros-core` (2026-12-28)
+
+**Decision:** `oneros-core` depends on `nix` (feature `fs`), to rename files without overwriting others.
+
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
@@ -256,13 +284,6 @@ This file records currently agreed project direction. Update it when a decision 
 - The screensaver as a state of the lock screen, not a program of its own ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented as a first version.
 - Monitors arranged by the settings page inside the panel through RandR, not by a program such as `xrandr` or `autorandr`: changes are applied together, must be confirmed within 15 seconds, and are remembered for each set of monitors in `displays.conf` ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Panel and dock are on the main monitor only. Implemented on X11 as a first version.
 - Panel and dock that hide always or only from windows, each with its own setting, visible by default. The window manager tells whether a window reaches into their place, so that the panel need not follow every window ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented on X11 as a first version.
-- `oneros-agent`, a process of its own as the authentication agent of polkit ([SESSION.md](SESSION.md#asking-for-a-password)). In the panel, a password would be in the memory of a large process that also shows pictures and icons of others. It takes about 2 MB while it waits. `rustbus` 0.19 is used here as well; it cannot send error messages, so the agent writes these itself, which is one more reason to look at that choice again. Implemented as a first version, not tried with the real polkit.
-- Mounting through `udisksctl`, as a program, and the list of drives from the files of udev ([APPLICATIONS.md](APPLICATIONS.md)). Speaking to UDisks over D-Bus would give better messages. Implemented, not tried with real drives.
-- `oneros-icons`, a library that finds icons of installed themes and draws them with `resvg` ([APPLICATION-LOOK.md](APPLICATION-LOOK.md)). Implemented as a first version.
-- Glass in windows of our applications, from the blurred wallpaper, not from what is behind the window. Implemented as a first version.
-- One scale for the whole desktop, set in the settings and handed to GTK and Qt, and own resolutions through RandR ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Not a scale for each monitor. Implemented on X11 as a first version.
-- Default applications in `oneros-mimeapps.list` and `xdg-terminals.list`, as the standards of freedesktop.org describe, so that `xdg-open` follows them and other desktops of the same user do not.
-- `oneros-core` depends on `nix` (feature `fs`), to rename files without overwriting others.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
 
 ## Open technical questions
