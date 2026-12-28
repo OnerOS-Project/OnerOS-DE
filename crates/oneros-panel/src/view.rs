@@ -6,6 +6,7 @@ use oneros_x11::Backdrop;
 
 use oneros_ui::Text;
 use oneros_ui::clock::Clock;
+use oneros_ui::controls::WARNING;
 use oneros_ui::look::{Look, SOFT, TEXT};
 
 const MARGIN: f32 = 8.0;
@@ -53,6 +54,17 @@ pub enum Spot {
     More(usize),
 }
 
+/// An icon that tells the state of the computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sign {
+    pub icon: Icon,
+    /// Percent, drawn inside a battery.
+    pub level: Option<u8>,
+}
+
+/// A battery with less than this wants to be charged.
+const LOW: u8 = 15;
+
 pub struct View {
     painter: Painter,
     look: Look,
@@ -65,6 +77,7 @@ pub struct View {
     unread: bool,
     /// Icons of programs, and whether they want to be looked at.
     tray: Vec<(Face, bool)>,
+    signs: Vec<Sign>,
     clock: Clock,
     typing: Option<Typing>,
 }
@@ -102,6 +115,7 @@ impl View {
             workspaces: Workspaces::default(),
             unread: false,
             tray: Vec::new(),
+            signs: Vec::new(),
             clock: Clock::default(),
             typing: None,
         })
@@ -182,7 +196,7 @@ impl View {
     }
 
     fn status(&self) -> f32 {
-        self.width - self.clock_width() - 3.0 * ICON_STEP
+        self.width - self.clock_width() - self.signs.len() as f32 * ICON_STEP
     }
 
     /// How many icons of programs show, and whether there are more.
@@ -216,6 +230,36 @@ impl View {
             _ if at == count && more => Some(Spot::More(count)),
             _ => None,
         }
+    }
+
+    pub fn set_signs(&mut self, fonts: &mut Fonts, signs: Vec<Sign>) -> Option<Span> {
+        if signs == self.signs {
+            return None;
+        }
+        let moved = signs.len() != self.signs.len();
+        self.signs = signs;
+        Some(if moved {
+            self.draw_all(fonts)
+        } else {
+            self.draw_signs()
+        })
+    }
+
+    fn draw_signs(&mut self) -> Span {
+        let (status, middle) = (self.status(), self.height / 2.0);
+        let width = self.signs.len() as f32 * ICON_STEP;
+        self.painter.clear(status, 0.0, width, self.height);
+        for (index, sign) in self.signs.iter().enumerate() {
+            let x = status + index as f32 * ICON_STEP;
+            self.painter.icon(sign.icon, x, middle - 8.0, 16.0, SOFT);
+            if let Some(level) = sign.level {
+                let color = if level <= LOW { WARNING } else { SOFT };
+                // Inside the outline of the battery.
+                let wide = (7.0 * f32::from(level.min(100)) / 100.0).max(1.0);
+                self.painter.fill(x + 3.5, middle - 1.2, wide, 2.4, color);
+            }
+        }
+        self.span(status, width)
     }
 
     pub fn set_tray(&mut self, fonts: &mut Fonts, tray: Vec<(Face, bool)>) -> Option<Span> {
@@ -258,6 +302,7 @@ impl View {
         self.clock = other.clock.clone();
         self.unread = other.unread;
         self.tray.clone_from(&other.tray);
+        self.signs.clone_from(&other.signs);
     }
 
     pub fn set_workspaces(&mut self, fonts: &mut Fonts, workspaces: Workspaces) -> Option<Span> {
@@ -295,14 +340,8 @@ impl View {
 
     fn draw_all(&mut self, fonts: &mut Fonts) -> Span {
         self.painter.clear(0.0, 0.0, self.width, self.height);
-        let middle = self.height / 2.0;
         self.draw_search(fonts);
-        let status = self.status();
-        let icons = [Icon::Network, Icon::Volume, Icon::Battery];
-        for (index, icon) in icons.into_iter().enumerate() {
-            let x = status + index as f32 * ICON_STEP;
-            self.painter.icon(icon, x, middle - 8.0, 16.0, SOFT);
-        }
+        self.draw_signs();
         self.draw_tray(fonts);
         self.draw_workspaces(fonts);
         self.draw_clock(fonts);
@@ -510,6 +549,22 @@ mod tests {
                 assert_eq!(view.tray_at((status * scale) as i16 + 8), None);
             }
         }
+    }
+
+    #[test]
+    fn the_state_shows_beside_the_clock() {
+        let (mut view, mut fonts) = view(1280, 1.0, "");
+        let before = view.status();
+        let sign = |icon, level| Sign { icon, level };
+        let mut signs = vec![sign(Icon::Wired, None), sign(Icon::BatteryEmpty, Some(80))];
+        let all = view.set_signs(&mut fonts, signs.clone()).unwrap();
+        assert_eq!((all.x, all.width), (0, 1280), "others make room");
+        assert_eq!(view.status(), before - 2.0 * ICON_STEP);
+        assert_eq!(view.set_signs(&mut fonts, signs.clone()), None);
+        signs[1].level = Some(5);
+        let part = view.set_signs(&mut fonts, signs).unwrap();
+        assert_eq!((part.x, part.width), (view.status() as u32, 52));
+        assert!(view.status_at(view.status() as i16 + 3));
     }
 
     #[test]

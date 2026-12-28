@@ -13,6 +13,7 @@ use crate::agenda::{Agenda, holiday, is_free};
 use crate::inbox::{List, Spot};
 use crate::menu::Action;
 use crate::notices::Row;
+use crate::osd::volume_icon;
 use crate::player::{Command, Repeat, Track};
 use crate::preferences::Page;
 use crate::system::{State, Toggle, Volume};
@@ -32,6 +33,7 @@ const COLUMNS: usize = 5;
 const TILE: f32 = 52.0;
 const SLIDERS: f32 = HEADER + 2.0 * (TILE + GAP);
 const SLIDER: f32 = 44.0;
+const TRACK: f32 = INNER - 138.0;
 const FACE: f32 = 72.0;
 /// What plays music: the card, the cover on it, and the space around that.
 const MEDIA: f32 = 140.0;
@@ -58,6 +60,8 @@ enum Control {
     Settings,
     Mute,
     Track(Slider),
+    /// Outputs, inputs and programs.
+    Sound,
     Clock,
     Earlier,
     Month,
@@ -162,8 +166,6 @@ pub struct Quick {
     room: f32,
     pub state: State,
     pub switches: Vec<Switch>,
-    /// Sliders that only show what they would look like.
-    samples: Vec<Slider>,
     pub appearance: Appearance,
     current: Option<Control>,
     holding: Option<Slider>,
@@ -194,35 +196,20 @@ fn first_shown(month: NaiveDate) -> NaiveDate {
 }
 
 impl Quick {
-    /// `sample` shows switches and sliders that do nothing here.
     pub fn new(
         scale: f32,
         room: f32,
-        mut state: State,
+        state: State,
         switches: Vec<Switch>,
         appearance: Appearance,
         (today, agenda): (NaiveDate, Rc<Agenda>),
-        sample: bool,
     ) -> Option<Self> {
-        let mut samples = Vec::new();
-        if sample && state.brightness.is_none() {
-            state.brightness = Some(80);
-            samples.push(Slider::Brightness);
-        }
-        if sample && state.volume.is_none() {
-            state.volume = Some(Volume {
-                percent: 50,
-                muted: false,
-            });
-            samples.push(Slider::Volume);
-        }
         let mut quick = Self {
             painter: Painter::new(scale, (1, 1))?,
             scale,
             room,
             state,
             switches,
-            samples,
             appearance,
             current: None,
             holding: None,
@@ -331,6 +318,41 @@ impl Quick {
         Some(Action::Resize)
     }
 
+    /// The computer is in another state. Returns what the shell has to do.
+    pub fn set_state(&mut self, mut state: State, switches: Vec<Switch>) -> Option<Action> {
+        // What the pointer holds stays where it is.
+        match self.holding {
+            Some(Slider::Volume) => state.volume = self.state.volume.or(state.volume),
+            Some(Slider::Brightness) => state.brightness = self.state.brightness,
+            None => {}
+        }
+        if state == self.state && switches == self.switches {
+            return None;
+        }
+        let before = self.height();
+        (self.state, self.switches) = (state, switches);
+        if self.height() == before {
+            return Some(Action::Redraw);
+        }
+        self.fit()?;
+        Some(Action::Resize)
+    }
+
+    /// The settings for what the pointer is on, for the right button.
+    pub fn more(&self, x: i16, y: i16) -> Option<Action> {
+        let page = match self.at(x, y)?.0 {
+            Control::Mute | Control::Track(Slider::Volume) | Control::Sound => Page::Sound,
+            Control::Switch(at) => match self.switches.get(at)?.toggle {
+                Toggle::Wifi => Page::Network,
+                Toggle::Bluetooth => Page::Bluetooth,
+                Toggle::Quiet => Page::Notices,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(Action::Settings(page))
+    }
+
     /// Show what plays now. Returns what the shell has to do.
     pub fn set_track(&mut self, track: Option<Track>) -> Option<Action> {
         let before = self.height();
@@ -390,8 +412,12 @@ impl Quick {
                 let mute = Place::new(PADDING + 4.0, y + 4.0, 36.0, 36.0);
                 list.push((Control::Mute, mute));
             }
-            let track = Place::new(PADDING + 52.0, y + 4.0, INNER - 112.0, 36.0);
+            let track = Place::new(PADDING + 52.0, y + 4.0, TRACK, 36.0);
             list.push((Control::Track(slider), track));
+            if slider == Slider::Volume {
+                let more = Place::new(WIDTH - PADDING - 34.0, y + 4.0, 30.0, 36.0);
+                list.push((Control::Sound, more));
+            }
         }
         let clock = self.clock();
         list.push((Control::Clock, Place::new(PADDING, clock, INNER, FACE)));
@@ -444,12 +470,12 @@ impl Quick {
 
     /// Whether the brightness is that of a real screen.
     pub fn has_light(&self) -> bool {
-        !self.samples.contains(&Slider::Brightness)
+        !self.state.sample_light
     }
 
     /// Whether the volume is that of a real output.
     pub fn has_sound(&self) -> bool {
-        !self.samples.contains(&Slider::Volume)
+        !self.state.sample_volume
     }
 
     fn value(&mut self, slider: Slider) -> Option<&mut u8> {
@@ -557,6 +583,7 @@ impl Quick {
                 return Some(Action::SetMuted);
             }
             Control::Track(_) => return None,
+            Control::Sound => return Some(Action::Settings(Page::Sound)),
             Control::Clock => {
                 let month = match self.month {
                     Some(_) => None,
@@ -721,6 +748,7 @@ impl Quick {
             .to_owned(),
             Some(Control::Notices(spot)) => self.list.hint(spot),
             Some(Control::Screenshot) => "Zrzut ekranu do folderu obrazów".to_owned(),
+            Some(Control::Sound) => "Wyjścia, mikrofon i programy".to_owned(),
             Some(Control::Track(Slider::Brightness)) if !self.has_light() => {
                 "Jasność: tylko podgląd w oknie".to_owned()
             }
@@ -758,7 +786,11 @@ impl Quick {
             .rounded(PADDING, clock, INNER, card, CARD, look.highlight);
         for (control, place) in self.controls() {
             match control {
-                Control::Mute | Control::Track(_) | Control::Media(_) | Control::Notices(_) => {}
+                Control::Mute
+                | Control::Track(_)
+                | Control::Sound
+                | Control::Media(_)
+                | Control::Notices(_) => {}
                 Control::Clock => self.draw_clock(fonts, look, now, place),
                 Control::Day(day) => self.draw_day(fonts, look, day, place),
                 Control::Note => self.draw_note(fonts, look, place),
@@ -833,7 +865,9 @@ impl Quick {
         let painter = &mut self.painter;
         painter.rounded(place.x, place.y, place.w, place.h, CARD, look.highlight);
         let (icon, percent, muted) = match (slider, volume) {
-            (Slider::Volume, Some(Volume { percent, muted })) => (Icon::Volume, percent, muted),
+            (Slider::Volume, Some(Volume { percent, muted })) => {
+                (volume_icon(percent, muted), percent, muted)
+            }
             (Slider::Volume, None) => {
                 let text = "Dźwięk jest tu niedostępny";
                 painter.icon(Icon::Volume, PADDING + 13.0, middle - 9.0, 18.0, look.muted);
@@ -847,8 +881,8 @@ impl Quick {
         }
         let color = if muted { look.muted } else { TEXT };
         painter.icon(icon, PADDING + 13.0, middle - 9.0, 18.0, color);
-        let (x, width) = (PADDING + 52.0, INNER - 112.0);
-        let used = width * f32::from(percent) / 100.0;
+        let (x, width) = (PADDING + 52.0, TRACK);
+        let used = width * f32::from(percent.min(100)) / 100.0;
         painter.rounded(x, middle - 3.0, width, 6.0, 3.0, look.line);
         if used > 6.0 {
             let color = if muted { look.muted } else { look.accent };
@@ -864,7 +898,17 @@ impl Quick {
         } else {
             format!("{percent}%")
         };
-        painter.centered(fonts, &text, WIDTH - PADDING - 26.0, middle, NORMAL, TEXT);
+        painter.centered(fonts, &text, WIDTH - PADDING - 56.0, middle, NORMAL, TEXT);
+        if slider == Slider::Volume {
+            let x = WIDTH - PADDING - 34.0;
+            let color = if current == Some(Control::Sound) {
+                painter.rounded(x, middle - 18.0, 30.0, 36.0, 8.0, look.line);
+                TEXT
+            } else {
+                look.muted
+            };
+            painter.icon(Icon::Right, x + 8.0, middle - 7.0, 14.0, color);
+        }
     }
 
     fn draw_clock(&mut self, fonts: &mut Fonts, look: &Look, now: &DateTime<Local>, place: Place) {
@@ -1059,17 +1103,21 @@ mod tests {
     ];
 
     fn with_room(own_computer: bool, volume: bool, room: f32) -> Quick {
+        let volume = volume || !own_computer;
         let state = State {
+            sample_volume: !own_computer,
+            sample_light: !own_computer,
             volume: volume.then_some(Volume {
                 percent: 40,
                 muted: false,
             }),
             network: Network {
                 connected: true,
+                wireless: true,
                 wifi: own_computer.then_some(true),
             },
             battery: Some(80),
-            brightness: own_computer.then_some(60),
+            brightness: Some(60),
             ..State::default()
         };
         let on = |toggle| match toggle {
@@ -1083,16 +1131,7 @@ mod tests {
         agenda.add(event).unwrap();
         let agenda = Rc::new(agenda);
         let today = date(2026, 12, 27);
-        Quick::new(
-            1.0,
-            room,
-            state,
-            switches,
-            look,
-            (today, agenda),
-            !own_computer,
-        )
-        .unwrap()
+        Quick::new(1.0, room, state, switches, look, (today, agenda)).unwrap()
     }
 
     fn quick(own_computer: bool, volume: bool) -> Quick {
@@ -1267,6 +1306,38 @@ mod tests {
     }
 
     #[test]
+    fn changes_from_outside_show_at_once() {
+        let mut quick = quick(true, true);
+        let (mut state, switches) = (quick.state.clone(), quick.switches.clone());
+        assert_eq!(quick.set_state(state.clone(), switches.clone()), None);
+        state.volume.as_mut().unwrap().percent = 70;
+        let louder = quick.set_state(state.clone(), switches.clone());
+        assert_eq!(louder, Some(Action::Redraw));
+        // Not under the hand of who moves it.
+        click(&mut quick, Control::Track(Slider::Volume));
+        state.volume.as_mut().unwrap().percent = 10;
+        quick.set_state(state.clone(), switches.clone());
+        assert_eq!(quick.state.volume.unwrap().percent, 50);
+        state.brightness = None;
+        assert_eq!(quick.set_state(state, switches), Some(Action::Resize));
+    }
+
+    #[test]
+    fn the_right_button_leads_to_the_settings() {
+        let quick = quick(true, true);
+        let more = |control| {
+            let (x, y) = center(&quick, control);
+            quick.more(x, y)
+        };
+        assert_eq!(
+            more(switch(Toggle::Bluetooth)),
+            Some(Action::Settings(Page::Bluetooth))
+        );
+        assert_eq!(more(Control::Sound), Some(Action::Settings(Page::Sound)));
+        assert_eq!(more(Control::Clock), None);
+    }
+
+    #[test]
     fn the_volume_follows_the_pointer() {
         let mut quick = quick(true, true);
         assert_eq!(
@@ -1318,16 +1389,16 @@ mod tests {
         click(&mut quick, Control::Clock);
         quick.current = None;
         let mut seen = Vec::new();
-        for _ in 0..24 {
+        for _ in 0..25 {
             quick.key(Key::Tab);
             seen.push(quick.current.unwrap());
         }
-        // Header, ten tiles, three controls of sliders, clock, three of the month.
+        // Header, ten tiles, four controls of sliders, clock, three of the month.
         assert_eq!(seen[0], Control::Screenshot);
         assert_eq!(seen[10], Control::Settings);
-        assert_eq!(seen[18], Control::Day(date(2026, 12, 1)));
-        assert_eq!(seen[19], Control::Note);
-        assert_eq!(seen[20], Control::Screenshot);
+        assert_eq!(seen[19], Control::Day(date(2026, 12, 1)));
+        assert_eq!(seen[20], Control::Note);
+        assert_eq!(seen[21], Control::Screenshot);
         assert_eq!(quick.key(Key::Escape), Some(Action::Close));
     }
 }

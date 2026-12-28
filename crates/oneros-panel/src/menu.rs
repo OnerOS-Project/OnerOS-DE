@@ -95,6 +95,10 @@ pub enum Action {
     /// For what plays music.
     Play(crate::player::Command),
     SetWifi,
+    SetBluetooth,
+    /// For the sound server and for Bluetooth.
+    Sound(crate::sound::Word),
+    Blue(crate::bluetooth::Order),
     /// Fill the screen around a nested session, or no longer.
     SetFilling,
     SetBrightness,

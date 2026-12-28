@@ -8,11 +8,13 @@ use x11rb::properties::WmSizeHints;
 use x11rb::protocol::xproto::*;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Instant, Shell, State, is_nested, system, whole, window};
+use super::{Instant, Shell, devices, whole, window};
 use crate::apps::SETTINGS;
 use crate::dock;
 use crate::menu::Action;
 use crate::preferences::{self, Page, Preferences};
+use crate::sound::Word;
+use crate::system::Toggle;
 use crate::usage::{self, Usage};
 
 /// How long a window rests until its glass is made anew.
@@ -95,11 +97,15 @@ impl Shell {
             return self.bring(window, x11rb::CURRENT_TIME);
         }
         let size = self.window_size(preferences::SIZE);
-        let state = State::read(is_nested() || self.session.is_none());
+        self.look_at_hardware();
+        let state = self.computer();
         let look = self.appearance.clone();
         let Some(mut view) = Preferences::new(self.scale, size, page, look, state) else {
             return Ok(());
         };
+        let hardware = &self.hardware;
+        let (sound, blue) = (hardware.sound.clone(), hardware.blue.clone());
+        view.set_hardware(view.state.clone(), sound, blue);
         self.connect_screens(page, &mut view)?;
         view.draw(&mut self.fonts);
 
@@ -227,33 +233,58 @@ impl Shell {
         let Some(action) = act(view) else {
             return Ok(());
         };
-        let (volume, wifi) = (view.state.volume, view.state.network.wifi);
-        match (action, volume, wifi) {
-            (Action::ApplyLook, ..) => {
+        match action {
+            Action::ApplyLook => {
                 let look = view.appearance.clone();
                 // Draws the settings again too.
                 return self.apply_look(look);
             }
-            (Action::TrySaver, ..) => {
+            Action::TrySaver => {
                 return match oneros_core::lock::saver_command() {
                     Ok(words) => self.launch(words),
                     Err(problem) => self.notify("Nie ma wygaszacza".to_owned(), problem, None),
                 };
             }
-            (Action::SetFilling, ..) => {
+            Action::SetFilling => {
                 let data = [u32::from(view.filling == Some(true)), 0, 0, 0, 0];
                 let kind = self.atoms._ONEROS_HOST;
                 let message = ClientMessageEvent::new(32, self.root, kind, data);
                 let mask = EventMask::STRUCTURE_NOTIFY;
                 self.conn.send_event(false, self.root, mask, message)?;
             }
-            (Action::ArrangeScreens, ..) => return self.arrange_screens(),
-            (Action::KeepScreens, ..) => return self.keep_screens(),
-            (Action::RestoreScreens, ..) => return self.bring_back_screens(),
-            (Action::StoreProfiles, ..) => self.store_profiles(),
-            (Action::SetVolume, Some(volume), _) => system::set_volume(volume.percent),
-            (Action::SetMuted, Some(volume), _) => system::set_muted(volume.muted),
-            (Action::SetWifi, _, Some(on)) => system::set_wifi(on),
+            Action::ArrangeScreens => return self.arrange_screens(),
+            Action::KeepScreens => return self.keep_screens(),
+            Action::RestoreScreens => return self.bring_back_screens(),
+            Action::StoreProfiles => self.store_profiles(),
+            Action::SetWifi | Action::SetBluetooth => {
+                let (toggle, on) = if action == Action::SetWifi {
+                    (Toggle::Wifi, view.state.network.wifi)
+                } else {
+                    (Toggle::Bluetooth, view.state.bluetooth)
+                };
+                self.tell_devices(devices::Word::Switch(toggle, on == Some(true)));
+            }
+            Action::Blue(order) => self.tell_devices(devices::Word::Blue(order)),
+            Action::Sound(word) => {
+                // The panel shows it at once.
+                let changed = self.hardware.sound.as_mut();
+                match (word, changed) {
+                    (Word::Volume(kind, index, percent), Some(sound)) => {
+                        if let Some(device) = sound.find(kind, index) {
+                            device.set_percent(percent);
+                        }
+                    }
+                    (Word::Muted(kind, index, muted), Some(sound)) => {
+                        if let Some(device) = sound.find(kind, index) {
+                            device.muted = muted;
+                        }
+                    }
+                    (Word::Use(kind, index), Some(sound)) => sound.choose(kind, index),
+                    _ => {}
+                }
+                self.tell_mixer(word);
+                self.hardware_changed()?;
+            }
             _ => {}
         }
         self.show_settings()

@@ -2,6 +2,7 @@
 
 mod calendar;
 mod desktop;
+mod hardware;
 mod monitors;
 pub mod motion;
 mod notices;
@@ -24,6 +25,7 @@ use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
+use oneros_core::adjust::Adjust;
 use oneros_core::appearance::Appearance;
 use oneros_core::color::Rgb;
 use oneros_core::lock::{self, is_nested};
@@ -53,6 +55,7 @@ use crate::apps::{self, Apps};
 use crate::calendar::{Calendar, Reminder};
 use crate::capture::Capture;
 use crate::context::{self, Context, Notice};
+use crate::devices;
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
@@ -75,6 +78,7 @@ use crate::system::{self, State, Toggle};
 use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
 use desktop::Icons;
+use hardware::Hardware;
 use monitors::Question;
 use motion::{Bar, Side, Slide};
 use stages::{Route, Stage};
@@ -117,6 +121,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DESKTOP,
         _NET_WM_WINDOW_TYPE_DOCK,
+        _ONEROS_ADJUST,
         _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_BAR_AREA,
         _ONEROS_BAR_TOUCHED,
@@ -358,6 +363,8 @@ struct Deadlines {
     usage: Option<Instant>,
     /// See whether our windows still show the glass of their place.
     ground: Option<Instant>,
+    /// The card for a key goes.
+    card: Option<Instant>,
 }
 
 impl Deadlines {
@@ -379,6 +386,7 @@ impl Deadlines {
             self.music,
             self.hold,
             self.notices,
+            self.card,
         ])
     }
 }
@@ -461,6 +469,7 @@ struct Shell {
     notices: Notices,
     notices_window: Option<Window>,
     tray: Corner,
+    hardware: Hardware,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -513,6 +522,7 @@ pub fn run(options: Options) -> Result<()> {
     shell.on_minute()?;
     shell.listen_for_notices();
     shell.listen_to_tray();
+    shell.listen_to_hardware();
     if displays {
         shell.open_settings(Page::Displays)?;
     }
@@ -575,6 +585,14 @@ pub fn run(options: Options) -> Result<()> {
             sources.push(PollFd::new(tray.as_fd(), PollFlags::POLLIN));
             sources.len() - 1
         });
+        let mixer = shell.hardware.mixer.as_ref().map(|mixer| {
+            sources.push(PollFd::new(mixer.as_fd(), PollFlags::POLLIN));
+            sources.len() - 1
+        });
+        let devices = shell.hardware.devices.as_ref().map(|devices| {
+            sources.push(PollFd::new(devices.as_fd(), PollFlags::POLLIN));
+            sources.len() - 1
+        });
         let music = sources.len();
         if let Some(player) = &shell.player {
             sources.push(PollFd::new(player.as_fd(), PollFlags::POLLIN));
@@ -585,12 +603,19 @@ pub fn run(options: Options) -> Result<()> {
         }
         let ready = |at: usize| sources.get(at).is_some_and(|s| s.any() == Some(true));
         let [clock, search, icons, music] = [1, 2, 3, music].map(ready);
-        let [post, tray] = [post, tray].map(|at| at.is_some_and(ready));
+        let [post, tray, mixer, devices] =
+            [post, tray, mixer, devices].map(|at| at.is_some_and(ready));
         if post {
             shell.read_post()?;
         }
         if tray {
             shell.read_tray()?;
+        }
+        if mixer {
+            shell.read_mixer()?;
+        }
+        if devices {
+            shell.read_devices()?;
         }
         if music {
             shell.show_player()?;
@@ -609,6 +634,7 @@ pub fn run(options: Options) -> Result<()> {
                 shell.show_menu()?;
             }
             shell.on_minute()?;
+            shell.tell_devices(devices::Word::Glance);
         }
     }
 }
@@ -728,6 +754,7 @@ impl Shell {
             notices: Notices::default(),
             notices_window: None,
             tray: Corner::default(),
+            hardware: Hardware::default(),
             session,
         })
     }
@@ -984,6 +1011,11 @@ impl Shell {
                     changes.wallpaper = true;
                 }
             }
+            Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_ADJUST => {
+                if let Some(adjust) = Adjust::from_number(e.data.as_data32()[0]) {
+                    self.adjust(adjust)?;
+                }
+            }
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
                 self.go_to_pointer()?;
                 self.open_overview()?;
@@ -1175,7 +1207,12 @@ impl Shell {
                     }
                 }
                 let held = oneros_x11::app::held(e.state);
-                if let Some(key) = self.key(&e)?
+                let key = self.key(&e)?;
+                // A popup holds the keyboard, so the window manager does not get them.
+                if let Some(Key::Adjust(adjust)) = key {
+                    return self.adjust(adjust);
+                }
+                if let Some(key) = key
                     && let Some(popup) = &mut self.popup
                     && let Some(action) = popup.menu.key(key, held, &self.apps)
                 {
@@ -1265,6 +1302,9 @@ impl Shell {
         }
         if due(&mut self.deadlines.notices) {
             self.expire_notices()?;
+        }
+        if due(&mut self.deadlines.card) {
+            self.hide_card()?;
         }
         if due(&mut self.deadlines.usage) {
             self.measure()?;
@@ -1899,23 +1939,14 @@ impl Shell {
 
     fn open_quick(&mut self) -> Result<()> {
         self.close_menu()?;
-        // Network and power belong to the desktop that shows our window.
-        let guest = is_nested() || self.session.is_none();
-        let state = State::read(guest);
-        let switches = self.switches(&state, guest)?;
+        self.look_at_hardware();
+        let state = self.computer();
+        let switches = self.switches(&state)?;
         let look = self.appearance.clone();
         let ((_, room), top) = self.space_below();
         let today = chrono::Local::now().date_naive();
         let agenda = self.agenda.clone();
-        let quick = Quick::new(
-            self.scale,
-            room,
-            state,
-            switches,
-            look,
-            (today, agenda),
-            guest,
-        );
+        let quick = Quick::new(self.scale, room, state, switches, look, (today, agenda));
         let Some(mut quick) = quick else {
             return Ok(());
         };
@@ -1976,7 +2007,8 @@ impl Shell {
     }
 
     /// The switches of the action center, in their order.
-    fn switches(&self, state: &State, guest: bool) -> Result<Vec<Switch>> {
+    fn switches(&self, state: &State) -> Result<Vec<Switch>> {
+        let guest = self.is_guest();
         let night = self.can_be_warm()?.then_some(self.appearance.night_light);
         let states = [
             (Toggle::Wifi, state.network.wifi),
@@ -2012,37 +2044,27 @@ impl Shell {
                 self.close_menu()?;
                 return self.turn(on);
             }
-            _ => system::switch(toggle, on),
+            _ => self.tell_devices(devices::Word::Switch(toggle, on)),
         }
         self.show_menu()
     }
 
     /// Pass on what was changed in the quick actions, and show it.
     fn change_system(&mut self, action: Action) -> Result<()> {
-        if let Some(Popup {
+        let Some(Popup {
             menu: Content::Quick(quick),
             ..
         }) = &self.popup
-        {
-            match (action, quick.state.volume) {
-                (Action::SetVolume, Some(volume)) if quick.has_sound() => {
-                    system::set_volume(volume.percent)
-                }
-                (Action::SetMuted, Some(volume)) if quick.has_sound() => {
-                    system::set_muted(volume.muted)
-                }
-                (Action::SetBrightness, ..) if quick.has_light() => {
-                    system::set_brightness(quick.state.brightness.unwrap_or(100));
-                }
-                _ => {}
-            }
-            if let Some((_, view)) = &mut self.preferences {
-                view.state = quick.state.clone();
-                // Not what the action center only shows as a sample.
-                view.state.volume = view.state.volume.filter(|_| quick.has_sound());
-            }
+        else {
+            return Ok(());
+        };
+        let (volume, light) = (quick.state.volume, quick.state.brightness);
+        match (action, volume, light) {
+            (Action::SetVolume | Action::SetMuted, Some(volume), _) => self.set_volume(volume),
+            (Action::SetBrightness, _, Some(light)) => self.set_light(light),
+            _ => {}
         }
-        self.show_settings()?;
+        self.hardware_changed()?;
         self.show_menu()
     }
 
@@ -2306,6 +2328,10 @@ impl Shell {
         let action = match e.detail {
             1..=3 if !inside => return self.close_menu(),
             1 => popup.menu.click(e.event_x, e.event_y, &self.apps),
+            3 => match &popup.menu {
+                Content::Quick(quick) => quick.more(e.event_x, e.event_y),
+                _ => None,
+            },
             4 | 5 if inside => popup.menu.scroll(e.detail == 5),
             _ => None,
         };
@@ -2326,7 +2352,7 @@ impl Shell {
                 }
                 Ok(())
             }
-            Action::SetVolume | Action::SetMuted | Action::SetWifi | Action::SetBrightness => {
+            Action::SetVolume | Action::SetMuted | Action::SetBrightness => {
                 self.change_system(action)
             }
             Action::Switch(toggle) => self.switch(toggle),
@@ -2362,6 +2388,10 @@ impl Shell {
             Action::Project(show) => self.project(show),
             // Only the settings offer these, and handle them there.
             Action::ArrangeScreens
+            | Action::Sound(_)
+            | Action::Blue(_)
+            | Action::SetBluetooth
+            | Action::SetWifi
             | Action::TrySaver
             | Action::SetFilling
             | Action::KeepScreens

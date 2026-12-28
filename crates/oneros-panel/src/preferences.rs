@@ -16,8 +16,10 @@ use oneros_core::settings::data_directories;
 use oneros_core::toolkit::icon_theme;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
+use crate::bluetooth::{Blue, Gadget, Order, Question};
 use crate::menu::Action;
 use crate::screens::{self, Hit, Screens};
+use crate::sound::{Kind, Sound, Word};
 use crate::system::State;
 use crate::usage::Usage;
 use oneros_icons::{Pictures, Shelf};
@@ -86,6 +88,7 @@ pub enum Page {
     Displays,
     Openers,
     Network,
+    Bluetooth,
     Sound,
     Notices,
     Lock,
@@ -95,7 +98,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Look,
         Self::Wallpaper,
         Self::Icons,
@@ -103,6 +106,7 @@ impl Page {
         Self::Displays,
         Self::Openers,
         Self::Network,
+        Self::Bluetooth,
         Self::Sound,
         Self::Notices,
         Self::Lock,
@@ -141,7 +145,16 @@ impl Page {
                 Icon::Document,
             ),
             Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
-            Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
+            Self::Bluetooth => (
+                "Bluetooth",
+                "sluchawki mysz klawiatura telefon parowanie urzadzenia",
+                Icon::Bluetooth,
+            ),
+            Self::Sound => (
+                "Dźwięk",
+                "glosnosc wyciszenie mikrofon sluchawki glosniki wyjscie wejscie",
+                Icon::Volume,
+            ),
             Self::Notices => (
                 "Powiadomienia",
                 "nie przeszkadzac cisza dymki czas komunikaty",
@@ -317,7 +330,9 @@ enum Switch {
     Snapping,
     DesktopGrid,
     Muted,
+    MicrophoneMuted,
     Wifi,
+    Bluetooth,
     Filling,
     PanelEverywhere,
     DockEverywhere,
@@ -330,6 +345,9 @@ enum Switch {
 enum Slider {
     Glass,
     Volume,
+    Microphone,
+    /// By its number at the sound server.
+    Program(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -339,7 +357,7 @@ enum Row {
     Accents,
     Wallpapers,
     Switch(&'static str, &'static str, Switch),
-    Slider(&'static str, Slider),
+    Slider(Cow<'static, str>, Slider),
     Fact(&'static str, String),
     Keys(&'static str, &'static [&'static str]),
     Screens(screens::Row),
@@ -349,6 +367,13 @@ enum Row {
     Opener(usize),
     /// Start the screensaver now.
     TrySaver,
+    /// An output or input to use, by its number.
+    Pick(Kind, u32),
+    /// Something with Bluetooth, by its key.
+    Gadget(u32),
+    Search,
+    /// Whether two devices show the same number.
+    Same(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +390,8 @@ enum Control {
     Theme(usize),
     Opener(usize),
     TrySaver,
+    Pick(Kind, u32),
+    Blue(Order),
 }
 
 /// Rows with one background, and the title above them.
@@ -389,6 +416,8 @@ pub struct Preferences {
     pub appearance: Appearance,
     look: Look,
     pub state: State,
+    sound: Option<Sound>,
+    blue: Option<Blue>,
     facts: Vec<(&'static str, String)>,
     query: Text,
     editing: Editing,
@@ -550,6 +579,8 @@ impl Preferences {
             shelf: Shelf::new(&appearance),
             appearance,
             state,
+            sound: None,
+            blue: None,
             facts,
             query: Text::default().with_most(MAX_QUERY),
             editing: Editing::default(),
@@ -721,7 +752,7 @@ impl Preferences {
                     Switch::Animations,
                 );
                 let frames = Row::Cards("Ramka", "", Choice::Frames);
-                let glass = Row::Slider("Ilość Glass", Slider::Glass);
+                let glass = Row::Slider("Ilość Glass".into(), Slider::Glass);
                 vec![
                     group(None, vec![style, glass, animations]),
                     group(Some("Motyw"), vec![Row::Accents]),
@@ -828,17 +859,8 @@ impl Preferences {
                 }
                 vec![group(None, rows)]
             }
-            Page::Sound if self.state.volume.is_none() => {
-                vec![group(
-                    None,
-                    vec![fact("Głośność", "Niedostępna w tej sesji")],
-                )]
-            }
-            Page::Sound => {
-                let volume = Row::Slider("Głośność", Slider::Volume);
-                let muted = Row::Switch("Wyciszenie", "", Switch::Muted);
-                vec![group(None, vec![volume, muted])]
-            }
+            Page::Sound => self.sound_groups(),
+            Page::Bluetooth => self.blue_groups(),
             Page::Lock => {
                 let after = Row::Options(
                     "Zablokuj po",
@@ -899,6 +921,7 @@ impl Preferences {
                         Row::Keys("Zablokuj ekran", &["Win", "L"]),
                         Row::Keys("Wybierz ekrany", &["Win", "P"]),
                         Row::Keys("Szukaj wszędzie", &["Win", "S"]),
+                        Row::Keys("Głośność i jasność", &["Klawisze multimedialne"]),
                         Row::Keys(
                             "Odśwież, gdy coś się zawiesi",
                             &["Ctrl", "Alt", "Shift", "End"],
@@ -927,6 +950,158 @@ impl Preferences {
                 ]
             }
         }
+    }
+
+    fn sound_groups(&self) -> Vec<Group> {
+        let group = |title: &'static str, rows| Group {
+            title: Some(title.into()),
+            rows,
+        };
+        let Some(sound) = &self.sound else {
+            let text = "Nie działa tu PipeWire ani PulseAudio".to_owned();
+            return vec![Group {
+                title: None,
+                rows: vec![Row::Fact("Dźwięk", text)],
+            }];
+        };
+        let picks = |kind: Kind| {
+            let list = sound.list(kind).iter();
+            list.map(|device| Row::Pick(kind, device.index)).collect()
+        };
+        let mut outputs: Vec<Row> = picks(Kind::Output);
+        if sound.used(Kind::Output).is_some() {
+            outputs.push(Row::Slider("Głośność".into(), Slider::Volume));
+            outputs.push(Row::Switch("Wyciszenie", "", Switch::Muted));
+        }
+        if outputs.is_empty() {
+            outputs.push(Row::Fact("Wyjście", "Brak".to_owned()));
+        }
+        let mut inputs: Vec<Row> = picks(Kind::Input);
+        if sound.used(Kind::Input).is_some() {
+            inputs.push(Row::Slider("Czułość".into(), Slider::Microphone));
+            inputs.push(Row::Switch("Wyłącz mikrofon", "", Switch::MicrophoneMuted));
+        }
+        if inputs.is_empty() {
+            inputs.push(Row::Fact("Mikrofon", "Brak".to_owned()));
+        }
+        let programs = sound.programs.iter().map(|program| {
+            let name = Cow::Owned(program.title.clone());
+            Row::Slider(name, Slider::Program(program.index))
+        });
+        let mut programs: Vec<Row> = programs.collect();
+        if programs.is_empty() {
+            programs.push(Row::Fact("Programy", "Żaden teraz nie gra".to_owned()));
+        }
+        vec![
+            group("Wyjście", outputs),
+            group("Mikrofon", inputs),
+            group("Głośność programów", programs),
+        ]
+    }
+
+    fn blue_groups(&self) -> Vec<Group> {
+        let group = |title: Option<&'static str>, rows| Group {
+            title: title.map(Cow::Borrowed),
+            rows,
+        };
+        let Some(blue) = &self.blue else {
+            let text = if oneros_core::lock::is_nested() {
+                "Należy do pulpitu wokół tego okna"
+            } else {
+                "Brak adaptera albo usługi BlueZ"
+            };
+            return vec![group(None, vec![Row::Fact("Bluetooth", text.to_owned())])];
+        };
+        let mut first = vec![Row::Switch("Bluetooth", "", Switch::Bluetooth)];
+        if let Some(problem) = &blue.problem {
+            first.push(Row::Fact("Ostatnia próba", problem.clone()));
+        }
+        let mut groups = vec![group(None, first)];
+        if !blue.on {
+            return groups;
+        }
+        if let Some((name, question)) = &blue.question {
+            let row = match question {
+                Question::Same(number) => Row::Same(format!("Czy {name} też pokazuje {number}?")),
+                Question::Type(number) => {
+                    Row::Fact("Wpisz na urządzeniu i zatwierdź", number.clone())
+                }
+            };
+            groups.push(group(Some("Parowanie"), vec![row]));
+        }
+        let rows = |paired: bool| -> Vec<Row> {
+            let list = blue.gadgets.iter().filter(|gadget| gadget.paired == paired);
+            list.map(|gadget| Row::Gadget(gadget.key)).collect()
+        };
+        let known = rows(true);
+        if !known.is_empty() {
+            groups.push(group(Some("Moje urządzenia"), known));
+        }
+        let mut others = vec![Row::Search];
+        others.extend(rows(false));
+        groups.push(group(Some("Inne urządzenia"), others));
+        groups
+    }
+
+    /// Something about the computer has changed. Returns whether to draw.
+    pub fn set_hardware(
+        &mut self,
+        state: State,
+        mut sound: Option<Sound>,
+        blue: Option<Blue>,
+    ) -> bool {
+        // What the pointer holds stays where it is.
+        if let (Some((kind, index)), Some(old), Some(new)) =
+            (self.held_device(), &mut self.sound, &mut sound)
+            && let (Some(old), Some(new)) = (old.find(kind, index), new.find(kind, index))
+        {
+            *new = old.clone();
+        }
+        if (&state, &sound, &blue) == (&self.state, &self.sound, &self.blue) {
+            return false;
+        }
+        (self.state, self.sound, self.blue) = (state, sound, blue);
+        let shown = matches!(self.page, Page::Sound | Page::Bluetooth | Page::Network);
+        if shown {
+            self.hover = None;
+            self.move_to(self.scroll);
+        }
+        shown
+    }
+
+    fn held_device(&self) -> Option<(Kind, u32)> {
+        self.device(self.holding?)
+    }
+
+    /// What a slider belongs to.
+    fn device(&self, slider: Slider) -> Option<(Kind, u32)> {
+        let used = |kind| Some((kind, self.sound.as_ref()?.used(kind)?.index));
+        match slider {
+            Slider::Glass => None,
+            Slider::Volume => used(Kind::Output),
+            Slider::Microphone => used(Kind::Input),
+            Slider::Program(index) => Some((Kind::Program, index)),
+        }
+    }
+
+    /// Whether it is muted, and how loud it is.
+    fn level(&self, slider: Slider) -> Option<(bool, u8)> {
+        let (kind, index) = self.device(slider)?;
+        let mut list = self.sound.as_ref()?.list(kind).iter();
+        let device = list.find(|device| device.index == index)?;
+        Some((device.muted, device.percent()))
+    }
+
+    fn gadget(&self, key: u32) -> Option<&Gadget> {
+        let mut gadgets = self.blue.as_ref()?.gadgets.iter();
+        gadgets.find(|gadget| gadget.key == key)
+    }
+
+    fn mute(&mut self, slider: Slider) -> Option<Action> {
+        let (kind, index) = self.device(slider)?;
+        let device = self.sound.as_mut()?.find(kind, index)?;
+        device.muted = !device.muted;
+        Some(Action::Sound(Word::Muted(kind, index, device.muted)))
     }
 
     fn layout(&self) -> Layout {
@@ -960,6 +1135,7 @@ impl Preferences {
                     layout.controls.extend(hits);
                 }
                 row_controls(&row, place, &mut layout.controls);
+                self.blue_controls(&row, place, &mut layout.controls);
                 layout.rows.push((row, place));
                 y += height;
             }
@@ -1051,16 +1227,18 @@ impl Preferences {
     fn value(&self, slider: Slider) -> u8 {
         match slider {
             Slider::Glass => self.appearance.glass(),
-            Slider::Volume => self.state.volume.map_or(0, |v| v.percent),
+            slider => self.level(slider).map_or(0, |(_, percent)| percent),
         }
     }
 
     fn set(&mut self, slider: Slider, percent: u8) -> bool {
         let old = self.value(slider);
-        match (slider, &mut self.state.volume) {
-            (Slider::Glass, _) => self.appearance.set_glass(percent),
-            (Slider::Volume, Some(volume)) => volume.percent = percent.min(100),
-            _ => {}
+        if slider == Slider::Glass {
+            self.appearance.set_glass(percent);
+        } else if let Some((kind, index)) = self.device(slider)
+            && let Some(device) = self.sound.as_mut().and_then(|s| s.find(kind, index))
+        {
+            device.set_percent(percent.min(100));
         }
         self.value(slider) != old
     }
@@ -1075,10 +1253,14 @@ impl Preferences {
         self.set(slider, ((share * steps).round() * f32::from(STEP)) as u8)
     }
 
-    fn apply(slider: Slider) -> Action {
-        match slider {
-            Slider::Glass => Action::ApplyLook,
-            Slider::Volume => Action::SetVolume,
+    fn apply(&self, slider: Slider) -> Action {
+        match self.device(slider) {
+            Some((kind, index)) => {
+                Action::Sound(Word::Volume(kind, index, self.value(slider).min(100)))
+            }
+            None if slider == Slider::Glass => Action::ApplyLook,
+            // The program has ended meanwhile.
+            None => Action::Redraw,
         }
     }
 
@@ -1087,7 +1269,8 @@ impl Preferences {
         if self.screens.is_dragging() {
             return self.screens.drop();
         }
-        self.holding.take().map(Self::apply)
+        let slider = self.holding.take()?;
+        Some(self.apply(slider))
     }
 
     pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
@@ -1255,11 +1438,23 @@ impl Preferences {
                 *filling = !*filling;
                 return Some(Action::SetFilling);
             }
-            Control::Switch(Switch::Muted) => {
-                let volume = self.state.volume.as_mut()?;
-                volume.muted = !volume.muted;
-                return Some(Action::SetMuted);
+            Control::Switch(Switch::Muted) => return self.mute(Slider::Volume),
+            Control::Switch(Switch::MicrophoneMuted) => return self.mute(Slider::Microphone),
+            Control::Switch(Switch::Bluetooth) => {
+                let blue = self.blue.as_mut()?;
+                blue.on = !blue.on;
+                self.state.bluetooth = Some(blue.on);
+                return Some(Action::SetBluetooth);
             }
+            Control::Pick(kind, index) => {
+                let sound = self.sound.as_mut()?;
+                if sound.used(kind).is_some_and(|used| used.index == index) {
+                    return None;
+                }
+                sound.choose(kind, index);
+                return Some(Action::Sound(Word::Use(kind, index)));
+            }
+            Control::Blue(order) => return Some(Action::Blue(order)),
             Control::Switch(Switch::Wifi) => {
                 let wifi = self.state.network.wifi.as_mut()?;
                 *wifi = !*wifi;
@@ -1340,7 +1535,7 @@ impl Preferences {
                 } else {
                     value.saturating_sub(STEP)
                 };
-                return self.set(slider, value).then(|| Self::apply(slider));
+                return self.set(slider, value).then(|| self.apply(slider));
             }
             (Key::Enter | Key::Character(' '), Some(at)) => return self.activate(list[at].0),
             (Key::Enter, None) => {
@@ -1538,7 +1733,14 @@ impl Preferences {
         let (name, hint) = match row {
             Row::Cards(name, hint, _) | Row::Options(name, hint, _) => (*name, *hint),
             Row::Switch(name, hint, _) => (*name, *hint),
-            Row::Slider(name, _) | Row::Fact(name, _) | Row::Keys(name, _) => (*name, ""),
+            Row::Slider(name, _) => (name.as_ref(), ""),
+            Row::Fact(name, _) | Row::Keys(name, _) => (*name, ""),
+            Row::Pick(kind, index) => {
+                return self.draw_pick(fonts, look, (*kind, *index), place);
+            }
+            Row::Gadget(key) => return self.draw_gadget(fonts, look, *key, place),
+            Row::Search => self.search_words(),
+            Row::Same(text) => (text.as_str(), "Tylko wtedy to na pewno to urządzenie."),
             Row::Accents => ("Kolor akcentu", ""),
             Row::Wallpapers => return,
             Row::Theme(at) => return self.draw_theme(fonts, look, *at, place),
@@ -1555,6 +1757,7 @@ impl Preferences {
             Row::Options(_, _, choice) => choice.options().len() as f32 * choice.width(),
             Row::Fact(..) => w * 0.62,
             Row::Slider(..) => SLIDER + 50.0,
+            Row::Search | Row::Same(_) => 230.0,
             _ => 50.0,
         };
         let room = (w - 40.0 - used).max(60.0);
@@ -1589,7 +1792,12 @@ impl Preferences {
             }
             Row::Slider(_, slider) => {
                 let value = self.value(*slider);
-                let text = format!("{value}%");
+                let muted = self.level(*slider).is_some_and(|(muted, _)| muted);
+                let text = if muted {
+                    "Cisza".to_owned()
+                } else {
+                    format!("{value}%")
+                };
                 let center = right - 18.0;
                 self.painter
                     .centered(fonts, &text, center, middle, NORMAL, look.muted);
@@ -1696,7 +1904,9 @@ impl Preferences {
                     Switch::LockDesktops => self.appearance.lock_desktops,
                     Switch::Snapping => self.appearance.snapping,
                     Switch::DesktopGrid => self.appearance.desktop_grid,
-                    Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
+                    Switch::Muted => self.level(Slider::Volume).is_some_and(|l| l.0),
+                    Switch::MicrophoneMuted => self.level(Slider::Microphone).is_some_and(|l| l.0),
+                    Switch::Bluetooth => self.blue.as_ref().is_some_and(|b| b.on),
                     Switch::Wifi => self.state.network.wifi == Some(true),
                     Switch::PanelEverywhere => self.appearance.panel_everywhere,
                     Switch::AllWorkspaces => self.appearance.dock_all_workspaces,
@@ -1716,11 +1926,17 @@ impl Preferences {
                 }
             }
             Control::Slider(slider) => {
-                let used = w * f32::from(self.value(slider)) / 100.0;
+                let used = w * f32::from(self.value(slider).min(100)) / 100.0;
+                let muted = self.level(slider).is_some_and(|(muted, _)| muted);
+                let color: Ink = if muted {
+                    look.muted.into()
+                } else {
+                    look.accent.into()
+                };
                 let painter = &mut self.painter;
                 painter.rounded(x, middle - 3.0, w, 6.0, 3.0, look.line);
                 if used >= 6.0 {
-                    painter.rounded(x, middle - 3.0, used, 6.0, 3.0, look.accent);
+                    painter.rounded(x, middle - 3.0, used, 6.0, 3.0, color);
                 }
                 painter.rounded(x + used - 8.0, middle - 8.0, 16.0, 16.0, 8.0, TEXT);
                 if focus || self.holding == Some(slider) {
@@ -1746,13 +1962,114 @@ impl Preferences {
                     touch,
                 );
             }
-            Control::Theme(_) | Control::Opener(_) => {
+            Control::Blue(order) => {
+                let painter = &mut self.painter;
+                let touch = Touch { hover, focus };
+                let word = match order {
+                    Order::Search(true) => "Szukaj",
+                    Order::Search(false) => "Zatrzymaj",
+                    Order::Connect(_) => "Połącz",
+                    Order::Disconnect(_) => "Rozłącz",
+                    Order::Pair(_) => "Sparuj",
+                    Order::Forget(_) => "Usuń",
+                    Order::Answer(true) => "Tak",
+                    Order::Answer(false) => "Nie",
+                };
+                let main = order == Order::Answer(true);
+                button(painter, fonts, look, word, place, main, touch);
+            }
+            Control::Theme(_) | Control::Opener(_) | Control::Pick(..) => {
                 if focus {
                     let (x, w) = (x + 4.0, w - 8.0);
                     self.painter.outline(x, y + 4.0, w, h - 8.0, 8.0, TEXT);
                 }
             }
             Control::Page(_) | Control::Back | Control::Forward => {}
+        }
+    }
+
+    fn search_words(&self) -> (&'static str, &'static str) {
+        if self.blue.as_ref().is_some_and(|blue| blue.searching) {
+            ("Szukam w pobliżu…", "Włącz parowanie na drugim urządzeniu.")
+        } else {
+            ("Szukaj nowych", "Kończy się samo po minucie.")
+        }
+    }
+
+    fn draw_pick(&mut self, fonts: &mut Fonts, look: &Look, what: (Kind, u32), place: Place) {
+        let Place { x, y, w, h } = place;
+        let (kind, index) = what;
+        let sound = self.sound.as_ref();
+        let device = sound.and_then(|s| s.list(kind).iter().find(|d| d.index == index));
+        let Some(device) = device else {
+            return;
+        };
+        let used = sound.and_then(|s| s.used(kind));
+        let painter = &mut self.painter;
+        let middle = y + h / 2.0;
+        if self.hover == Some(Control::Pick(kind, index)) {
+            painter.rounded(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 8.0, look.highlight);
+        }
+        if used == Some(device) {
+            painter.icon(Icon::Check, x + 14.0, middle - 7.0, 14.0, look.accent);
+        }
+        let room = w - 52.0;
+        painter.text_within(fonts, &device.title, x + 38.0, middle, NORMAL, TEXT, room);
+    }
+
+    fn draw_gadget(&mut self, fonts: &mut Fonts, look: &Look, key: u32, place: Place) {
+        let Place { x, y, w, h } = place;
+        let Some(gadget) = self.gadget(key) else {
+            return;
+        };
+        let (icon, name) = (gadget.icon(), gadget.name.clone());
+        let mut state = match (gadget.busy, gadget.connected, gadget.paired) {
+            (true, ..) => "Chwila…",
+            (_, true, _) => "Połączone",
+            (_, _, true) => "Rozłączone",
+            _ => "Nowe",
+        }
+        .to_owned();
+        if let Some(battery) = gadget.battery {
+            state = format!("{state}, bateria {battery}%");
+        }
+        let color = if gadget.connected { look.accent } else { SOFT };
+        let painter = &mut self.painter;
+        let (middle, room) = (y + h / 2.0, w - 280.0);
+        painter.icon(icon, x + 14.0, middle - 9.0, 18.0, color);
+        let left = x + 44.0;
+        painter.text_within(fonts, &name, left, middle - 8.0, NORMAL, TEXT, room);
+        painter.text_within(fonts, &state, left, middle + 9.0, SMALL, look.muted, room);
+    }
+
+    /// Buttons whose words depend on the state.
+    fn blue_controls(&self, row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
+        let orders = match row {
+            Row::Search => {
+                let searching = self.blue.as_ref().is_some_and(|blue| blue.searching);
+                vec![Order::Search(!searching)]
+            }
+            Row::Same(_) => vec![Order::Answer(true), Order::Answer(false)],
+            Row::Gadget(key) => match self.gadget(*key) {
+                Some(gadget) if gadget.busy => Vec::new(),
+                Some(gadget) if gadget.connected => {
+                    vec![Order::Disconnect(*key), Order::Forget(*key)]
+                }
+                Some(gadget) if gadget.paired => {
+                    vec![Order::Connect(*key), Order::Forget(*key)]
+                }
+                Some(_) => vec![Order::Pair(*key)],
+                None => Vec::new(),
+            },
+            _ => return,
+        };
+        let mut right = place.x + place.w - 14.0;
+        for order in orders.into_iter().rev() {
+            let wide = 96.0;
+            let y = place.y + (place.h - 32.0) / 2.0;
+            let place = Place::new(right - wide, y, wide, 32.0);
+            controls.push((Control::Blue(order), place));
+            right -= wide + 8.0;
         }
     }
 
@@ -1927,14 +2244,20 @@ fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
             let place = Place::new(x + w - 114.0, y + (h - 32.0) / 2.0, 100.0, 32.0);
             controls.push((Control::TrySaver, place));
         }
-        Row::Fact(..) | Row::Keys(..) | Row::Screens(_) => {}
+        Row::Pick(kind, index) => controls.push((Control::Pick(*kind, *index), place)),
+        Row::Fact(..)
+        | Row::Keys(..)
+        | Row::Screens(_)
+        | Row::Gadget(_)
+        | Row::Search
+        | Row::Same(_) => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::{Network, Volume};
+    use crate::system::Network;
 
     #[test]
     fn pages_change_in_steps() {
@@ -1981,12 +2304,9 @@ mod tests {
 
     fn preferences(size: (u32, u32), page: Page) -> Preferences {
         let state = State {
-            volume: Some(Volume {
-                percent: 40,
-                muted: false,
-            }),
             network: Network {
                 connected: true,
+                wireless: true,
                 wifi: Some(true),
             },
             ..State::default()
@@ -1994,6 +2314,10 @@ mod tests {
         let mut window = Preferences::new(1.0, size, page, Appearance::default(), state).unwrap();
         let displays = screens::tests::sample(&["A", "B", "C"]);
         window.screens = Screens::new(displays, Default::default());
+        window.sound = Some(crate::sound::tests::sample());
+        let mut blue = crate::bluetooth::tests::sample();
+        blue.question = Some(("Telefon".to_owned(), Question::Same("123456".to_owned())));
+        window.blue = Some(blue);
         window
     }
 
@@ -2112,20 +2436,88 @@ mod tests {
     fn sliders_follow_the_pointer_and_the_keys() {
         let mut window = preferences((980, 648), Page::Sound);
         let volume = Control::Slider(Slider::Volume);
+        let sent = |percent| Some(Action::Sound(Word::Volume(Kind::Output, 1, percent)));
         assert_eq!(click(&mut window, volume), Some(Action::Redraw));
-        assert_eq!(window.state.volume.unwrap().percent, 50);
+        assert_eq!(window.value(Slider::Volume), 50);
         assert!(window.point(Some((2000, -5))));
-        assert_eq!(window.release(), Some(Action::SetVolume));
-        assert_eq!(window.state.volume.unwrap().percent, 100);
+        assert_eq!(window.release(), sent(100));
+        assert_eq!(window.value(Slider::Volume), 100);
         assert_eq!(window.release(), None);
         window.focus = Some(volume);
         assert_eq!(window.key(Key::Right), None);
-        assert_eq!(window.key(Key::Left), Some(Action::SetVolume));
-        assert_eq!(window.state.volume.unwrap().percent, 95);
+        assert_eq!(window.key(Key::Left), sent(95));
+        assert_eq!(window.value(Slider::Volume), 95);
         // Glass has an amount only where there is glass.
         window.show(Page::Look);
         let glass = Control::Slider(Slider::Glass);
         assert!(!window.controls().iter().any(|c| c.0 == glass));
+    }
+
+    #[test]
+    fn sound_has_outputs_inputs_and_programs() {
+        let mut window = preferences((980, 900), Page::Sound);
+        let other = Control::Pick(Kind::Output, 2);
+        let used = Action::Sound(Word::Use(Kind::Output, 2));
+        assert_eq!(click(&mut window, other), Some(used));
+        assert_eq!(click(&mut window, other), None, "already");
+        assert_eq!(
+            window.value(Slider::Volume),
+            70,
+            "the volume is of that one"
+        );
+        let muted = click(&mut window, Control::Switch(Switch::MicrophoneMuted));
+        assert_eq!(
+            muted,
+            Some(Action::Sound(Word::Muted(Kind::Input, 3, true)))
+        );
+        // While a slider is held, it does not follow others.
+        let program = Slider::Program(9);
+        click(&mut window, Control::Slider(program));
+        let sound = Some(crate::sound::tests::sample());
+        let (state, blue) = (window.state.clone(), window.blue.clone());
+        assert!(window.set_hardware(state.clone(), sound.clone(), blue.clone()));
+        assert_eq!(window.value(program), 50);
+        let sent = Action::Sound(Word::Volume(Kind::Program, 9, 50));
+        assert_eq!(window.release(), Some(sent));
+        assert!(window.set_hardware(state.clone(), sound, blue.clone()));
+        assert_eq!(window.value(program), 100);
+        assert!(window.set_hardware(state.clone(), None, blue.clone()));
+        assert!(!window.set_hardware(state, None, blue));
+        window.draw(&mut Fonts::default());
+    }
+
+    #[test]
+    fn bluetooth_offers_what_makes_sense() {
+        let mut window = preferences((980, 900), Page::Bluetooth);
+        let orders = |window: &Preferences| -> Vec<Order> {
+            let list = window.controls().into_iter();
+            list.filter_map(|(control, _)| match control {
+                Control::Blue(order) => Some(order),
+                _ => None,
+            })
+            .collect()
+        };
+        let all = orders(&window);
+        for order in [
+            Order::Answer(true),
+            Order::Disconnect(1),
+            Order::Connect(2),
+            Order::Forget(2),
+            Order::Pair(3),
+            Order::Search(true),
+        ] {
+            assert!(all.contains(&order), "{order:?}");
+        }
+        assert!(!all.contains(&Order::Forget(3)));
+        let pair = click(&mut window, Control::Blue(Order::Pair(3)));
+        assert_eq!(pair, Some(Action::Blue(Order::Pair(3))));
+        window.blue.as_mut().unwrap().gadgets[2].busy = true;
+        assert!(!orders(&window).contains(&Order::Pair(3)));
+        let off = click(&mut window, Control::Switch(Switch::Bluetooth));
+        assert_eq!(off, Some(Action::SetBluetooth));
+        assert_eq!(orders(&window), []);
+        window.blue = None;
+        window.draw(&mut Fonts::default());
     }
 
     #[test]

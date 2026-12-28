@@ -730,24 +730,26 @@ fn label(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use rustbus::Marshal;
     use rustbus::wire::errors::MarshalError;
     use rustbus::wire::marshal::MarshalContext;
 
+    /// A value of any kind, inside a variant.
     #[derive(Clone)]
-    enum Any {
+    pub enum Any {
         Text(&'static str),
         Path(&'static str),
         Flag(bool),
         Number(i32),
+        Long(u32),
         Pixels(Vec<(i32, i32, Vec<u8>)>),
         Node(Entry),
     }
 
     #[derive(Clone)]
-    struct Entry(i32, Vec<(&'static str, Any)>, Vec<Entry>);
+    pub struct Entry(i32, Vec<(&'static str, Any)>, Vec<Entry>);
 
     impl Signature for Any {
         fn signature() -> signature::Type {
@@ -771,6 +773,7 @@ mod tests {
                 Self::Path(v) => ObjectPath::new(*v)?.marshal_as_variant(ctx),
                 Self::Flag(v) => v.marshal_as_variant(ctx),
                 Self::Number(v) => v.marshal_as_variant(ctx),
+                Self::Long(v) => v.marshal_as_variant(ctx),
                 Self::Pixels(v) => v.marshal_as_variant(ctx),
                 Self::Node(v) => v.marshal_as_variant(ctx),
             }

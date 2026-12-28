@@ -1,18 +1,22 @@
-//! State of the computer for the quick actions, and changing it.
+//! State of the computer for the quick actions, and changing it. The thread of
+//! `devices.rs` does both.
 //!
-//! Everything is optional: what is not there is not offered. In a session that
-//! runs in a window only the sound can be changed, and only if its server can
-//! be reached, because network and power belong to the host.
+//! Everything is optional: what is not there is not offered.
 
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+use rustbus::MessageBuilder;
+use rustbus::message_builder::MarshalledMessage;
+use rustbus::wire::unmarshal::traits::Variant;
+
+use crate::service::{Bus, Error};
+
 /// The name NetworkManager gives to a connection for others.
 const HOTSPOT: &str = "Hotspot";
-const BACKLIGHT: &str = "/sys/class/backlight";
 /// The property of power-profiles-daemon with the profile in use.
 const PROFILE: [&str; 4] = [
     "net.hadess.PowerProfiles",
@@ -21,12 +25,12 @@ const PROFILE: [&str; 4] = [
     "ActiveProfile",
 ];
 const SAVER: &str = "power-saver";
-/// Longer than any of these programs needs. The shell waits for them.
+/// Longer than any of these programs needs.
 const PATIENCE: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Volume {
-    /// 0 to 100.
+    /// Ours end at 100, other programs can go further.
     pub percent: u8,
     pub muted: bool,
 }
@@ -34,6 +38,8 @@ pub struct Volume {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Network {
     pub connected: bool,
+    /// The connection in use goes through the air.
+    pub wireless: bool,
     /// State of the radio, if there is one that can be switched.
     pub wifi: Option<bool>,
 }
@@ -51,8 +57,16 @@ pub struct State {
     pub network: Network,
     /// Percent.
     pub battery: Option<u8>,
+    pub charging: bool,
     /// Of the built-in screen, 1 to 100.
     pub brightness: Option<u8>,
+    /// Of the light below the keys, 0 to 100.
+    pub keys: Option<u8>,
+    /// Least change of these two that can be seen, in percent.
+    pub steps: (u8, u8),
+    /// These only show what they would look like, see [`crate::quick::Reach`].
+    pub sample_volume: bool,
+    pub sample_light: bool,
     pub bluetooth: Option<bool>,
     /// Whether every radio is off.
     pub airplane: Option<bool>,
@@ -77,44 +91,59 @@ pub enum Toggle {
 }
 
 impl State {
-    pub fn read(nested: bool) -> Self {
-        let get_volume = || output("wpctl", &["get-volume", SINK]).and_then(|text| volume(&text));
-        let mut state = Self {
-            network: network(Path::new("/sys/class/net")),
-            battery: oneros_core::battery::percent(Path::new("/sys/class/power_supply")),
-            ..Self::default()
-        };
-        if nested {
-            state.volume = get_volume();
-            state.network.wifi = None;
-            return state;
+    /// Read what the kernel tells in files. The rest is asked elsewhere, and the
+    /// volume comes from the sound server.
+    pub fn read_files(&mut self, guest: bool) {
+        self.network = network(Path::new("/sys/class/net"));
+        let power = Path::new("/sys/class/power_supply");
+        self.battery = oneros_core::battery::percent(power);
+        self.charging = oneros_core::battery::is_charging(power);
+        if guest {
+            self.network.wifi = None;
+            return;
         }
-        (state.bluetooth, state.airplane) = radios(Path::new("/sys/class/rfkill"));
-        state.brightness = backlight(Path::new(BACKLIGHT)).map(|light| light.percent);
-        let has_wifi = state.network.wifi.is_some();
-        // Side by side, because each of them takes a moment.
-        std::thread::scope(|scope| {
-            let sound = scope.spawn(get_volume);
-            let wifi = scope.spawn(|| {
-                let text = output("nmcli", &["-t", "radio", "wifi"]).filter(|_| has_wifi)?;
-                Some(text.trim() == "enabled")
-            });
-            let hotspot = scope.spawn(|| {
-                let active = ["-t", "-f", "NAME", "connection", "show", "--active"];
-                let text = output("nmcli", &active).filter(|_| has_wifi)?;
-                Some(text.lines().any(|name| name == HOTSPOT))
-            });
-            let saver = scope.spawn(|| {
-                let text = output("busctl", &[&["get-property"], &PROFILE[..]].concat())?;
-                Some(text.contains(SAVER))
-            });
-            state.volume = sound.join().ok().flatten();
-            state.network.wifi = wifi.join().ok().flatten();
-            state.hotspot = hotspot.join().ok().flatten();
-            state.saver = saver.join().ok().flatten();
-        });
-        state
+        (self.bluetooth, self.airplane) = radios(Path::new("/sys/class/rfkill"));
+        self.read_files_of_light();
     }
+
+    pub fn read_files_of_light(&mut self) {
+        let find = |light: Light| light.find(Path::new("/sys/class"));
+        let (screen, keys) = (find(Light::Screen), find(Light::Keys));
+        let step = |lamp: &Option<Lamp>| lamp.as_ref().map_or(1, Lamp::step);
+        self.steps = (step(&screen), step(&keys));
+        self.brightness = screen.map(|lamp| lamp.percent.max(1));
+        self.keys = keys.map(|lamp| lamp.percent);
+    }
+}
+
+impl Network {
+    /// Take over what NetworkManager says about itself.
+    pub fn understand(&mut self, answer: &MarshalledMessage, has_radio: bool) {
+        type Values<'buf, 'fds> = HashMap<&'buf str, Variant<'fds, 'buf>>;
+        let Ok(values) = answer.body.parser().get::<Values<'_, '_>>() else {
+            return;
+        };
+        let flag = |name| values.get(name).and_then(|v| v.get::<bool>().ok());
+        let state = values.get("State").and_then(|v| v.get::<u32>().ok());
+        // From "connected to this network" to "to the whole Internet".
+        self.connected = state.map_or(self.connected, |state| state >= 50);
+        let kind = values.get("PrimaryConnectionType");
+        let kind = kind.and_then(|v| v.get::<&str>().ok());
+        self.wireless = kind == Some("802-11-wireless");
+        self.wifi = flag("WirelessEnabled").filter(|_| has_radio);
+    }
+}
+
+pub fn hotspot() -> Option<bool> {
+    let active = ["-t", "-f", "NAME", "connection", "show", "--active"];
+    let text = output("nmcli", &active)?;
+    Some(text.lines().any(|name| name == HOTSPOT))
+}
+
+/// Whether the computer saves energy.
+pub fn saver() -> Option<bool> {
+    let text = output("busctl", &[&["get-property"], &PROFILE[..]].concat())?;
+    Some(text.contains(SAVER))
 }
 
 /// What there is to say about the computer.
@@ -149,36 +178,102 @@ fn memory(text: &str) -> Option<String> {
     Some(gigabytes.replace('.', ","))
 }
 
-pub fn set_volume(percent: u8) {
-    let percent = format!("{}%", percent.min(100));
-    let _ = output("wpctl", &["set-volume", SINK, &percent]);
+fn at_once(program: &str, arguments: &[&str]) {
+    if output(program, arguments).is_none() {
+        oneros_core::note!("oneros-panel: {program} did not succeed in time");
+    }
 }
 
-pub fn set_muted(muted: bool) {
-    let _ = output("wpctl", &["set-mute", SINK, if muted { "1" } else { "0" }]);
+/// Lights whose brightness can be changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    Screen,
+    /// Below the keys.
+    Keys,
 }
 
-pub fn set_wifi(on: bool) {
-    let _ = output("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]);
+struct Lamp {
+    name: String,
+    percent: u8,
+    most: u32,
 }
 
-pub fn set_brightness(percent: u8) {
-    if let Some(light) = backlight(Path::new(BACKLIGHT)) {
-        // Never completely dark.
-        let value = (light.most * u32::from(percent.clamp(1, 100)) / 100).max(1);
-        // The login manager may change it; the file belongs to root.
-        let words = [
-            "call",
-            "org.freedesktop.login1",
-            "/org/freedesktop/login1/session/auto",
-            "org.freedesktop.login1.Session",
-            "SetBrightness",
-            "ssu",
-            "backlight",
-            &light.name,
-            &value.to_string(),
-        ];
-        aside("busctl", &words);
+impl Light {
+    fn class(self) -> &'static str {
+        match self {
+            Self::Screen => "backlight",
+            Self::Keys => "leds",
+        }
+    }
+
+    /// `classes` is `/sys/class`.
+    fn find(self, classes: &Path) -> Option<Lamp> {
+        let mut lamps: Vec<_> = std::fs::read_dir(classes.join(self.class()))
+            .ok()?
+            .flatten()
+            .filter_map(|lamp| {
+                let name = lamp.file_name().into_string().ok()?;
+                let ours = self == Self::Screen || name.contains("kbd_backlight");
+                let read = |file| std::fs::read_to_string(lamp.path().join(file)).ok();
+                // Of several for one screen, this is the order the kernel advises.
+                let kinds = ["firmware", "platform", "raw"];
+                let kind = read("type").unwrap_or_default();
+                let place = kinds.iter().position(|k| *k == kind.trim());
+                ours.then(|| (place.unwrap_or(kinds.len()), name, lamp.path()))
+            })
+            .collect();
+        lamps.sort();
+        lamps.into_iter().find_map(|(_, name, path)| {
+            let read = |file| -> Option<u32> {
+                std::fs::read_to_string(path.join(file))
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()
+            };
+            let most = read("max_brightness").filter(|most| *most > 0)?;
+            let now = u64::from(read("brightness")?);
+            let share = (now * 100 + u64::from(most) / 2) / u64::from(most);
+            Some(Lamp {
+                name,
+                percent: share.min(100) as u8,
+                most,
+            })
+        })
+    }
+}
+
+impl Lamp {
+    fn step(&self) -> u8 {
+        100_u32.div_ceil(self.most).min(100) as u8
+    }
+
+    fn value(&self, light: Light, percent: u8) -> u32 {
+        let percent = u64::from(percent.min(100));
+        let value = ((u64::from(self.most) * percent + 50) / 100) as u32;
+        // The screen never gets completely dark.
+        value.max(u32::from(light == Light::Screen))
+    }
+}
+
+/// The login manager may change lights; their files belong to root.
+pub fn set_light(bus: Option<&mut Bus>, light: Light, percent: u8) -> Result<(), Error> {
+    let (Some(bus), Some(lamp)) = (bus, light.find(Path::new("/sys/class"))) else {
+        return Ok(());
+    };
+    let mut message = MessageBuilder::new()
+        .call("SetBrightness")
+        .on("/org/freedesktop/login1/session/auto")
+        .at("org.freedesktop.login1")
+        .with_interface("org.freedesktop.login1.Session")
+        .build();
+    let value = lamp.value(light, percent);
+    message
+        .body
+        .push_param3(light.class(), lamp.name.as_str(), value)?;
+    match bus.ask(&mut message)? {
+        Some(_) => Ok(()),
+        None => Err("the login manager does not change the brightness".into()),
     }
 }
 
@@ -186,13 +281,16 @@ pub fn set_brightness(percent: u8) {
 pub fn switch(toggle: Toggle, on: bool) {
     let radio = if on { "unblock" } else { "block" };
     match toggle {
-        Toggle::Wifi => set_wifi(on),
-        Toggle::Bluetooth => aside("rfkill", &[radio, "bluetooth"]),
-        Toggle::Airplane => aside("rfkill", &[if on { "block" } else { "unblock" }, "all"]),
+        Toggle::Wifi => at_once("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]),
+        Toggle::Bluetooth => at_once("rfkill", &[radio, "bluetooth"]),
+        Toggle::Airplane => {
+            let all = if on { "block" } else { "unblock" };
+            at_once("rfkill", &[all, "all"]);
+        }
         Toggle::Saver => {
             let profile = if on { SAVER } else { "balanced" };
             let words = [&["set-property"], &PROFILE[..], &["s", profile]].concat();
-            aside("busctl", &words);
+            at_once("busctl", &words);
         }
         Toggle::Hotspot if on => aside("nmcli", &["device", "wifi", "hotspot"]),
         Toggle::Hotspot => aside("nmcli", &["connection", "down", HOTSPOT]),
@@ -225,16 +323,6 @@ pub fn power(action: Power) {
     }
 }
 
-/// `Volume: 0.45 [MUTED]`
-fn volume(text: &str) -> Option<Volume> {
-    let rest = text.trim().strip_prefix("Volume:")?.trim();
-    let number: f32 = rest.split_whitespace().next()?.parse().ok()?;
-    Some(Volume {
-        percent: (number * 100.0).round().clamp(0.0, 100.0) as u8,
-        muted: rest.contains("[MUTED]"),
-    })
-}
-
 /// Looks only at real devices, not at bridges and tunnels.
 fn network(directory: &Path) -> Network {
     let mut network = Network::default();
@@ -244,8 +332,11 @@ fn network(directory: &Path) -> Network {
             continue;
         }
         let state = std::fs::read_to_string(path.join("operstate"));
-        network.connected |= state.is_ok_and(|state| state.trim() == "up");
-        if path.join("wireless").exists() {
+        let up = state.is_ok_and(|state| state.trim() == "up");
+        let radio = path.join("wireless").exists();
+        network.connected |= up;
+        network.wireless |= up && radio;
+        if radio {
             network.wifi = Some(false);
         }
     }
@@ -264,27 +355,6 @@ fn radios(directory: &Path) -> (Option<bool>, Option<bool>) {
         }
     }
     (bluetooth, airplane)
-}
-
-struct Backlight {
-    name: String,
-    percent: u8,
-    most: u32,
-}
-
-fn backlight(directory: &Path) -> Option<Backlight> {
-    let light = std::fs::read_dir(directory).ok()?.flatten().next()?;
-    let read = |name| -> Option<u32> {
-        let text = std::fs::read_to_string(light.path().join(name)).ok()?;
-        text.trim().parse().ok()
-    };
-    let most = read("max_brightness").filter(|most| *most > 0)?;
-    let share = u64::from(read("brightness")?) * 100 / u64::from(most);
-    Some(Backlight {
-        name: light.file_name().into_string().ok()?,
-        percent: share.clamp(1, 100) as u8,
-        most,
-    })
 }
 
 /// What a program prints. `None` if it is missing, fails or takes too long.
@@ -324,11 +394,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn understands_the_volume() {
-        let of = |percent, muted| Some(Volume { percent, muted });
-        assert_eq!(volume("Volume: 0.45\n"), of(45, false));
-        assert_eq!(volume("Volume: 1.30 [MUTED]\n"), of(100, true));
-        assert_eq!(volume("Could not connect"), None);
+    fn asks_network_manager() {
+        use crate::tray::tests::Any;
+        let values = HashMap::from([
+            ("State", Any::Long(70)),
+            ("WirelessEnabled", Any::Flag(true)),
+            ("PrimaryConnectionType", Any::Text("802-3-ethernet")),
+        ]);
+        let mut message = MessageBuilder::new().call("X").on("/").build();
+        message.body.push_param(&values).unwrap();
+        let mut network = Network::default();
+        network.understand(&message, true);
+        assert!(network.connected && !network.wireless);
+        assert_eq!(network.wifi, Some(true));
+        network.understand(&message, false);
+        assert_eq!(network.wifi, None);
     }
 
     #[test]
@@ -366,8 +446,16 @@ mod tests {
             ("radio/0/soft", "1\n"),
             ("radio/1/type", "bluetooth\n"),
             ("radio/1/soft", "0\n"),
-            ("light/panel/brightness", "30\n"),
-            ("light/panel/max_brightness", "120\n"),
+            ("backlight/panel/type", "raw\n"),
+            ("backlight/panel/brightness", "3\n"),
+            ("backlight/panel/max_brightness", "10\n"),
+            ("backlight/video/type", "firmware\n"),
+            ("backlight/video/brightness", "30\n"),
+            ("backlight/video/max_brightness", "120\n"),
+            ("leds/capslock/brightness", "1\n"),
+            ("leds/capslock/max_brightness", "1\n"),
+            ("leds/tp::kbd_backlight/brightness", "1\n"),
+            ("leds/tp::kbd_backlight/max_brightness", "2\n"),
             ("power/BAT0/type", "Battery\n"),
             ("power/BAT0/capacity", "84\n"),
         ] {
@@ -382,12 +470,21 @@ mod tests {
         assert_eq!(radios(&root.join("radio")), (Some(true), Some(false)));
         std::fs::write(root.join("radio/1/soft"), "1\n").unwrap();
         assert_eq!(radios(&root.join("radio")), (Some(false), Some(true)));
-        let light = backlight(&root.join("light")).unwrap();
-        assert_eq!((light.name.as_str(), light.percent), ("panel", 25));
+        let light = Light::Screen.find(&root).unwrap();
+        assert_eq!((light.name.as_str(), light.percent), ("video", 25));
+        let values = [0, 50, 100].map(|percent| light.value(Light::Screen, percent));
+        assert_eq!(values, [1, 60, 120]);
+        let light = Light::Keys.find(&root).unwrap();
+        assert_eq!(
+            (light.name.as_str(), light.percent),
+            ("tp::kbd_backlight", 50)
+        );
+        assert_eq!((light.value(Light::Keys, 0), light.step()), (0, 50));
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(radios(&root), (None, None));
         let expected = Network {
             connected: false,
+            wireless: false,
             wifi: Some(false),
         };
         assert_eq!(seen, (expected, Some(84)));

@@ -13,7 +13,7 @@ use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use oneros_core::bus::refusal;
 use rustbus::connection::Timeout;
-use rustbus::message_builder::{DynamicHeader, MarshalledMessage};
+use rustbus::message_builder::{DynamicHeader, MarshalledMessage, MessageType};
 use rustbus::{RpcConn, standard_messages};
 
 const ANSWER: Timeout = Timeout::Duration(Duration::from_secs(2));
@@ -24,6 +24,9 @@ const ATTEMPTS: u32 = 10;
 const AGAIN: Duration = Duration::from_millis(200);
 /// We do not want an answer to a call.
 const NO_REPLY: u8 = 1;
+/// Do not start a program only to ask it.
+const NO_START: u8 = 2;
+const BRIEF: Timeout = Timeout::Duration(Duration::from_secs(1));
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -46,7 +49,7 @@ impl<Word: Send + 'static, News: Send + 'static> Line<Word, News> {
     pub fn start(
         name: &str,
         about: &'static str,
-        work: fn(&End<Word, News>) -> Result<(), Error>,
+        work: impl FnOnce(&End<Word, News>) -> Result<(), Error> + Send + 'static,
     ) -> std::io::Result<Self> {
         let (wake, far) = UnixStream::pair()?;
         wake.set_nonblocking(true)?;
@@ -96,6 +99,26 @@ impl<Word, News> End<Word, News> {
         sent
     }
 
+    /// Sleep until something arrives, there or from the shell, at most for this
+    /// time. Returns whether the shell has said something.
+    pub fn wait(
+        &self,
+        other: Option<BorrowedFd<'_>>,
+        most: Option<Duration>,
+    ) -> Result<bool, Error> {
+        let mut sources = vec![PollFd::new(self.wake.as_fd(), PollFlags::POLLIN)];
+        sources.extend(other.map(|other| PollFd::new(other, PollFlags::POLLIN)));
+        let most = most.map_or(PollTimeout::NONE, |most| {
+            // Rather too late than too early, which would only wake us again.
+            let most = most.as_millis().saturating_add(1);
+            PollTimeout::try_from(most).unwrap_or(PollTimeout::MAX)
+        });
+        match poll(&mut sources, most) {
+            Ok(_) | Err(Errno::EINTR) => Ok(sources[0].any() == Some(true)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// What the shell asks for, or `None` if it is gone.
     pub fn orders(&self) -> Option<Vec<Word>> {
         drain(&self.wake).then(|| self.words.try_iter().collect())
@@ -120,12 +143,21 @@ pub struct Bus {
 
 impl Bus {
     pub fn open() -> Result<Self, Error> {
-        let conn = match RpcConn::session_conn(ANSWER) {
+        Self::with(RpcConn::session_conn(ANSWER))
+    }
+
+    /// The bus of the computer, which has NetworkManager and BlueZ.
+    pub fn open_system() -> Result<Self, Error> {
+        Self::with(RpcConn::system_conn(ANSWER))
+    }
+
+    fn with(conn: std::result::Result<RpcConn, rustbus::connection::Error>) -> Result<Self, Error> {
+        let conn = match conn {
             Ok(conn) => conn,
             Err(
                 rustbus::connection::Error::PathDoesNotExist(_)
                 | rustbus::connection::Error::NoAddressFound,
-            ) => return Err("there is no D-Bus for the session".into()),
+            ) => return Err("there is no D-Bus".into()),
             Err(error) => return Err(error.into()),
         };
         let bus = Self { conn };
@@ -158,20 +190,22 @@ impl Bus {
         Ok(())
     }
 
-    /// Sleep until something arrives, at most for this time. Returns whether the
-    /// shell has said something.
+    /// Sleep until something arrives. See [`End::wait`].
     pub fn wait<W, N>(&self, end: &End<W, N>, most: Option<Duration>) -> Result<bool, Error> {
-        let mut sources = [
-            PollFd::new(self.socket(), PollFlags::POLLIN),
-            PollFd::new(end.wake.as_fd(), PollFlags::POLLIN),
-        ];
-        let most = most.map_or(PollTimeout::NONE, |most| {
-            // Rather too late than too early, which would only wake us again.
-            let most = most.as_millis().saturating_add(1);
-            PollTimeout::try_from(most).unwrap_or(PollTimeout::MAX)
-        });
-        match poll(&mut sources, most) {
-            Ok(_) | Err(Errno::EINTR) => Ok(sources[1].any() == Some(true)),
+        end.wait(Some(self.socket()), most)
+    }
+
+    /// Ask and wait, for programs that answer at once. `None` if this one is not
+    /// there, refuses or takes too long.
+    pub fn ask(
+        &mut self,
+        message: &mut MarshalledMessage,
+    ) -> Result<Option<MarshalledMessage>, Error> {
+        message.flags |= NO_START;
+        let serial = self.send(message)?;
+        match self.conn.wait_response(serial, BRIEF) {
+            Ok(answer) => Ok((answer.typ == MessageType::Reply).then_some(answer)),
+            Err(rustbus::connection::Error::TimedOut) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
