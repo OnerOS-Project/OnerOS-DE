@@ -15,6 +15,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 - **Links are links.** What they point to is not copied, moved or deleted.
 - **Deleting means the trash**, the one other desktops use too (FreeDesktop.org Trash 1.0). On another disk it goes into the trash of that disk; if that is not possible, it fails and nothing is deleted. For good, things are deleted only from the trash, after a question.
 - An interrupted copy leaves no half files. A move to another disk deletes the original only after the copy is complete.
+- **Thumbnails** of JPEG, PNG, WebP and GIF pictures, in rows, tiles and details. Up to three threads load what is seen first, then the next page, and end when nothing is left. They are kept in `~/.cache/thumbnails`, where other desktops find them too (FreeDesktop.org Thumbnail Managing Standard). Photos are decoded at up to an eighth of their size and turned as the camera was held; PNG pictures are read row by row. Damaged pictures and those over 24 megapixels (400 for JPEG and PNG) keep their icon.
 - Files open with `xdg-open`.
 - The clipboard exchanges files and text with other applications (`text/uri-list`, `x-special/gnome-copied-files`, `application/x-kde-cutselection`). Tried in both directions with Nemo and `xclip`, not with a KDE program. Pasted text goes into the field that is being typed into, otherwise into a new file. What was copied is gone once the window it came from is closed; texts over 200 kB are not taken over.
 
@@ -28,7 +29,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 | Ctrl+L, Ctrl+H | Type a path, hidden files |
 | Ctrl+T, Ctrl+W, Ctrl+1 to 9 | New tab, close tab, go to a tab |
 
-**Missing:** drag and drop, thumbnails, "Recent", mounting disks, permissions, the trash of other disks in the list, network places. Copies do not keep the owner, extended attributes, or holes in sparse files.
+**Missing:** drag and drop, thumbnails of SVG pictures, videos and documents, "Recent", mounting disks, permissions, the trash of other disks in the list, network places. Copies do not keep the owner, extended attributes, or holes in sparse files.
 
 ## Log viewer: `oneros-logs`
 
@@ -57,5 +58,7 @@ Logs can hold private data. Ctrl+C copies one entry; nothing is sent anywhere.
 | Ctrl+C, F5 | Copy the number, read now |
 
 ## Measured
+
+Thumbnails, x86_64, release build: a folder with 40 photos of 12 megapixels took 2.4 seconds of processor time in all, the first page was there 0.25 seconds after the start, and later starts took 0.05 seconds. The window then used 10 to 20 MB (PSS).
 
 x86_64, debug builds under Xvfb at 1280 by 800, idle: file manager 13.7 MB (PSS), log viewer 14.0 MB plus `journalctl` or `tail` while it follows. No CPU time is used while idle, over 10 seconds in the file manager and 6 in the log viewer.

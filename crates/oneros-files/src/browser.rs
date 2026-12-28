@@ -18,6 +18,7 @@ use crate::listing::Order;
 use crate::ops;
 use crate::places::{self, Disk, Location};
 use crate::tab::{Tab, View};
+use crate::thumbs::Thumbs;
 use crate::trash;
 
 /// Several changes in a folder lead to one look at it.
@@ -104,6 +105,7 @@ pub struct Browser {
     pub message: Option<String>,
     /// The start of the selected text file.
     pub preview: Option<(PathBuf, Vec<String>)>,
+    pub thumbs: Thumbs,
     watcher: Inotify,
     watched: Option<(PathBuf, WatchDescriptor)>,
     read_at: Option<Instant>,
@@ -143,6 +145,7 @@ impl Browser {
             job: None,
             message: None,
             preview: None,
+            thumbs: Thumbs::new()?,
             watcher: Inotify::init(flags)?,
             watched: None,
             read_at: None,
@@ -1016,7 +1019,8 @@ impl App for Browser {
 
     fn sources(&self) -> Vec<BorrowedFd<'_>> {
         let job = self.job.iter().map(Job::as_fd);
-        std::iter::once(self.watcher.as_fd()).chain(job).collect()
+        let own = [self.watcher.as_fd(), self.thumbs.as_fd()];
+        own.into_iter().chain(job).collect()
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -1024,7 +1028,7 @@ impl App for Browser {
     }
 
     fn wake(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.thumbs.hear();
         if let Some(outcome) = self.job.as_mut().and_then(Job::hear) {
             self.job = None;
             self.message = match &outcome.problems[..] {

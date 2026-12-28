@@ -1,12 +1,15 @@
 //! The file manager. See `OnerOS-DE-docs/docs/APPLICATIONS.md`.
 
 mod browser;
+mod cache;
 mod draw;
+mod image;
 mod job;
 mod listing;
 mod ops;
 mod places;
 mod tab;
+mod thumbs;
 mod trash;
 
 use std::path::PathBuf;

@@ -11,18 +11,39 @@ use oneros_ui::parts::{GROUND, Text, Tool, field, side_row, tool};
 use oneros_ui::{Look, Place};
 
 use crate::browser::{Action, Browser, Control};
+use crate::cache::Size;
 use crate::listing::{self, Order};
 use crate::places::Location;
+use crate::thumbs::Thumb;
 
 const TABS: f32 = 46.0;
 const HEAD: f32 = 96.0;
 const COLUMNS: f32 = 34.0;
 const FOOT: f32 = 30.0;
 const ROW: f32 = 38.0;
-const TILE: (f32, f32) = (152.0, 124.0);
+const TILE: (f32, f32) = (152.0, 154.0);
+/// Room for the picture in a tile, and in the details.
+const PICTURE: (f32, f32) = (124.0, 80.0);
+const LARGE: (f32, f32) = (DETAILS - 36.0, 150.0);
 const DETAILS: f32 = 248.0;
 const SIDE_ROW: f32 = 34.0;
 const TRACK: f32 = 14.0;
+
+/// Draw a picture in the middle of a place, with its own shape. Returns its
+/// height.
+fn show(painter: &mut Painter, thumb: &Thumb, place: Place, radius: f32) -> f32 {
+    let picture = &thumb.picture;
+    let (width, height) = (picture.width() as f32, picture.height() as f32);
+    let scale = painter.scale();
+    let share = (place.w / width).min(place.h / height).min(1.0 / scale);
+    // Whole pixels stay sharp.
+    let whole = |value: f32| ((value * scale).round() / scale).max(1.0);
+    let (w, h) = (whole(width * share), whole(height * share));
+    let x = whole(place.x + (place.w - w) / 2.0);
+    let y = whole(place.y + (place.h - h) / 2.0);
+    painter.thumbnail(x, y, w, h, radius.min(w / 2.0).min(h / 2.0), picture);
+    h
+}
 
 impl Browser {
     // Places
@@ -103,6 +124,22 @@ impl Browser {
         if let Some(question) = &self.question {
             question.draw(painter, fonts, look, self.size);
         }
+        self.want_thumbs();
+    }
+
+    /// Load thumbnails for what is seen, then for what comes when scrolling.
+    fn want_thumbs(&mut self) {
+        let (list, columns, height) = (self.list(), self.columns(), self.row_height());
+        let tab = &self.tabs[self.tab];
+        let first = (tab.scroll.offset / height) as usize * columns;
+        let page = ((list.h / height) as usize + 2) * columns;
+        let large = tab.single().filter(|_| self.has_details());
+        let rows = (first..first + 2 * page).chain(first.saturating_sub(page)..first);
+        let entries = rows.filter_map(|at| tab.entry(at));
+        let wanted = large.map(|entry| (entry, Size::Large));
+        let wanted = wanted.into_iter();
+        self.thumbs
+            .want(wanted.chain(entries.map(|entry| (entry, Size::Normal))));
     }
 
     fn icon_of(&self, location: &Location) -> Icon {
@@ -577,7 +614,12 @@ impl Browser {
             (false, true) => TEXT,
             _ => look.muted,
         };
-        painter.icon(icon, x + 13.0, middle - 9.0, 18.0, color);
+        if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
+            let place = Place::new(x + 6.0, y + 4.0, 32.0, h - 9.0);
+            show(painter, &thumb, place, 3.0);
+        } else {
+            painter.icon(icon, x + 13.0, middle - 9.0, 18.0, color);
+        }
         let (date, size) = self.widths();
         let right = x + w;
         let room = right - size - date - x - 58.0;
@@ -621,15 +663,21 @@ impl Browser {
             _ => look.muted,
         };
         let center = x + w / 2.0;
-        painter.icon(entry.kind().0, center - 22.0, y + 14.0, 44.0, color);
+        if let Some(thumb) = self.thumbs.get(entry, Size::Normal) {
+            let place = Place::new(center - PICTURE.0 / 2.0, y + 10.0, PICTURE.0, PICTURE.1);
+            show(painter, &thumb, place, 5.0);
+        } else {
+            let top = y + 10.0 + (PICTURE.1 - 44.0) / 2.0;
+            painter.icon(entry.kind().0, center - 22.0, top, 44.0, color);
+        }
         let room = w - 14.0;
         let width = fonts.width(&entry.name, NORMAL, painter.scale()).min(room);
         let left = center - width / 2.0;
-        painter.text_within(fonts, &entry.name, left, y + 76.0, NORMAL, TEXT, room);
+        painter.text_within(fonts, &entry.name, left, y + 107.0, NORMAL, TEXT, room);
         let text = entry
             .size
             .map_or_else(|| entry.kind().1.to_owned(), listing::size);
-        painter.centered(fonts, &text, center, y + 97.0, SMALL, look.muted);
+        painter.centered(fonts, &text, center, y + 128.0, SMALL, look.muted);
     }
 
     fn paint_details(&mut self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
@@ -639,7 +687,11 @@ impl Browser {
         let (left, room) = (x + 18.0, DETAILS - 36.0);
         let mut y = HEAD + 22.0;
         let tab = self.now();
-        let (icon, title, facts) = if let Some(entry) = tab.single() {
+        let thumb = tab.single().and_then(|entry| {
+            let normal = || self.thumbs.get(entry, Size::Normal);
+            self.thumbs.get(entry, Size::Large).or_else(normal)
+        });
+        let (icon, title, mut facts) = if let Some(entry) = tab.single() {
             let (icon, kind) = entry.kind();
             let mut facts = vec![("Rodzaj", kind.to_owned())];
             if let Some(bytes) = entry.size {
@@ -672,8 +724,20 @@ impl Browser {
             let facts = vec![("Zawiera", listing::count(number))];
             (self.icon_of(&tab.location), title, facts)
         };
-        painter.icon(icon, left, y, 46.0, look.accent);
-        y += 72.0;
+        if let Some(thumb) = thumb {
+            if let Some((width, height)) = thumb.size {
+                facts.push(("Wymiary", format!("{width} × {height}")));
+            }
+            // As much room as a picture of this shape needs.
+            let picture = &thumb.picture;
+            let shape = picture.height() as f32 / picture.width() as f32;
+            let high = (LARGE.0 * shape).min(LARGE.1).min(picture.height() as f32);
+            show(painter, &thumb, Place::new(left, y, LARGE.0, high), 6.0);
+            y += high + 24.0;
+        } else {
+            painter.icon(icon, left, y, 46.0, look.accent);
+            y += 72.0;
+        }
         let style = TextStyle::strong(16.0);
         painter.text_within(fonts, &title, left, y, style, TEXT, room);
         y += 34.0;
