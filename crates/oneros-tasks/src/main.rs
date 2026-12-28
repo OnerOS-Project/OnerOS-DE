@@ -6,6 +6,7 @@ mod names;
 mod process;
 mod resources;
 mod rows;
+mod widths;
 
 use std::process::ExitCode;
 

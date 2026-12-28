@@ -25,6 +25,11 @@ const TRACK: f32 = 14.0;
 const SIDE: f32 = 232.0;
 const NARROW: f32 = 900.0;
 const CAUTION: Rgb = Rgb::new(0xfb, 0xbf, 0x24);
+/// The least width of a column, and of the names.
+const LEAST: f32 = 44.0;
+const NAMES: f32 = 120.0;
+/// The line between columns is this far before the next one.
+const EDGE: f32 = 6.0;
 const HEADER: TextStyle = TextStyle::strong(12.0);
 
 /// Bytes with a unit, in two parts: "1,5" and "GB".
@@ -182,8 +187,14 @@ impl Manager {
                 (Column::Priority, "Priorytet", 94.0, false),
             ],
         };
-        let used: f32 = wide.iter().map(|column| column.2).sum();
-        let first = (width - used).max(80.0);
+        let chosen = |column: &(Column, &str, f32, bool)| {
+            let wide = self.widths.get(self.advanced, column.0);
+            wide.unwrap_or(column.2).max(LEAST)
+        };
+        let used: f32 = wide.iter().map(chosen).sum();
+        // The names keep some room, however wide the others were made.
+        let shrink = ((width - NAMES) / used).min(1.0);
+        let first = width - used * shrink;
         let mut slots = vec![Slot {
             column: Column::Name,
             title: "Nazwa",
@@ -192,7 +203,9 @@ impl Manager {
             number: false,
         }];
         let mut x = first;
-        for (column, title, w, number) in wide.iter().copied() {
+        for entry in wide {
+            let (column, title, _, number) = *entry;
+            let w = chosen(entry) * shrink;
             slots.push(Slot {
                 column,
                 title,
@@ -203,6 +216,42 @@ impl Manager {
             x += w;
         }
         slots
+    }
+
+    /// Left edge of a column.
+    pub fn edge(&self, column: Column) -> f32 {
+        let slots = self.columns();
+        slots
+            .iter()
+            .find(|s| s.column == column)
+            .map_or(0.0, |s| s.x)
+    }
+
+    /// Move the left edge of a column, which gives room to its neighbour or
+    /// takes it. The names have what is left. Returns whether anything moved.
+    pub fn move_edge(&mut self, column: Column, x: f32) -> bool {
+        let slots = self.columns();
+        let Some(at) = slots.iter().position(|s| s.column == column) else {
+            return false;
+        };
+        let Some((before, slot)) = at.checked_sub(1).map(|b| (slots[b], slots[at])) else {
+            return false;
+        };
+        let least = if at == 1 { NAMES } else { before.x + LEAST };
+        let most = (slot.x + slot.w - LEAST).max(least);
+        let x = x.clamp(least, most).round();
+        if (x - slot.x).abs() < 0.5 {
+            return false;
+        }
+        // What is seen now becomes the choice, also where it was made smaller.
+        for other in &slots[1..] {
+            self.widths.set(self.advanced, other.column, other.w);
+        }
+        self.widths.set(self.advanced, column, slot.x + slot.w - x);
+        if at > 1 {
+            self.widths.set(self.advanced, before.column, x - before.x);
+        }
+        true
     }
 
     fn touch(&self, control: Control) -> Touch {
@@ -419,7 +468,8 @@ impl Manager {
         painter.fill(0.0, y, width, 1.0, look.line);
         painter.fill(0.0, y + COLUMNS - 1.0, width, 1.0, look.line);
         let middle = y + COLUMNS / 2.0;
-        for slot in self.columns() {
+        let slots = self.columns();
+        for slot in slots.iter().copied() {
             let control = Control::Column(slot.column);
             let (chosen, touch) = (self.column == slot.column, self.touch(control));
             let color = if chosen || touch.hover || touch.focus {
@@ -428,13 +478,14 @@ impl Manager {
                 look.muted
             };
             let arrow = if chosen { 14.0 } else { 0.0 };
-            let used = fonts.width(slot.title, HEADER, painter.scale());
+            let room = (slot.w - 18.0 - arrow).max(10.0);
+            let used = fonts.width(slot.title, HEADER, painter.scale()).min(room);
             let left = if slot.number {
                 slot.x + slot.w - 14.0 - used - arrow
             } else {
                 slot.x
             };
-            painter.text(fonts, slot.title, left, middle, HEADER, color);
+            painter.text_within(fonts, slot.title, left, middle, HEADER, color, room);
             if chosen {
                 let icon = if self.down { Icon::Down } else { Icon::Up };
                 painter.icon(icon, left + used + 3.0, middle - 6.0, 12.0, color);
@@ -444,6 +495,19 @@ impl Manager {
             }
             self.spots
                 .push((control, Place::new(slot.x, y, slot.w, COLUMNS)));
+        }
+        // Above the columns, so that they get the pointer first.
+        for slot in &slots[1..] {
+            let on = self.is_edge(slot.column);
+            let (color, wide) = if on {
+                (look.accent.into(), 2.0)
+            } else {
+                (look.line, 1.0)
+            };
+            let left = slot.x - EDGE;
+            painter.fill(left, y + 9.0, wide, COLUMNS - 18.0, color);
+            let place = Place::new(left - 5.0, y, 11.0, COLUMNS);
+            self.spots.push((Control::Edge(slot.column), place));
         }
     }
 
@@ -577,9 +641,10 @@ impl Manager {
             painter.text_within(fonts, &text, slot.x, middle, NORMAL, SOFT, slot.w - 10.0);
             return;
         }
-        let used = fonts.width(&text, NORMAL, painter.scale());
+        let room = (slot.w - 16.0).max(10.0);
+        let used = fonts.width(&text, NORMAL, painter.scale()).min(room);
         let right = slot.x + slot.w - 14.0;
-        painter.text(fonts, &text, right - used, middle, NORMAL, SOFT);
+        painter.text_within(fonts, &text, right - used, middle, NORMAL, SOFT, room + 1.0);
         let share = match slot.column {
             _ if self.advanced => return,
             Column::Processor => process.cpu / 100.0,
@@ -588,6 +653,9 @@ impl Manager {
         };
         let wide = if self.narrow() { 36.0 } else { 66.0 };
         let left = right - 62.0 - wide;
+        if left < slot.x {
+            return;
+        }
         let back = if self.selected == Some(process.id) {
             look.line
         } else {

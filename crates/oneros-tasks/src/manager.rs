@@ -1,6 +1,7 @@
 //! What the window does. How it looks is in `draw.rs`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
@@ -17,6 +18,7 @@ use crate::names::{Application, Names};
 use crate::process::{Id, Process, Processes, is_alive};
 use crate::resources::{Resource, Resources};
 use crate::rows::{Column, Guard, Order, Row, View};
+use crate::widths::{self, Widths};
 
 /// Seconds between two looks. Old computers may want fewer of them.
 const PACES: [u64; 4] = [2, 5, 10, 1];
@@ -32,6 +34,8 @@ pub enum Control {
     Collapse,
     Filter,
     Column(Column),
+    /// Between a column and the one before.
+    Edge(Column),
     Row(Id),
     Branch(Id),
     Resource(Resource),
@@ -70,6 +74,10 @@ pub struct Manager {
     pub ask: Option<Ask>,
     pub message: Option<(String, Instant)>,
     pub scroll: Scroll,
+    pub widths: Widths,
+    /// The edge that is moved, and where in it the pointer holds it.
+    held_edge: Option<(Column, f32)>,
+    kept: Option<PathBuf>,
     pub pace: usize,
     next: Option<Instant>,
     pub size: (f32, f32),
@@ -96,6 +104,10 @@ fn session(all: &[Process]) -> Option<u32> {
 impl Manager {
     pub fn new() -> Self {
         let mut manager = Self::empty(Names::load());
+        manager.kept = widths::path();
+        if let Some(path) = &manager.kept {
+            manager.widths = Widths::load(path);
+        }
         manager.look();
         if oneros_core::lock::is_nested() {
             manager.guard.session = Some(session(&manager.all).unwrap_or(0));
@@ -130,6 +142,9 @@ impl Manager {
             ask: None,
             message: None,
             scroll: Scroll::default(),
+            widths: Widths::default(),
+            held_edge: None,
+            kept: None,
             pace: 0,
             next: None,
             size: (0.0, 0.0),
@@ -339,14 +354,30 @@ impl Manager {
                 self.focus = None;
             }
             Control::Agree => self.end(),
-            Control::Filter => {}
+            Control::Filter | Control::Edge(_) => {}
+        }
+    }
+
+    fn keep_widths(&self) {
+        if let Some(path) = &self.kept {
+            self.widths.save(path);
+        }
+    }
+
+    /// Whether the pointer is on an edge that can be moved, or moves one.
+    pub fn is_edge(&self, column: Column) -> bool {
+        match self.held_edge {
+            Some((held, _)) => held == column,
+            None => self.hover == Some(Control::Edge(column)),
         }
     }
 
     fn next_focus(&mut self, forward: bool) {
         let skip = |c: &Control| {
-            !matches!(c, Control::Row(_) | Control::Branch(_) | Control::Filter)
-                && (self.ask.is_none() || matches!(c, Control::Cancel | Control::Agree))
+            !matches!(
+                c,
+                Control::Row(_) | Control::Branch(_) | Control::Filter | Control::Edge(_)
+            ) && (self.ask.is_none() || matches!(c, Control::Cancel | Control::Agree))
         };
         let list: Vec<Control> = self.spots.iter().map(|spot| spot.0).filter(skip).collect();
         let at = self.focus.and_then(|f| list.iter().position(|c| *c == f));
@@ -448,6 +479,9 @@ impl App for Manager {
                 {
                     return true;
                 }
+                if let (Some((x, _)), Some((column, grip))) = (at, self.held_edge) {
+                    return self.move_edge(column, x - grip);
+                }
                 let hover = at.and_then(|at| self.at(at));
                 let chart = |at: Option<(f32, f32)>| {
                     at.filter(|(x, y)| self.view == View::Resources && self.chart().has(*x, *y))
@@ -459,6 +493,10 @@ impl App for Manager {
             }
             Input::Release => {
                 self.scroll.release();
+                if self.held_edge.take().is_some() {
+                    self.keep_widths();
+                    return true;
+                }
                 return false;
             }
             Input::Scroll { down, .. } => {
@@ -477,7 +515,14 @@ impl App for Manager {
                     return true;
                 }
                 let control = self.at(at);
-                if let Some(control) = control {
+                if let Some(Control::Edge(column)) = control {
+                    if twice {
+                        self.widths.reset(self.advanced);
+                        self.keep_widths();
+                    } else {
+                        self.held_edge = Some((column, at.0 - self.edge(column)));
+                    }
+                } else if let Some(control) = control {
                     self.activate(control);
                 }
                 if let (Some(Control::Row(id)), true, View::Tree) = (control, twice, self.view)
@@ -596,6 +641,44 @@ pub mod tests {
         assert_eq!(manager.rows.len(), 1);
         manager.activate(Control::Collapse);
         assert_eq!(manager.rows.len(), 8);
+    }
+
+    #[test]
+    fn edges_of_columns_can_be_moved() {
+        let mut manager = manager((1080.0, 660.0));
+        let mut painter = Painter::new(1.0, (1080, 660)).unwrap();
+        let look = Look::new(&oneros_core::appearance::Appearance::default(), None);
+        manager.draw(&mut painter, &mut Fonts::default(), &look);
+        let edge = |manager: &Manager| manager.edge(Column::Memory);
+        let (old, next) = (edge(&manager), manager.edge(Column::Disk));
+        let input = |manager: &mut Manager, input| manager.input(input, &mut Vec::new());
+        let y = manager.list().y - 10.0;
+        let press = |x, twice| Input::Press {
+            at: (x, y),
+            button: Button::Main,
+            twice,
+            held: Held::default(),
+        };
+        input(&mut manager, press(old - 6.0, false));
+        assert!(input(&mut manager, Input::Point(Some((old - 36.0, 0.0)))));
+        assert_eq!(
+            (edge(&manager), manager.edge(Column::Disk)),
+            (old - 30.0, next)
+        );
+        // Nothing disappears.
+        input(&mut manager, Input::Point(Some((0.0, 0.0))));
+        assert!(edge(&manager) > manager.edge(Column::Processor) + 40.0);
+        input(&mut manager, Input::Release);
+        assert!(!input(&mut manager, Input::Point(Some((old, 0.0)))));
+        assert_eq!(manager.column, Column::Processor, "not sorted anew");
+        // Everything still fits into a small window.
+        manager.widths.set(false, Column::Processor, 900.0);
+        manager.resized((640.0, 420.0));
+        assert!(manager.edge(Column::Processor) >= 100.0);
+        assert!(manager.edge(Column::Memory) < 600.0);
+        manager.widths.reset(false);
+        manager.resized((1080.0, 660.0));
+        assert_eq!(edge(&manager), old);
     }
 
     #[test]
