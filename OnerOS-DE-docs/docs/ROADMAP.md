@@ -31,10 +31,7 @@ Tested on x86_64 in nested X11 sessions only.
 
 Asked for on 2026-12-28 and still to do:
 
-- **`make run` over the whole screen**, with all keys going to the nested session until "Quit".
-- **Task manager:** columns whose width can be changed.
 - **Panel and dock on other monitors**, each with its own setting.
-- **Icons of applications** in "Otwórz w innej aplikacji" and in the default applications.
 - **Text fields everywhere** with cursor, selection and a menu (cut, copy, paste, select all), except on the lock screen.
 - **Lock screen:** another desktop environment can be chosen in the lower right corner, off by default.
 - **Action center:** buttons with a little more glass, and a music player below the clock.

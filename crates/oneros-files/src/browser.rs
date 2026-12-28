@@ -122,7 +122,7 @@ pub struct Browser {
     pub drives: Vec<Drive>,
     /// Names of applications for what was chosen last with the right button,
     /// and what they run for it.
-    openers: Vec<(String, Vec<Vec<String>>)>,
+    openers: Vec<Opener>,
     context_at: (f32, f32),
     /// A drive is being mounted or let go.
     pub change: Option<Change>,
@@ -159,6 +159,17 @@ pub struct Browser {
     watched: Option<(PathBuf, WatchDescriptor)>,
     read_at: Option<Instant>,
 }
+
+/// An application for what is chosen.
+struct Opener {
+    name: String,
+    icon: Option<String>,
+    /// One for each file.
+    commands: Vec<Vec<String>>,
+}
+
+/// Size to load icons of applications in, enough for twice the scale.
+const APP: u32 = 48;
 
 impl Browser {
     /// Show a folder, or the folder of a file.
@@ -481,20 +492,27 @@ impl Browser {
                 let commands = chosen
                     .iter()
                     .map(|path| app.opening(path.to_str()?, terminal));
-                Some((app.name.clone(), commands.collect::<Option<_>>()?))
+                Some(Opener {
+                    name: app.name.clone(),
+                    icon: app.icon.clone(),
+                    commands: commands.collect::<Option<_>>()?,
+                })
             })
             .collect();
     }
 
     fn offer_openers(&mut self) {
         let names = self.openers.iter().enumerate();
-        let items = names.map(|(at, (name, _))| (Icon::Apps, name.clone(), Action::With(at)));
+        let items = names.map(|(at, app)| (Icon::Apps, app.name.clone(), Action::With(at)));
+        let picture = |app: &Opener| self.shelf.get(app.icon.as_ref()?, APP);
+        let pictures = self.openers.iter().map(picture).collect();
         self.offered = false;
-        self.popup = Some(Popup::new(self.context_at, self.size, items.collect()));
+        let popup = Popup::new(self.context_at, self.size, items.collect());
+        self.popup = Some(popup.with_pictures(pictures));
     }
 
     fn open_with(&mut self, at: usize) {
-        for words in self.openers[at].1.clone() {
+        for words in self.openers[at].commands.clone() {
             self.run(&words);
         }
     }

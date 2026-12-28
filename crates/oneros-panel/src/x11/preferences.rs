@@ -106,7 +106,25 @@ impl Shell {
         let area = whole(view.picture());
         let window = self.open_window(SETTINGS, "Ustawienia", area, preferences::LEAST)?;
         self.preferences = Some((window, view));
+        self.read_filling()?;
+        if self
+            .preferences
+            .as_ref()
+            .is_some_and(|p| p.1.filling.is_some())
+        {
+            self.show_settings()?;
+        }
         self.deadlines.usage = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Ask whether the window of a nested session fills the screen around it.
+    /// Only `oneros-nested` tells that.
+    pub(super) fn read_filling(&mut self) -> Result<()> {
+        let value = oneros_x11::read32(&self.conn, self.root, self.atoms._ONEROS_HOST)?;
+        if let Some((_, view)) = &mut self.preferences {
+            view.filling = value.first().map(|value| *value == 1);
+        }
         Ok(())
     }
 
@@ -221,6 +239,13 @@ impl Shell {
                     Ok(words) => self.launch(words),
                     Err(problem) => self.notify("Nie ma wygaszacza".to_owned(), problem, None),
                 };
+            }
+            (Action::SetFilling, ..) => {
+                let data = [u32::from(view.filling == Some(true)), 0, 0, 0, 0];
+                let kind = self.atoms._ONEROS_HOST;
+                let message = ClientMessageEvent::new(32, self.root, kind, data);
+                let mask = EventMask::STRUCTURE_NOTIFY;
+                self.conn.send_event(false, self.root, mask, message)?;
             }
             (Action::ArrangeScreens, ..) => return self.arrange_screens(),
             (Action::KeepScreens, ..) => return self.keep_screens(),

@@ -259,8 +259,10 @@ class Session:
         if self.mode == "window":
             # By default Ctrl+Shift takes the keyboard and pointer away from the
             # whole host desktop until it is pressed again.
+            # The name is how `oneros-nested` finds the window; the display follows
+            # its size.
             args += ["-screen", f"{width}x{height}", "-title", "OnerOS DE (nested)",
-                     "-no-host-grab"]
+                     "-name", f"oneros-nested-{self.id}", "-resizeable", "-no-host-grab"]
         else:
             args += ["-screen", "0", f"{width}x{height}x24"]
         rfd, wfd = os.pipe()

@@ -20,7 +20,7 @@ use crate::menu::Action;
 use crate::screens::{self, Hit, Screens};
 use crate::system::State;
 use crate::usage::Usage;
-use oneros_icons::Pictures;
+use oneros_icons::{Pictures, Shelf};
 use oneros_ui::Key;
 use oneros_ui::controls::{Touch, button};
 use oneros_ui::look::{Look, Place, SOFT, TEXT};
@@ -272,6 +272,7 @@ enum Switch {
     DesktopGrid,
     Muted,
     Wifi,
+    Filling,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,6 +356,10 @@ pub struct Preferences {
     /// Applications for one use, by the names of their entries.
     offer: Option<(usize, Popup<String>)>,
     problem: Option<String>,
+    shelf: Shelf,
+    /// Whether the window of a nested session fills the screen around it.
+    /// `None` where it cannot.
+    pub filling: Option<bool>,
     /// What the desktop itself takes, while that is shown.
     pub usage: Option<Usage>,
     /// The page is another one than the picture shows.
@@ -371,6 +376,9 @@ struct Turn {
 
 /// How far a new page rises, in logical pixels.
 const RISE: f32 = 12.0;
+
+/// Size to load icons of applications in, enough for twice the scale.
+const APP: u32 = 48;
 
 /// Applications that are offered for one use.
 const MOST_OPENERS: usize = 14;
@@ -447,6 +455,7 @@ impl Preferences {
             scale,
             size: (size.0 as f32 / scale, size.1 as f32 / scale),
             look: Look::for_window(&appearance, None),
+            shelf: Shelf::new(&appearance),
             appearance,
             state,
             facts,
@@ -464,6 +473,7 @@ impl Preferences {
             openers: None,
             offer: None,
             problem: None,
+            filling: None,
             usage: None,
             turned: false,
             turn: None,
@@ -526,6 +536,9 @@ impl Preferences {
     /// under the window, are there if glass has something to show.
     pub fn restyle(&mut self, least_opacity: Option<f64>, below: Option<&Pixmap>) {
         self.look = Look::for_window(&self.appearance, least_opacity);
+        if !self.shelf.is_for(&self.appearance) {
+            self.shelf = Shelf::new(&self.appearance);
+        }
         self.look.ground(&mut self.painter, below);
     }
 
@@ -661,16 +674,22 @@ impl Preferences {
                 let hint = "Tekst, przyciski i okna na wszystkich ekranach.";
                 let scale = Row::Options("Skala", hint, Choice::Scale);
                 let scale = group(Some("Rozmiar interfejsu"), vec![scale]);
+                let hint = "Wszystkie klawisze trafiają tutaj. Wyjście: Ctrl+Alt+Shift+F11.";
+                let filling = Row::Switch("Pełny ekran", hint, Switch::Filling);
+                let nested = self
+                    .filling
+                    .map(|_| group(Some("Sesja w oknie"), vec![filling]));
                 if groups.is_empty() {
                     let none = fact("Ekrany", "Serwer ich nie podaje");
-                    return vec![group(None, vec![none]), scale];
+                    let first = nested.into_iter();
+                    return first.chain([group(None, vec![none]), scale]).collect();
                 }
                 let rows = |rows: Vec<_>| rows.into_iter().map(Row::Screens).collect();
                 let groups = groups.into_iter().map(|(title, all)| Group {
                     title: title.map(Cow::Owned),
                     rows: rows(all),
                 });
-                groups.chain([scale]).collect()
+                nested.into_iter().chain(groups).chain([scale]).collect()
             }
             Page::Openers => {
                 let rows = (0..USES.len()).map(Row::Opener).collect();
@@ -988,19 +1007,25 @@ impl Preferences {
         }
     }
 
+    fn face(&self, app: &Entry) -> Option<Rc<Pixmap>> {
+        self.shelf.get(app.icon.as_ref()?, APP)
+    }
+
     fn offer(&mut self, at: usize) {
         let mut rows = self.layout().rows.into_iter();
         let place = rows.find(|(row, _)| *row == Row::Opener(at));
-        let able = self.able(at).into_iter().take(MOST_OPENERS).enumerate();
+        let able = self.able(at).into_iter().take(MOST_OPENERS);
+        let mut pictures = Vec::new();
         let items: Vec<_> = able
-            .map(|(at, app)| {
-                let icon = if at == 0 { Icon::Check } else { Icon::Apps };
-                (icon, app.name.clone(), app.id.clone())
+            .map(|app| {
+                pictures.push(self.face(app));
+                (Icon::Apps, app.name.clone(), app.id.clone())
             })
             .collect();
         if let Some((_, place)) = place.filter(|_| !items.is_empty()) {
             let corner = (place.x + place.w - 238.0, place.y + place.h - 6.0);
-            self.offer = Some((at, Popup::new(corner, self.size, items)));
+            let popup = Popup::new(corner, self.size, items).with_pictures(pictures);
+            self.offer = Some((at, popup.with_chosen(0)));
         }
     }
 
@@ -1077,6 +1102,11 @@ impl Preferences {
             }
             Control::Switch(Switch::DesktopGrid) => {
                 self.appearance.desktop_grid = !self.appearance.desktop_grid;
+            }
+            Control::Switch(Switch::Filling) => {
+                let filling = self.filling.as_mut()?;
+                *filling = !*filling;
+                return Some(Action::SetFilling);
             }
             Control::Switch(Switch::Muted) => {
                 let volume = self.state.volume.as_mut()?;
@@ -1506,6 +1536,7 @@ impl Preferences {
                     Switch::DesktopGrid => self.appearance.desktop_grid,
                     Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
                     Switch::Wifi => self.state.network.wifi == Some(true),
+                    Switch::Filling => self.filling == Some(true),
                 };
                 let back = if on { look.accent.into() } else { look.line };
                 let painter = &mut self.painter;
@@ -1561,7 +1592,9 @@ impl Preferences {
     fn draw_opener(&mut self, fonts: &mut Fonts, look: &Look, at: usize, place: Place) {
         let Place { x, y, w, h } = place;
         let middle = y + h / 2.0;
-        let used = self.able(at).first().map(|app| app.name.clone());
+        let used = self.able(at).into_iter().next();
+        let picture = used.and_then(|app| self.face(app));
+        let used = used.map(|app| app.name.clone());
         let painter = &mut self.painter;
         if self.hover == Some(Control::Opener(at)) {
             painter.rounded(x + 4.0, y + 4.0, w - 8.0, h - 8.0, 8.0, look.highlight);
@@ -1570,10 +1603,13 @@ impl Preferences {
         painter.text_within(fonts, name, x + 14.0, middle, NORMAL, TEXT, w / 2.0);
         let color = if used.is_some() { TEXT } else { look.muted };
         let used = used.unwrap_or_else(|| "Brak aplikacji".to_owned());
-        let room = w / 2.0 - 60.0;
+        let room = w / 2.0 - 90.0;
         let wide = fonts.width(&used, NORMAL, painter.scale()).min(room);
         let left = x + w - 40.0 - wide;
         painter.text_within(fonts, &used, left, middle, NORMAL, color, room);
+        if let Some(picture) = picture {
+            painter.thumbnail(left - 32.0, middle - 11.0, 22.0, 22.0, 0.0, &picture);
+        }
         painter.icon(Icon::Down, x + w - 30.0, middle - 8.0, 16.0, look.muted);
     }
 

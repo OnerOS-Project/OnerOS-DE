@@ -109,6 +109,7 @@ x11rb::atom_manager! {
         _ONEROS_BAR_AREA,
         _ONEROS_BAR_TOUCHED,
         _ONEROS_FINDER,
+        _ONEROS_HOST,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
         _ONEROS_PROJECT,
@@ -908,6 +909,11 @@ impl Shell {
                 if screen != self.screen {
                     self.screen = screen;
                     changes.wallpaper = true;
+                    if is_nested() {
+                        // Xephyr follows its window, but tells the new size of
+                        // its monitor, to everybody, only when it is asked.
+                        displays::probe(&self.conn, self.root)?;
+                    }
                 }
                 changes.monitors = true;
             }
@@ -915,6 +921,10 @@ impl Shell {
                 changes.monitors = true;
             }
             Event::ConfigureNotify(e) => self.resized(e.window, (e.width, e.height))?,
+            Event::PropertyNotify(e) if e.atom == self.atoms._ONEROS_HOST => {
+                self.read_filling()?;
+                self.show_settings()?;
+            }
             Event::PropertyNotify(e) if e.atom == self.atoms._ONEROS_BAR_TOUCHED => {
                 if let Some(side) = self.bar_side(e.window) {
                     self.read_touched(side)?;
@@ -2142,6 +2152,7 @@ impl Shell {
             // Only the settings offer these, and handle them there.
             Action::ArrangeScreens
             | Action::TrySaver
+            | Action::SetFilling
             | Action::KeepScreens
             | Action::RestoreScreens
             | Action::StoreProfiles => Ok(()),

@@ -33,6 +33,8 @@ You see the wallpaper, panel, dock and start menu. The look is set in `dev/appea
 
 The window never takes the keyboard and pointer away from your desktop: Xephyr runs with `-no-host-grab`, because its default does so on Ctrl+Shift. Some keys, such as Super and Alt+Tab, may be taken by your own desktop before they reach the window.
 
+For all keys, turn on "Pełny ekran" in the settings of the nested session, on the page "Ekrany". The window then fills the monitor it is on, and every key goes to the nested session until you quit it, turn the switch off, or press Ctrl+Alt+Shift+F11, which works even when the nested desktop hangs. `oneros-nested` does this, a helper that `make run` starts on your desktop: it makes the window full screen, holds the keyboard with an X11 grab, and passes each key on through XTEST. If it ends for any reason, the X server gives the keyboard back. It asks for nothing else, and the switch is not there without it, so real sessions and tests never see it. Tried with our own window manager as the outer desktop; under a Wayland desktop the grab depends on what Xwayland is allowed to do and was not tried. The window can also be resized; the nested desktop follows.
+
 ## 4. Testing expectations
 
 At minimum, test startup and clean shutdown, idle resource usage, window open/close/move/resize, focus and workspace changes, panel/dock restart, service disconnect and recovery, display changes and suspend/resume where supported, reduced-motion and effects-disabled modes, and nested session isolation.

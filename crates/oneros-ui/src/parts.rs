@@ -1,7 +1,9 @@
 //! Larger parts of applications: bars, fields, menus and questions.
 
+use std::rc::Rc;
+
 use oneros_core::color::Rgb;
-use oneros_draw::{Fonts, Icon, NORMAL, Painter, TextStyle};
+use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, TextStyle};
 
 use crate::controls::{SMALL, Touch, WARNING, button};
 use crate::look::{Look, Place, SOFT, TEXT};
@@ -165,6 +167,10 @@ impl Scroll {
 pub struct Popup<T> {
     place: Place,
     items: Vec<(Icon, String, T)>,
+    /// In place of the symbols, where there is one.
+    pictures: Vec<Option<Rc<Pixmap>>>,
+    /// The entry that is in use now.
+    chosen: Option<usize>,
     current: Option<usize>,
 }
 
@@ -179,8 +185,22 @@ impl<T: Clone> Popup<T> {
         Self {
             place: Place::new(x, y, w, h),
             items,
+            pictures: Vec::new(),
+            chosen: None,
             current: None,
         }
+    }
+
+    /// Show these pictures in place of the symbols, in the order of the entries.
+    pub fn with_pictures(mut self, pictures: Vec<Option<Rc<Pixmap>>>) -> Self {
+        self.pictures = pictures;
+        self
+    }
+
+    /// Mark the entry that is in use now.
+    pub fn with_chosen(mut self, at: usize) -> Self {
+        self.chosen = Some(at);
+        self
     }
 
     /// The entry at a point. `None` outside.
@@ -230,8 +250,18 @@ impl<T: Clone> Popup<T> {
             if self.current == Some(row) {
                 painter.rounded(x + 6.0, top, w - 12.0, MENU_ROW, 7.0, look.raised);
             }
-            painter.icon(*icon, x + 17.0, middle - 8.0, 16.0, TEXT);
-            painter.text_within(fonts, text, x + 45.0, middle, NORMAL, TEXT, w - 57.0);
+            match self.pictures.get(row).and_then(Option::as_ref) {
+                Some(picture) => {
+                    painter.thumbnail(x + 14.0, middle - 11.0, 22.0, 22.0, 0.0, picture);
+                }
+                None => painter.icon(*icon, x + 17.0, middle - 8.0, 16.0, TEXT),
+            }
+            let mut room = w - 57.0;
+            if self.chosen == Some(row) {
+                painter.icon(Icon::Check, x + w - 30.0, middle - 7.0, 14.0, look.accent);
+                room -= 24.0;
+            }
+            painter.text_within(fonts, text, x + 45.0, middle, NORMAL, TEXT, room);
         }
     }
 }

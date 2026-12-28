@@ -1,0 +1,15 @@
+[package]
+name = "oneros-nested"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nix = { workspace = true, features = ["poll"] }
+oneros-core.workspace = true
+oneros-x11.workspace = true
+x11rb = { workspace = true, features = ["xtest"] }

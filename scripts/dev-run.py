@@ -228,7 +228,7 @@ def run(check=None):
         nested.t_start("headless", 1024, 768)
     else:
         nested.t_start("window", 1280, 800)
-    tail = None
+    tail = helper = None
     try:
         env = dict(nested.session.env)
         # A copy, so that Personalization can change it without touching the original.
@@ -247,6 +247,13 @@ def run(check=None):
         if not check and "GDK_PIXBUF_MODULE_FILE" in os.environ:
             # NixOS: where GTK finds what draws SVG icons.
             env["GDK_PIXBUF_MODULE_FILE"] = os.environ["GDK_PIXBUF_MODULE_FILE"]
+        if not check:
+            # Runs on the host desktop: fills its screen when the settings of the
+            # nested session ask for it, and passes the keys on meanwhile.
+            helper = subprocess.Popen(
+                [str(ROOT / "target/debug/oneros-nested"), f"oneros-nested-{nested.session.id}",
+                 env["DISPLAY"], env["XAUTHORITY"]], stdin=subprocess.DEVNULL,
+                start_new_session=True)
         logs = pathlib.Path(env["XDG_STATE_HOME"], "oneros", "log")
         proc = subprocess.Popen(SESSION[:1] + ["--log-dir", str(logs)] + SESSION[1:],
                                 env=env, stdin=subprocess.DEVNULL)
@@ -269,6 +276,9 @@ def run(check=None):
             except KeyboardInterrupt:
                 pass  # The session got the same Ctrl-C and is stopping.
     finally:
+        if helper:
+            helper.terminate()  # The host gets its keyboard back at once.
+            helper.wait()
         if tail:
             time.sleep(0.2)
             tail.terminate()

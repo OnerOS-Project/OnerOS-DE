@@ -24,6 +24,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `crates/oneros-draw` | Drawing for shell components |
 | `crates/oneros-icons` | Icons of the installed themes, for the shell and applications |
 | `crates/oneros-rescue` | The shortcut that restarts a shell that hangs |
+| `crates/oneros-nested` | Only for development: lets `make run` fill the screen |
 | `crates/oneros-ui` | Colours, keys, timers and controls for shell components |
 | `crates/oneros-agent` | Asks for a password when polkit wants one, X11 only so far |
 | `crates/oneros-files` | File manager, X11 only so far |

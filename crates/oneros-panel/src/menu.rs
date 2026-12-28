@@ -93,6 +93,8 @@ pub enum Action {
     SetVolume,
     SetMuted,
     SetWifi,
+    /// Fill the screen around a nested session, or no longer.
+    SetFilling,
     SetBrightness,
     /// Switch something of the action center, which knows the new state.
     Switch(Toggle),
