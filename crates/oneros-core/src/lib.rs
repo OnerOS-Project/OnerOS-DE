@@ -2,6 +2,7 @@
 //!
 //! Nothing here may depend on Wayland or X11.
 
+pub mod adjust;
 pub mod appearance;
 pub mod battery;
 pub mod bus;
