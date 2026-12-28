@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use oneros_core::appearance::Appearance;
-use oneros_core::desktop::{self, Desktop, Monitor};
+use oneros_core::desktop::{self, Desktop, Monitor, Switch};
 use oneros_core::geometry::{Extents, Rect, Sides, SizeLimits, Strut, place, work_area};
 use oneros_core::settings;
+use oneros_core::snap::{Direction, Place, Zone};
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
@@ -22,8 +23,9 @@ use x11rb::wrapper::ConnectionExt as _;
 use crate::Result;
 use crate::cutout::Cutouts;
 use crate::frame::{self, Around, Decoration, Look, Painter, Part};
-use crate::keys::{Action, Keys};
+use crate::keys::{Action, Keys, Step};
 use crate::launch::Launcher;
+use crate::outline::Outline;
 use crate::popups::{self, Popups};
 use crate::props::{Atoms, Props};
 
@@ -97,9 +99,13 @@ struct Drag {
     /// Zero if unknown.
     button: Button,
     pointer: (i32, i32),
+    /// Where the pointer is now.
+    at: (i32, i32),
     /// Frame geometry at the start.
     start: Rect,
     moving: bool,
+    /// Where the window goes if it is dropped now.
+    target: Option<Place>,
 }
 
 pub struct Wm {
@@ -131,7 +137,12 @@ pub struct Wm {
     drag: Option<Drag>,
     pressed: Option<(Window, Part)>,
     last_click: Option<(Window, Timestamp)>,
-    switching: bool,
+    /// What the switch started with, which says which key is held.
+    switching: Option<Switch>,
+    switch_everywhere: bool,
+    snapping: bool,
+    /// Shows where a dragged window would go.
+    outline: Outline,
 
     focused: Option<Window>,
     stacking: Vec<Window>,
@@ -211,7 +222,8 @@ impl Wm {
         )?;
         conn.map_window(check)?;
 
-        let painter = Painter::new(&conn, root, &appearance(settings.as_deref()))?;
+        let look = appearance(settings.as_deref());
+        let painter = Painter::new(&conn, root, &look)?;
         conn.change_window_attributes(
             root,
             &ChangeWindowAttributesAux::new().cursor(painter.cursor(Part::Nothing)),
@@ -220,6 +232,9 @@ impl Wm {
         keys.grab(&conn, root)?;
         let cutouts = Cutouts::new(&conn, screen)?;
         let mut wm = Self {
+            outline: Outline::new(&conn, root)?,
+            switch_everywhere: look.switch_everywhere,
+            snapping: look.snapping,
             conn,
             root,
             check,
@@ -241,7 +256,7 @@ impl Wm {
             drag: None,
             pressed: None,
             last_click: None,
-            switching: false,
+            switching: None,
             focused: None,
             stacking: Vec::new(),
             written: Written::new(),
@@ -460,8 +475,8 @@ impl Wm {
             geometry.width.into(),
             geometry.height.into(),
         );
-        let restored = props.read32(window, self.atoms._ONEROS_FLOATING, 4)?;
-        let floating = if let [x, y, width, height] = restored[..] {
+        let restored = props.read32(window, self.atoms._ONEROS_FLOATING, 5)?;
+        let floating = if let [x, y, width, height, ..] = restored[..] {
             Rect::new(
                 x.cast_signed(),
                 y.cast_signed(),
@@ -493,6 +508,12 @@ impl Wm {
             fullscreen: states.contains(&self.atoms._NET_WM_STATE_FULLSCREEN),
             minimized,
             parent,
+            // Counted from one; zero means none.
+            snapped: restored
+                .get(4)
+                .and_then(|zone| Zone::ALL.get((*zone as usize).checked_sub(1)?))
+                .copied(),
+            application: props.application(window)?,
             ..desktop::Window::new(
                 window,
                 sane(floating),
@@ -852,7 +873,8 @@ impl Wm {
             Event::MotionNotify(e) => self.pointer_motion(&e)?,
             Event::KeyPress(e) => self.key_press(&e)?,
             Event::KeyRelease(e) => {
-                if self.switching && self.keys.is_alt(e.detail) {
+                let held = |kind| self.keys.holds(kind, e.detail);
+                if self.switching.is_some_and(held) {
                     self.end_switching(true)?;
                 }
             }
@@ -897,6 +919,9 @@ impl Wm {
         };
         if property == self.atoms._NET_WM_NAME || property == AtomEnum::WM_NAME.into() {
             self.clients[index].title = self.props().title(window)?;
+        } else if property == AtomEnum::WM_CLASS.into() {
+            let name = self.props().application(window)?;
+            self.desktop.set_application(window, name);
         } else if property == AtomEnum::WM_NORMAL_HINTS.into() {
             let normal = self.props().normal(window)?;
             self.clients[index].limits = normal.limits;
@@ -951,7 +976,7 @@ impl Wm {
             return Ok(());
         };
         let dragging = self.drag.as_ref().is_some_and(|d| d.window == e.window);
-        if dragging || model.maximized || model.fullscreen {
+        if dragging || model.maximized || model.snapped.is_some() || model.fullscreen {
             return Ok(());
         }
         let extents = client.decoration.extents(self.painter.frames, false);
@@ -992,6 +1017,8 @@ impl Wm {
             let look = appearance(self.settings.as_deref());
             let old = std::mem::replace(&mut self.painter.frames, look.frames);
             self.painter.accent = look.accent();
+            self.switch_everywhere = look.switch_everywhere;
+            self.snapping = look.snapping;
             for client in &mut self.clients {
                 // Drawn again at the next synchronisation.
                 client.look = None;
@@ -1031,6 +1058,10 @@ impl Wm {
             return Ok(());
         }
         if kind == self.atoms._NET_ACTIVE_WINDOW {
+            // A click on the switcher chooses too.
+            if self.switching.is_some() {
+                self.end_switching(false)?;
+            }
             self.desktop.activate(window);
         } else if kind == self.atoms._NET_CLOSE_WINDOW {
             self.close(window)?;
@@ -1104,12 +1135,16 @@ impl Wm {
     }
 
     fn key_press(&mut self, e: &KeyPressEvent) -> Result<()> {
-        if self.switching {
-            if self.keys.is_tab(e.detail) {
-                let forward = !e.state.contains(KeyButMask::SHIFT);
-                self.desktop.cycle(forward);
-            } else if self.keys.is_escape(e.detail) {
-                self.end_switching(false)?;
+        if self.switching.is_some() {
+            let Some(step) = self.keys.step(e.detail) else {
+                return Ok(());
+            };
+            match step {
+                Step::Tab => self.desktop.step(!e.state.contains(KeyButMask::SHIFT)),
+                Step::Left | Step::Right => self.desktop.step(step == Step::Right),
+                Step::Down => self.desktop.switch_to(Switch::Windows),
+                Step::Up => self.desktop.switch_to(Switch::Applications),
+                Step::Accept | Step::Cancel => self.end_switching(step == Step::Accept)?,
             }
             return Ok(());
         }
@@ -1117,7 +1152,8 @@ impl Wm {
             return Ok(());
         };
         match action {
-            Action::Cycle { forward } => return self.start_switching(forward),
+            Action::Switch { kind, forward } => return self.start_switching(kind, forward),
+            Action::Overview => return self.ask_for_overview(),
             Action::Workspace(index) => {
                 self.desktop.switch_workspace(index);
                 return Ok(());
@@ -1130,24 +1166,55 @@ impl Wm {
         let Some(model) = self.desktop.window(window) else {
             return Ok(());
         };
-        let (maximized, fullscreen) = (model.maximized, model.fullscreen);
+        let fullscreen = model.fullscreen;
         match action {
             Action::Close => self.close(window)?,
-            Action::ToggleMaximized => self.set_maximized(window, !maximized),
+            Action::Snap(direction) => self.snap(window, direction),
             Action::ToggleFullscreen => self.set_fullscreen(window, !fullscreen),
-            Action::Minimize => self.desktop.minimize(window),
             Action::SendToWorkspace(index) => self.desktop.send_to_workspace(window, index),
-            Action::Cycle { .. } | Action::Workspace(_) => {}
+            Action::Switch { .. } | Action::Overview | Action::Workspace(_) => {}
         }
         Ok(())
     }
 
-    /// Switch windows until the user lets go of Alt.
-    fn start_switching(&mut self, forward: bool) -> Result<()> {
-        if !self.desktop.cycle(forward) {
+    /// Move a window with an arrow key.
+    fn snap(&mut self, window: Window, direction: Direction) {
+        let Some(model) = self.desktop.window(window) else {
+            return;
+        };
+        let (maximized, fullscreen) = (model.maximized, model.fullscreen);
+        let resizable = self.client(window).is_some_and(|c| c.limits.resizable());
+        match direction {
+            Direction::Down if fullscreen || !resizable => self.desktop.minimize(window),
+            _ if fullscreen || !resizable => {}
+            _ if self.snapping => {
+                self.desktop.snap(window, direction);
+                self.cancel_drag_of(window);
+            }
+            Direction::Down => self.desktop.minimize(window),
+            Direction::Up => self.set_maximized(window, !maximized),
+            Direction::Left | Direction::Right => {}
+        }
+    }
+
+    /// Ask the panel to show all windows. It needs the keyboard, which belongs
+    /// to us as long as the keys of the shortcut are down.
+    fn ask_for_overview(&self) -> Result<()> {
+        self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
+        let kind = self.atoms._ONEROS_OVERVIEW;
+        let message = ClientMessageEvent::new(32, self.root, kind, [0; 5]);
+        self.conn
+            .send_event(false, self.root, EventMask::STRUCTURE_NOTIFY, message)?;
+        Ok(())
+    }
+
+    /// Switch windows until the user lets go of the key held for it.
+    fn start_switching(&mut self, kind: Switch, forward: bool) -> Result<()> {
+        let everywhere = self.switch_everywhere;
+        if !self.desktop.start_switching(kind, everywhere, forward) {
             return Ok(());
         }
-        self.switching = true;
+        self.switching = Some(kind);
         // Not the time of the key press: a second quick Tab grabs the keyboard
         // for its shortcut later than that, and the server would refuse ours.
         let now = x11rb::CURRENT_TIME;
@@ -1155,11 +1222,11 @@ impl Wm {
             .conn
             .grab_keyboard(false, self.root, now, GrabMode::ASYNC, GrabMode::ASYNC)?
             .reply()?;
-        // Alt may have been released before the grab, and we would never know.
+        // The key may have been released before the grab, and we would never know.
         let keymap = self.conn.query_keymap()?.reply()?.keys;
         let held = (0..=u8::MAX)
             .filter(|&code| keymap[usize::from(code / 8)] & (1 << (code % 8)) != 0)
-            .any(|code| self.keys.is_alt(code));
+            .any(|code| self.keys.holds(kind, code));
         if grab.status != GrabStatus::SUCCESS || !held {
             self.end_switching(true)?;
         }
@@ -1167,8 +1234,8 @@ impl Wm {
     }
 
     fn end_switching(&mut self, accept: bool) -> Result<()> {
-        self.switching = false;
-        self.desktop.end_cycle(accept);
+        self.switching = None;
+        self.desktop.end_switching(accept);
         self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
         Ok(())
     }
@@ -1258,6 +1325,7 @@ impl Wm {
             if drag.button == 0 || drag.button == e.detail {
                 // The server may have left out the last movements.
                 self.drag_to((e.root_x.into(), e.root_y.into()));
+                self.drop_window((e.root_x.into(), e.root_y.into()));
                 self.end_drag()?;
             }
             return Ok(());
@@ -1301,8 +1369,10 @@ impl Wm {
                 kind,
                 button,
                 pointer: at,
+                at,
                 start,
                 moving: false,
+                target: None,
             });
         }
     }
@@ -1397,6 +1467,7 @@ impl Wm {
     /// Move or resize the window that is being dragged.
     fn drag_to(&mut self, pointer: (i32, i32)) {
         let Some(drag) = &mut self.drag else { return };
+        drag.at = pointer;
         let delta = (
             pointer.0.saturating_sub(drag.pointer.0),
             pointer.1.saturating_sub(drag.pointer.1),
@@ -1411,15 +1482,24 @@ impl Wm {
         if !drag.moving {
             drag.moving = true;
             self.last_click = None;
-            if model.maximized {
+            if matches!(drag.kind, DragKind::Resize(_)) {
+                self.desktop.move_to(window, Place::Free);
+            } else if model.maximized || model.snapped.is_some() {
                 // Dragging restores the size, with the pointer still on the title.
                 let share = f64::from(drag.pointer.0 - drag.start.x) / f64::from(drag.start.width);
                 let floating = model.floating;
                 drag.start.x = drag.pointer.0 - (share * f64::from(floating.width)) as i32;
                 drag.start.width = floating.width;
                 drag.start.height = floating.height;
-                self.desktop.set_maximized(window, false);
+                self.desktop.move_to(window, Place::Free);
             }
+        }
+        let resizable = |c: &Client| c.window == window && c.limits.resizable();
+        let moves = matches!(drag.kind, DragKind::Move);
+        drag.target = None;
+        if moves && self.snapping && self.clients.iter().any(resizable) {
+            let monitor = self.desktop.monitor(Rect::new(pointer.0, pointer.1, 1, 1));
+            drag.target = Place::at(pointer, monitor.area, monitor.work);
         }
         let rect = match drag.kind {
             DragKind::Move => {
@@ -1449,6 +1529,45 @@ impl Wm {
         self.desktop.set_floating(window, sane(rect));
     }
 
+    /// Let the dragged window take the place that was shown.
+    fn drop_window(&mut self, pointer: (i32, i32)) {
+        let Some(Drag {
+            window,
+            start,
+            target: Some(place),
+            ..
+        }) = self.drag
+        else {
+            return;
+        };
+        let monitor = self.desktop.monitor(Rect::new(pointer.0, pointer.1, 1, 1));
+        // From there it returns to where it was, unless that is another monitor.
+        let floating = if self.desktop.monitor(start) == monitor {
+            start
+        } else {
+            let work = monitor.work;
+            Rect::new(work.x, work.y, start.width, start.height).fit_into(work)
+        };
+        self.desktop.set_floating(window, sane(floating));
+        self.desktop.move_to(window, place);
+    }
+
+    /// Show where the dragged window would go.
+    fn sync_outline(&mut self) -> Result<()> {
+        let target = self.drag.as_ref().and_then(|drag| {
+            let at = Rect::new(drag.at.0, drag.at.1, 1, 1);
+            let work = self.desktop.monitor(at).work;
+            match drag.target? {
+                Place::Zone(zone) => Some(zone.area(work)),
+                Place::Maximized => Some(work),
+                _ => None,
+            }
+        });
+        // What it covered shows at the corners again.
+        self.moved |= self.outline.show(&self.conn, target, self.painter.accent)?;
+        Ok(())
+    }
+
     fn write_extents(&self, window: Window, extents: Extents) -> Result<()> {
         let values = [extents.left, extents.right, extents.top, extents.bottom];
         self.props().write32(
@@ -1465,6 +1584,7 @@ impl Wm {
             self.sync_client(index)?;
         }
         self.sync_stacking()?;
+        self.sync_outline()?;
         // Hide only after the windows below have been shown, to avoid flicker.
         for client in &mut self.clients {
             let highlighted = self.desktop.highlighted() == Some(client.window);
@@ -1646,7 +1766,9 @@ impl Wm {
         if self.drag.is_none() {
             // For the next window manager, should this one crash.
             let r = model.floating;
-            let values = [r.x, r.y, r.width, r.height].map(i32::cast_unsigned);
+            let is = |zone: &Zone| Some(*zone) == model.snapped;
+            let zone = Zone::ALL.iter().position(is).map_or(0, |at| at as i32 + 1);
+            let values = [r.x, r.y, r.width, r.height, zone].map(i32::cast_unsigned);
             publish(
                 &props,
                 written,
@@ -1747,6 +1869,13 @@ impl Wm {
         let clients = self.clients.iter().map(|c| c.window).collect();
         let active = self.desktop.active().unwrap_or(x11rb::NONE);
         let workspace = self.desktop.workspace() as u32;
+        // For the panel, which shows it: the kind, the position, the windows.
+        let switcher = self.desktop.switching().map(|switching| {
+            let windows = u32::from(switching.kind == Switch::Windows);
+            let mut values = vec![windows, switching.index as u32];
+            values.extend(&switching.candidates);
+            values
+        });
         let props = Props {
             conn: &self.conn,
             atoms: &self.atoms,
@@ -1767,6 +1896,11 @@ impl Wm {
                 self.atoms._NET_CURRENT_DESKTOP,
                 AtomEnum::CARDINAL,
                 vec![workspace],
+            ),
+            (
+                self.atoms._ONEROS_SWITCHER,
+                AtomEnum::CARDINAL,
+                switcher.unwrap_or_default(),
             ),
         ] {
             publish(&props, &mut self.written, self.root, property, kind, values)?;

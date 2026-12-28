@@ -1,0 +1,191 @@
+//! The switcher and the overview of windows.
+
+use std::time::Instant;
+
+use oneros_x11::{Area, Result, read32, upload};
+use x11rb::protocol::xproto::*;
+
+use super::{Content, FROM_PAGER, Popup, Shell, whole};
+use crate::dock;
+use crate::overview::Overview;
+use crate::switcher::{self, Switcher};
+use crate::windows::Shown;
+
+/// A quick Alt+Tab ends before anything has to be drawn.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(120);
+
+impl Shell {
+    /// What is known about these windows. Those that are gone are left out.
+    fn shown(&self, windows: &[Window]) -> Result<Vec<Shown>> {
+        let items = dock::items(&self.apps.list, &[], &self.tasks);
+        let mut shown = Vec::new();
+        for window in windows {
+            let is_it = |task: &dock::Task| task.window == *window;
+            let Some(task) = self.tasks.iter().find(|task| is_it(task)) else {
+                continue;
+            };
+            let Some(item) = items.iter().find(|item| item.tasks.iter().any(is_it)) else {
+                continue;
+            };
+            let name = match item.app {
+                Some(app) => self.apps.list[app].entry.name.clone(),
+                None => task.class.clone(),
+            };
+            let beside = |other: &&dock::Task| other.workspace == task.workspace;
+            shown.push(Shown {
+                window: *window,
+                title: self.title(*window)?,
+                application: name,
+                icon: item.icon,
+                letter: item.letter,
+                workspace: task.workspace,
+                count: item.tasks.iter().filter(beside).count(),
+                place: self.place_of(*window)?,
+                picture: self.pictures.get(window).cloned(),
+            });
+        }
+        Ok(shown)
+    }
+
+    /// Where a window is, as shares of the screen. Hidden ones have a place too.
+    fn place_of(&self, window: Window) -> Result<[f32; 4]> {
+        let geometry = self.conn.get_geometry(window)?;
+        let at = self.conn.translate_coordinates(window, self.root, 0, 0)?;
+        let (Ok(geometry), Ok(at)) = (geometry.reply(), at.reply()) else {
+            return Ok([0.0; 4]);
+        };
+        let (width, height) = (self.screen.0 as f32, self.screen.1 as f32);
+        Ok([
+            f32::from(at.dst_x) / width,
+            f32::from(at.dst_y) / height,
+            f32::from(geometry.width) / width,
+            f32::from(geometry.height) / height,
+        ])
+    }
+
+    /// The window manager began, changed or ended a switch.
+    pub(super) fn read_switcher(&mut self) -> Result<()> {
+        let values = read32(&self.conn, self.root, self.atoms._ONEROS_SWITCHER)?;
+        let [of_one, index, windows @ ..] = &values[..] else {
+            self.deadlines.switcher = None;
+            if let Some((window, _)) = self.switcher.take() {
+                self.conn.destroy_window(window)?;
+            }
+            return Ok(());
+        };
+        let (of_one, index) = (*of_one != 0, *index as usize);
+        match &mut self.switcher {
+            Some((window, view)) if view.has(of_one, windows) => {
+                view.select(index);
+                view.draw(&mut self.fonts, &self.look);
+                let picture = view.picture();
+                upload(&self.conn, *window, self.gc, picture, whole(picture))
+            }
+            Some(_) => self.show_switcher(),
+            None => {
+                let soon = Instant::now() + PATIENCE;
+                self.deadlines.switcher.get_or_insert(soon);
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn show_switcher(&mut self) -> Result<()> {
+        let values = read32(&self.conn, self.root, self.atoms._ONEROS_SWITCHER)?;
+        let old = self.switcher.take();
+        self.hide_previews()?;
+        if let [of_one, index, windows @ ..] = &values[..] {
+            let room = self.screen.0 as f32 / self.scale;
+            let shown = self.shown(windows)?;
+            let view = Switcher::new(self.scale, room, *of_one != 0, shown, *index as usize);
+            if let Some(mut view) = view {
+                let area = self.middle(view.picture());
+                let backdrop = self.behind(area)?;
+                view.prepare(&self.look, backdrop.as_ref());
+                view.draw(&mut self.fonts, &self.look);
+                let events = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
+                let radius = switcher::RADIUS;
+                let window = self.show_window(events, area, view.picture(), radius)?;
+                self.switcher = Some((window, view));
+            }
+        }
+        // Only now, so that nothing flashes in between.
+        if let Some((window, _)) = old {
+            self.conn.destroy_window(window)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_switcher(&self, window: Window) -> bool {
+        self.switcher
+            .as_ref()
+            .is_some_and(|(own, _)| *own == window)
+    }
+
+    pub(super) fn switcher_click(&self, e: &ButtonPressEvent) -> Result<()> {
+        match &self.switcher {
+            Some((_, view)) if e.detail == 1 => match view.click(e.event_x, e.event_y) {
+                Some(window) => self.bring(window, e.time),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Bring a window to the front, wherever it is.
+    pub(super) fn bring(&self, window: Window, time: Timestamp) -> Result<()> {
+        let data = [FROM_PAGER, time, 0, 0, 0];
+        self.ask(window, self.atoms._NET_ACTIVE_WINDOW, data)
+    }
+
+    /// All windows, the one used last first.
+    fn all_shown(&self) -> Result<Vec<Shown>> {
+        let order = self.atoms._NET_CLIENT_LIST_STACKING;
+        let mut windows = read32(&self.conn, self.root, order)?;
+        windows.reverse();
+        self.shown(&windows)
+    }
+
+    pub(super) fn open_overview(&mut self) -> Result<()> {
+        // The last chance for a new picture: the overview covers everything.
+        if self.popup.is_none() {
+            self.hide_previews()?;
+            self.take_picture()?;
+        }
+        self.close_menu()?;
+        let top = self.view.size().1;
+        let area = Area {
+            x: 0,
+            y: top as i32,
+            width: self.screen.0,
+            height: self.screen.1.saturating_sub(top),
+        };
+        let size = (
+            area.width as f32 / self.scale,
+            area.height as f32 / self.scale,
+        );
+        let windows = self.all_shown()?;
+        let spaces = self.view.workspaces();
+        let (count, current) = (spaces.count, spaces.current);
+        match Overview::new(self.scale, size, windows, count, current) {
+            Some(view) => self.open_popup(Content::Overview(view), area),
+            None => Ok(()),
+        }
+    }
+
+    /// Windows came or went while the overview is open.
+    pub(super) fn update_overview(&mut self) -> Result<()> {
+        if !matches!(&self.popup, Some(p) if matches!(p.menu, Content::Overview(_))) {
+            return Ok(());
+        }
+        let windows = self.all_shown()?;
+        if let Some(Popup {
+            menu: Content::Overview(view),
+            ..
+        }) = &mut self.popup
+        {
+            view.update(windows);
+        }
+        self.show_menu()
+    }
+}

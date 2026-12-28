@@ -38,6 +38,10 @@ pub enum Action {
     ToggleDocked(usize),
     /// Close every window of the application that this window belongs to.
     CloseAll(u32),
+    /// For the overview of windows.
+    ShowWindow(u32),
+    CloseWindow(u32),
+    GoToWorkspace(u32),
     /// Take over what was chosen in Personalization.
     ApplyLook,
     LogOut,

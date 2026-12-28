@@ -5,8 +5,11 @@ use std::rc::Rc;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
-use crate::capture::SIZE;
 use crate::look::{Look, SOFT, TEXT};
+use crate::windows;
+
+/// Largest size of a picture.
+const SIZE: (f32, f32) = (200.0, 125.0);
 
 const PADDING: f32 = 8.0;
 const INNER: f32 = 6.0;
@@ -133,8 +136,7 @@ impl Previews {
             let top = y + INNER + TITLE;
             let (center, half) = (left + SIZE.0 / 2.0, top + SIZE.1 / 2.0);
             if let Some(picture) = &preview.picture {
-                let width = (picture.width() as f32 / self.scale).min(SIZE.0);
-                let height = (picture.height() as f32 / self.scale).min(SIZE.1);
+                let (width, height) = windows::fit(picture, SIZE);
                 let (x, y) = (center - width / 2.0, half - height / 2.0);
                 painter.thumbnail(x, y, width, height, 4.0, picture);
                 let line = if preview.active {

@@ -4,6 +4,7 @@
 //! match what it reports. `I` is the backend's window identifier.
 
 use crate::geometry::Rect;
+use crate::snap::{Direction, Place, Zone};
 
 /// Dialogs of dialogs deeper than this are treated as if they had no parent.
 /// Also protects against applications that declare a cycle.
@@ -22,9 +23,13 @@ pub struct Window<I> {
     /// Frame position and size when neither maximized nor fullscreen.
     pub floating: Rect,
     pub maximized: bool,
+    /// The half or quarter of the monitor that the window fills.
+    pub snapped: Option<Zone>,
     pub fullscreen: bool,
     pub minimized: bool,
     pub workspace: usize,
+    /// Windows with the same name belong to one application. May be empty.
+    pub application: String,
     /// The window this one is a dialog of.
     pub parent: Option<I>,
 }
@@ -35,19 +40,42 @@ impl<I> Window<I> {
             id,
             floating,
             maximized: false,
+            snapped: None,
             fullscreen: false,
             minimized: false,
             workspace,
+            application: String::new(),
             parent: None,
         }
     }
+
+    /// Whether both belong to one application.
+    fn is_with(&self, other: &Self) -> bool
+    where
+        I: Eq,
+    {
+        let named = !self.application.is_empty();
+        self.id == other.id || (named && self.application == other.application)
+    }
+}
+
+/// What a window switch goes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// One window for each application.
+    Applications,
+    /// The windows of one application.
+    Windows,
 }
 
 /// An unfinished window switch, while the user still holds the modifier key.
-#[derive(Debug)]
-struct Cycle<I> {
-    candidates: Vec<I>,
-    index: usize,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switching<I> {
+    pub kind: Switch,
+    /// Whether windows of all workspaces take part.
+    everywhere: bool,
+    pub candidates: Vec<I>,
+    pub index: usize,
 }
 
 #[derive(Debug)]
@@ -58,7 +86,7 @@ pub struct Desktop<I> {
     workspaces: usize,
     workspace: usize,
     active: Option<I>,
-    cycle: Option<Cycle<I>>,
+    switching: Option<Switching<I>>,
 }
 
 impl<I: Copy + Eq> Desktop<I> {
@@ -69,7 +97,7 @@ impl<I: Copy + Eq> Desktop<I> {
             workspaces: workspaces.max(1),
             workspace: 0,
             active: None,
-            cycle: None,
+            switching: None,
         }
     }
 
@@ -87,8 +115,8 @@ impl<I: Copy + Eq> Desktop<I> {
 
     /// The window to show as active: during a switch, the current candidate.
     pub fn highlighted(&self) -> Option<I> {
-        match &self.cycle {
-            Some(cycle) => cycle.candidates.get(cycle.index).copied(),
+        match &self.switching {
+            Some(switching) => switching.candidates.get(switching.index).copied(),
             None => self.active,
         }
     }
@@ -160,6 +188,8 @@ impl<I: Copy + Eq> Desktop<I> {
             self.monitor(window.floating).area
         } else if window.maximized {
             self.monitor(window.floating).work
+        } else if let Some(zone) = window.snapped {
+            zone.area(self.monitor(window.floating).work)
         } else {
             window.floating
         })
@@ -167,7 +197,7 @@ impl<I: Copy + Eq> Desktop<I> {
 
     /// All windows, bottom to top. Dialogs stay above their parents.
     pub fn stacking(&self) -> Vec<I> {
-        let preview = self.cycle.as_ref().and_then(|_| self.highlighted());
+        let preview = self.switching.as_ref().and_then(|_| self.highlighted());
         let recency = |id: I| {
             if preview == Some(id) {
                 return self.windows.len();
@@ -216,9 +246,10 @@ impl<I: Copy + Eq> Desktop<I> {
         // Closing a dialog returns to its parent rather than to the last window.
         let parent = self.window(id).and_then(|w| w.parent);
         self.windows.retain(|w| w.id != id);
-        if let Some(cycle) = &mut self.cycle {
-            cycle.candidates.retain(|&c| c != id);
-            cycle.index = cycle.index.min(cycle.candidates.len().saturating_sub(1));
+        if let Some(switching) = &mut self.switching {
+            switching.candidates.retain(|&c| c != id);
+            let last = switching.candidates.len().saturating_sub(1);
+            switching.index = switching.index.min(last);
         }
         if self.active == Some(id) {
             self.active = parent.filter(|&p| self.visible(p));
@@ -272,6 +303,41 @@ impl<I: Copy + Eq> Desktop<I> {
     pub fn set_maximized(&mut self, id: I, maximized: bool) {
         if let Some(window) = self.window_mut(id) {
             window.maximized = maximized;
+            window.snapped = None;
+        }
+    }
+
+    pub fn set_application(&mut self, id: I, name: String) {
+        if let Some(window) = self.window_mut(id) {
+            window.application = name;
+        }
+    }
+
+    /// Where a window is, for [`Self::move_to`].
+    fn place(window: &Window<I>) -> Place {
+        match window.snapped {
+            _ if window.maximized => Place::Maximized,
+            Some(zone) => Place::Zone(zone),
+            None => Place::Free,
+        }
+    }
+
+    /// Move a window with an arrow key: to a half or quarter of the monitor,
+    /// over all of it, back, or out of sight.
+    pub fn snap(&mut self, id: I, direction: Direction) {
+        if let Some(window) = self.window(id) {
+            let place = Self::place(window).toward(direction);
+            self.move_to(id, place);
+        }
+    }
+
+    pub fn move_to(&mut self, id: I, place: Place) {
+        if place == Place::Minimized {
+            return self.minimize(id);
+        }
+        self.set_maximized(id, place == Place::Maximized);
+        if let (Place::Zone(zone), Some(window)) = (place, self.window_mut(id)) {
+            window.snapped = Some(zone);
         }
     }
 
@@ -331,41 +397,105 @@ impl<I: Copy + Eq> Desktop<I> {
         }
     }
 
-    /// Start or continue switching windows on this workspace, most recently used
-    /// first. Minimized windows take part. Returns false if there is no choice.
-    pub fn cycle(&mut self, forward: bool) -> bool {
-        if self.cycle.is_none() {
-            let candidates: Vec<_> = self
-                .windows
-                .iter()
-                .rev()
-                .filter(|w| w.workspace == self.workspace)
-                .map(|w| w.id)
-                .collect();
-            // With nothing active, the first step should reach the first window.
-            let index = candidates
-                .iter()
-                .position(|&c| Some(c) == self.active)
-                .unwrap_or(candidates.len().saturating_sub(1));
-            self.cycle = Some(Cycle { candidates, index });
+    /// The windows of one kind of switch, most recently used first. Minimized
+    /// windows take part. `of` is a window of the application in question.
+    fn candidates(&self, kind: Switch, everywhere: bool, of: Option<I>) -> Vec<I> {
+        let here = |w: &&Window<I>| everywhere || w.workspace == self.workspace;
+        let windows: Vec<_> = self.windows.iter().rev().filter(here).collect();
+        match kind {
+            Switch::Windows => {
+                let Some(of) = of
+                    .and_then(|id| self.window(id))
+                    .or(windows.first().copied())
+                else {
+                    return Vec::new();
+                };
+                let same = windows.into_iter().filter(|w| w.is_with(of));
+                same.map(|w| w.id).collect()
+            }
+            Switch::Applications => {
+                let mut fronts: Vec<&Window<I>> = Vec::new();
+                for window in windows {
+                    let known = fronts.iter_mut().find(|front| front.is_with(window));
+                    match known {
+                        // One that can be seen represents its application better.
+                        Some(front) if front.minimized && !window.minimized => *front = window,
+                        Some(_) => {}
+                        None => fronts.push(window),
+                    }
+                }
+                fronts.into_iter().map(|w| w.id).collect()
+            }
         }
-        let Some(cycle) = &mut self.cycle else {
-            return false;
+    }
+
+    /// Start switching. Returns false if there is no choice.
+    pub fn start_switching(&mut self, kind: Switch, everywhere: bool, forward: bool) -> bool {
+        let candidates = self.candidates(kind, everywhere, self.active);
+        let active = self.active.and_then(|id| self.window(id));
+        let is_active = |id: &I| {
+            let window = self.window(*id);
+            match kind {
+                Switch::Windows => Some(*id) == self.active,
+                Switch::Applications => {
+                    window.is_some_and(|w| active.is_some_and(|active| active.is_with(w)))
+                }
+            }
         };
-        let count = cycle.candidates.len();
-        if count == 0 {
-            self.cycle = None;
+        // With nothing active, the first step should reach the first window.
+        let last = candidates.len().saturating_sub(1);
+        let index = candidates.iter().position(is_active).unwrap_or(last);
+        if candidates.is_empty() {
             return false;
         }
-        let step = if forward { 1 } else { count - 1 };
-        cycle.index = (cycle.index + step) % count;
+        self.switching = Some(Switching {
+            kind,
+            everywhere,
+            candidates,
+            index,
+        });
+        self.step(forward);
         true
     }
 
+    pub fn switching(&self) -> Option<&Switching<I>> {
+        self.switching.as_ref()
+    }
+
+    /// Go to the next or previous candidate.
+    pub fn step(&mut self, forward: bool) {
+        if let Some(switching) = &mut self.switching {
+            let count = switching.candidates.len().max(1);
+            let step = if forward { 1 } else { count - 1 };
+            switching.index = (switching.index + step) % count;
+        }
+    }
+
+    /// Go from an application to its windows, or back.
+    pub fn switch_to(&mut self, kind: Switch) {
+        let Some(old) = self.switching.as_ref().filter(|s| s.kind != kind) else {
+            return;
+        };
+        let (everywhere, chosen) = (old.everywhere, self.highlighted());
+        let candidates = self.candidates(kind, everywhere, chosen);
+        let chosen = chosen.and_then(|id| self.window(id));
+        let belongs = |id: &I| {
+            let window = self.window(*id);
+            window.is_some_and(|w| chosen.is_some_and(|chosen| chosen.is_with(w)))
+        };
+        let index = candidates.iter().position(belongs).unwrap_or(0);
+        self.switching = Some(Switching {
+            kind,
+            everywhere,
+            candidates,
+            index,
+        });
+    }
+
     /// Finish switching: go to the candidate, or stay with the active window.
-    pub fn end_cycle(&mut self, accept: bool) {
+    pub fn end_switching(&mut self, accept: bool) {
         let candidate = self.highlighted();
-        if self.cycle.take().is_some()
+        if self.switching.take().is_some()
             && accept
             && let Some(id) = candidate
         {
@@ -513,22 +643,30 @@ mod tests {
         assert_eq!(d.window(2).map(|w| w.workspace), Some(2));
     }
 
+    /// Every window is an application of its own, unless named.
+    fn switch(d: &mut Desktop<u32>, kind: Switch, steps: usize) -> Option<u32> {
+        assert!(d.start_switching(kind, false, true));
+        (1..steps).for_each(|_| d.step(true));
+        let chosen = d.highlighted();
+        d.end_switching(true);
+        chosen
+    }
+
     #[test]
     fn switching_previews_without_changing_the_order() {
         let mut d = desktop(3);
-        assert!(d.cycle(true));
+        assert!(d.start_switching(Switch::Applications, false, true));
         assert_eq!((d.highlighted(), d.active()), (Some(2), Some(3)));
         assert_eq!(d.stacking(), [1, 3, 2]);
-        d.cycle(true);
+        d.step(true);
         assert_eq!(d.highlighted(), Some(1));
-        d.cycle(true);
-        d.cycle(false);
-        d.end_cycle(false);
+        d.step(true);
+        d.step(false);
+        d.end_switching(false);
         assert_eq!((d.active(), d.stacking()), (Some(3), vec![1, 2, 3]));
         // Two quick switches return to where the user started.
         for expected in [2, 3] {
-            d.cycle(true);
-            d.end_cycle(true);
+            assert_eq!(switch(&mut d, Switch::Applications, 1), Some(expected));
             assert_eq!(d.active(), Some(expected));
         }
     }
@@ -537,21 +675,80 @@ mod tests {
     fn switching_reaches_minimized_windows_and_survives_closing() {
         let mut d = desktop(2);
         d.minimize(1);
-        d.cycle(true);
-        d.end_cycle(true);
-        assert_eq!(d.active(), Some(1));
-        d.cycle(true);
+        assert_eq!(switch(&mut d, Switch::Applications, 1), Some(1));
+        d.start_switching(Switch::Applications, false, true);
         d.remove(2);
-        d.end_cycle(true);
+        d.end_switching(true);
         assert_eq!(d.active(), Some(1));
         d.minimize(1);
-        d.cycle(true);
-        d.end_cycle(true);
+        switch(&mut d, Switch::Applications, 1);
         assert!(d.visible(1));
+        d.start_switching(Switch::Windows, false, true);
         d.remove(1);
-        assert!(!d.cycle(true));
-        d.end_cycle(true);
+        d.step(true);
+        d.switch_to(Switch::Applications);
+        d.end_switching(true);
+        assert!(!d.start_switching(Switch::Applications, false, true));
+        assert!(!d.start_switching(Switch::Windows, false, true));
         assert_eq!(d.active(), None);
+    }
+
+    #[test]
+    fn applications_and_their_windows_are_switched_apart() {
+        let mut d = desktop(5);
+        for (id, name) in [(1, "web"), (2, "files"), (3, "web"), (4, "files")] {
+            d.set_application(id, name.to_owned());
+        }
+        // Used last to first: 5 without a name, 4 files, 3 web, 2 files, 1 web.
+        d.start_switching(Switch::Applications, false, true);
+        let candidates = |d: &Desktop<u32>| d.switching().unwrap().candidates.clone();
+        assert_eq!(candidates(&d), [5, 4, 3]);
+        d.step(true);
+        d.switch_to(Switch::Windows);
+        assert_eq!((candidates(&d), d.highlighted()), (vec![3, 1], Some(3)));
+        d.switch_to(Switch::Applications);
+        assert_eq!(d.highlighted(), Some(3));
+        d.switch_to(Switch::Windows);
+        d.step(true);
+        d.end_switching(true);
+        assert_eq!(d.active(), Some(1));
+        // Now the other window of the same application.
+        assert_eq!(switch(&mut d, Switch::Windows, 1), Some(3));
+        assert_eq!(switch(&mut d, Switch::Windows, 2), Some(3));
+        // A window that can be seen comes before one that cannot.
+        d.minimize(4);
+        d.start_switching(Switch::Applications, false, true);
+        assert_eq!(candidates(&d), [3, 5, 2]);
+    }
+
+    #[test]
+    fn switching_stays_on_the_workspace_unless_told_otherwise() {
+        let mut d = desktop(3);
+        d.send_to_workspace(2, 1);
+        d.start_switching(Switch::Applications, false, true);
+        assert_eq!(d.switching().map(|s| s.candidates.len()), Some(2));
+        d.end_switching(false);
+        d.start_switching(Switch::Applications, true, true);
+        assert_eq!(d.highlighted(), Some(2));
+        d.end_switching(true);
+        assert_eq!((d.workspace(), d.active()), (1, Some(2)));
+    }
+
+    #[test]
+    fn snapped_windows_fill_their_part_and_come_back() {
+        let mut d = desktop(1);
+        d.snap(1, Direction::Left);
+        let half = d.geometry(1).unwrap();
+        assert!(half.x > WORK.x && half.right() < WORK.width / 2);
+        assert_eq!(half, Zone::Left.area(WORK));
+        d.snap(1, Direction::Up);
+        assert_eq!(d.window(1).unwrap().snapped, Some(Zone::TopLeft));
+        d.snap(1, Direction::Up);
+        assert_eq!(d.geometry(1), Some(WORK));
+        d.snap(1, Direction::Down);
+        assert_eq!(d.geometry(1), Some(FLOATING));
+        d.snap(1, Direction::Down);
+        assert!(!d.visible(1));
     }
 
     #[test]

@@ -22,10 +22,13 @@ const BORDER: i16 = 2;
 
 const TAB: u32 = 0xff09;
 const ESCAPE: u32 = 0xff1b;
+const LEFT_KEY: u32 = 0xff51;
+const RIGHT_KEY: u32 = 0xff53;
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 const F4: u32 = 0xffc1;
 const SHIFT: u32 = 0xffe1;
+const CONTROL: u32 = 0xffe3;
 const ALT: u32 = 0xffe9;
 const SUPER: u32 = 0xffeb;
 
@@ -366,7 +369,7 @@ fn the_pointer_moves_and_resizes() {
     s.drag(LEFT, (x + 40, y - 12), (100, -80));
     s.wait((x + 100, y - 80, 400, 300), || s.geometry(w));
     // The title bar cannot leave the screen.
-    s.drag(LEFT, (x + 140, y - 92), (0, -190));
+    s.drag(LEFT, (x + 140, y - 92), (0, 97 - y));
     s.wait((x + 100, TITLE, 400, 300), || s.geometry(w));
 
     let (x, y, ..) = s.geometry(w);
@@ -490,6 +493,130 @@ fn alt_tab_follows_recent_use() {
 
     s.tap(&[ALT, SHIFT, TAB]);
     s.wait_active(one);
+}
+
+#[test]
+fn switching_goes_through_applications_and_their_windows() {
+    let s = Session::new();
+    let open = |class: &str| {
+        let window = s.create(200, 100);
+        let class = format!("{class}\0{class}\0");
+        let (property, kind) = (AtomEnum::WM_CLASS, AtomEnum::STRING);
+        s.conn
+            .change_property8(PropMode::REPLACE, window, property, kind, class.as_bytes())
+            .unwrap();
+        s.map(window);
+        s.wait_active(window);
+        window
+    };
+    let (web, files, web2, files2) = (open("Web"), open("Files"), open("Web"), open("Files"));
+    let switcher = || s.get(s.root, "_ONEROS_SWITCHER");
+    // Applications, with the most recent window of each.
+    s.key(ALT, true);
+    s.tap(&[TAB]);
+    s.wait(vec![0, 1, files2, web2], switcher);
+    // The windows of the chosen one.
+    s.tap(&[DOWN]);
+    s.wait(vec![1, 0, web2, web], switcher);
+    s.tap(&[RIGHT_KEY]);
+    s.wait(vec![1, 1, web2, web], switcher);
+    s.key(ALT, false);
+    s.wait_active(web);
+    s.wait(Vec::new(), switcher);
+    // Super+Tab stays within the application.
+    s.tap(&[SUPER, TAB]);
+    s.wait_active(web2);
+    s.tap(&[ALT, TAB]);
+    s.wait_active(files2);
+    s.tap(&[SUPER, TAB]);
+    s.wait_active(files);
+    // A click in the switcher ends it at once.
+    s.key(ALT, true);
+    s.tap(&[TAB]);
+    s.wait(vec![0, 1, files, web2], switcher);
+    s.message(web2, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0]);
+    s.wait_active(web2);
+    s.wait(Vec::new(), switcher);
+    s.key(ALT, false);
+    s.wait_active(web2);
+}
+
+#[test]
+fn the_overview_is_left_to_the_panel() {
+    let s = Session::new();
+    s.open(200, 100);
+    let events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+    s.conn.change_window_attributes(s.root, &events).unwrap();
+    for shortcut in [[CONTROL, ALT, TAB], [ALT, SUPER, TAB]] {
+        shortcut.iter().for_each(|key| s.key(*key, true));
+        let overview = s.atom("_ONEROS_OVERVIEW");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(x11rb::protocol::Event::ClientMessage(e)) = s.conn.poll_for_event().unwrap()
+                && e.type_ == overview
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no request");
+            sleep(Duration::from_millis(5));
+        }
+        // The keyboard is free for the panel although the keys are still down.
+        let (free, now) = (GrabMode::ASYNC, x11rb::CURRENT_TIME);
+        let grab = s.conn.grab_keyboard(false, s.root, now, free, free);
+        let status = grab.unwrap().reply().unwrap().status;
+        assert_eq!(status, GrabStatus::SUCCESS);
+        s.conn.ungrab_keyboard(now).unwrap();
+        shortcut.iter().rev().for_each(|key| s.key(*key, false));
+    }
+}
+
+#[test]
+fn windows_snap_to_parts_of_the_screen() {
+    let mut s = Session::new();
+    let w = s.open(400, 300);
+    let floating = s.geometry(w);
+    // Half of 1024 pixels without three gaps of 8, less the frame.
+    let left = (8 + BORDER, 8 + TITLE, 500 - 4, 752 - 34);
+    s.tap(&[SUPER, LEFT_KEY]);
+    s.wait(left, || s.geometry(w));
+    // A request for another size waits, and a crash changes nothing.
+    let aux = ConfigureWindowAux::new().width(100);
+    s.conn.configure_window(w, &aux).unwrap();
+    s.restart_wm();
+    s.wait_active(w);
+    s.wait(left, || s.geometry(w));
+    s.tap(&[SUPER, UP]);
+    s.wait((left.0, left.1, left.2, 372 - 34), || s.geometry(w));
+    s.tap(&[SUPER, UP]);
+    s.wait((0, TITLE, 1024, 736), || s.geometry(w));
+    s.tap(&[SUPER, DOWN]);
+    s.wait(floating, || s.geometry(w));
+
+    // Dropped at the right edge, and taken away from there.
+    let title = |at: Geometry| (at.0 + 50, at.1 - TITLE / 2);
+    let from = title(s.geometry(w));
+    s.drag(LEFT, from, (1023 - from.0, 0));
+    let right = (516 + BORDER, left.1, left.2, left.3);
+    s.wait(right, || s.geometry(w));
+    let from = title(s.geometry(w));
+    s.drag(LEFT, from, (-200, 100));
+    let size = |g: Geometry| (g.2, g.3);
+    s.wait(size(floating), || size(s.geometry(w)));
+
+    // Turned off, windows can be dropped anywhere.
+    let file = std::env::temp_dir().join(format!("oneros-wm-snap-{}", std::process::id()));
+    std::fs::write(&file, "snapping = off\n").unwrap();
+    s.wm.0.kill().unwrap();
+    s.wm.0.wait().unwrap();
+    s.wm = start_wm_with(&s.display, &["--appearance", file.to_str().unwrap()]);
+    s.wait_active(w);
+    let before = s.geometry(w);
+    s.tap(&[SUPER, LEFT_KEY]);
+    let from = title(before);
+    s.drag(LEFT, from, (1023 - from.0, 0));
+    s.wait(before.0 + 1023 - from.0, || s.geometry(w).0);
+    assert_eq!(size(s.geometry(w)), size(floating));
+    std::fs::remove_file(file).unwrap();
 }
 
 #[test]

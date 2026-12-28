@@ -1,6 +1,7 @@
 //! The panel, dock and start menu as X11 windows.
 
 mod desktop;
+mod windows;
 
 use std::collections::HashMap;
 use std::os::fd::AsFd as _;
@@ -37,10 +38,12 @@ use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
 use crate::look::Look;
 use crate::menu::{self, Action, Key, Menu};
+use crate::overview::Overview;
 use crate::personal::{self, Personal};
 use crate::previews::{self, Hit, Preview, Previews};
 use crate::quick::{self, Quick};
 use crate::search::{self, News, Search};
+use crate::switcher::Switcher;
 use crate::system::{self, State};
 use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
@@ -52,6 +55,7 @@ const ICONIC: u32 = 3;
 const FROM_PAGER: u32 = 2;
 /// Pointer movement, in logical pixels, that turns a click into a drag.
 const DRAG_THRESHOLD: f32 = 6.0;
+const DOUBLE_CLICK_MS: u32 = 400;
 /// How long the pointer rests on the dock before pictures of windows appear,
 /// and how long it may be away before they go.
 const HOVER: Duration = Duration::from_millis(300);
@@ -63,6 +67,7 @@ x11rb::atom_manager! {
         WM_CHANGE_STATE,
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST,
+        _NET_CLIENT_LIST_STACKING,
         _NET_CLOSE_WINDOW,
         _NET_CURRENT_DESKTOP,
         _NET_NUMBER_OF_DESKTOPS,
@@ -78,6 +83,8 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_DOCK,
         _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_LAUNCH,
+        _ONEROS_OVERVIEW,
+        _ONEROS_SWITCHER,
     }
 }
 
@@ -88,6 +95,7 @@ enum Content {
     Personal(Personal),
     Finder(Finder),
     Quick(Quick),
+    Overview(Overview),
 }
 
 impl Content {
@@ -99,6 +107,7 @@ impl Content {
             Self::Personal(menu) => menu.picture(),
             Self::Finder(menu) => menu.picture(),
             Self::Quick(menu) => menu.picture(),
+            Self::Overview(menu) => menu.picture(),
         }
     }
 
@@ -109,6 +118,7 @@ impl Content {
             Self::Personal(_) => personal::RADIUS,
             Self::Finder(_) => finder::RADIUS,
             Self::Quick(_) => quick::RADIUS,
+            Self::Overview(_) => 0.0,
         }
     }
 
@@ -120,6 +130,7 @@ impl Content {
             Self::Personal(menu) => menu.prepare(look, backdrop),
             Self::Finder(menu) => menu.prepare(look, backdrop),
             Self::Quick(menu) => menu.prepare(look, backdrop),
+            Self::Overview(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -131,6 +142,7 @@ impl Content {
             Self::Personal(menu) => menu.draw(fonts, look),
             Self::Finder(menu) => menu.draw(fonts, look, apps),
             Self::Quick(menu) => menu.draw(fonts, look),
+            Self::Overview(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -142,6 +154,7 @@ impl Content {
             Self::Personal(menu) => menu.point(x, y),
             Self::Finder(menu) => menu.point(x, y),
             Self::Quick(menu) => menu.point(x, y),
+            Self::Overview(menu) => menu.point(x, y),
         }
     }
 
@@ -153,6 +166,7 @@ impl Content {
             Self::Personal(menu) => menu.click(x, y),
             Self::Finder(menu) => menu.click(x, y, &apps.list),
             Self::Quick(menu) => menu.click(x, y),
+            Self::Overview(menu) => Some(menu.click(x, y)),
         }
     }
 
@@ -173,6 +187,7 @@ impl Content {
             Self::Personal(menu) => menu.key(key),
             Self::Finder(menu) => menu.key(key, &apps.list),
             Self::Quick(menu) => menu.key(key),
+            Self::Overview(menu) => menu.key(key),
         }
     }
 
@@ -238,6 +253,8 @@ struct Deadlines {
     screenshot: Option<Instant>,
     /// Read the folder of the desktop again.
     icons: Option<Instant>,
+    /// Show what is being switched.
+    switcher: Option<Instant>,
 }
 
 impl Deadlines {
@@ -248,6 +265,7 @@ impl Deadlines {
             self.hide,
             self.screenshot,
             self.icons,
+            self.switcher,
         ]
         .into_iter()
         .flatten()
@@ -295,6 +313,9 @@ struct Shell {
     capture: Option<Capture>,
     pictures: HashMap<Window, Rc<Pixmap>>,
     previews: Option<(Window, Previews)>,
+    switcher: Option<(Window, Switcher)>,
+    /// Last click on the number of the current workspace.
+    workspace_click: Option<Timestamp>,
     deadlines: Deadlines,
     search: Search,
     /// The session manager, if it started us.
@@ -304,6 +325,7 @@ struct Shell {
 #[derive(Default)]
 struct Changes {
     windows: bool,
+    switcher: bool,
     wallpaper: bool,
 }
 
@@ -335,7 +357,10 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         if changes.windows {
             shell.read_windows()?;
         }
-        if changes.windows || changes.wallpaper {
+        if changes.switcher {
+            shell.read_switcher()?;
+        }
+        if changes.windows || changes.wallpaper || changes.switcher {
             // Replies read here may have brought events along with them.
             continue;
         }
@@ -493,6 +518,8 @@ impl Shell {
             capture,
             pictures: HashMap::new(),
             previews: None,
+            switcher: None,
+            workspace_click: None,
             deadlines: Deadlines::default(),
             search: Search::new()?,
             session,
@@ -673,7 +700,10 @@ impl Shell {
                     _ if self.is_under(e.window) => return Ok(()),
                     _ => match &self.previews {
                         Some((window, view)) if e.window == *window => view.picture(),
-                        _ => return Ok(()),
+                        _ => match &self.switcher {
+                            Some((window, view)) if e.window == *window => view.picture(),
+                            _ => return Ok(()),
+                        },
                     },
                 };
                 upload(&self.conn, e.window, self.gc, picture, area)?;
@@ -686,6 +716,9 @@ impl Shell {
                     changes.wallpaper = true;
                 }
             }
+            Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
+                self.open_overview()?;
+            }
             Event::ConfigureNotify(e) if e.window == self.root => {
                 let screen = (e.width.into(), e.height.into());
                 if screen != self.screen {
@@ -696,6 +729,7 @@ impl Shell {
             Event::PropertyNotify(e) => {
                 changes.wallpaper |=
                     e.window == self.root && e.atom == self.wallpaper_atoms._ONEROS_WALLPAPER;
+                changes.switcher |= e.atom == self.atoms._ONEROS_SWITCHER;
                 changes.windows |= [
                     self.atoms._NET_ACTIVE_WINDOW,
                     self.atoms._NET_CLIENT_LIST,
@@ -725,6 +759,7 @@ impl Shell {
             }
             Event::ButtonRelease(e) if e.detail == 1 => self.release(e)?,
             Event::ButtonPress(e) if self.is_preview(e.event) => self.preview_click(e)?,
+            Event::ButtonPress(e) if self.is_switcher(e.event) => self.switcher_click(e)?,
             Event::ButtonPress(e) if self.icons.has(e.event) => self.icon_click(e)?,
             Event::ButtonPress(e) => self.menu_click(e)?,
             Event::MotionNotify(e) if e.event == self.dock_window && self.press.is_some() => {
@@ -819,6 +854,9 @@ impl Shell {
         if due(&mut self.deadlines.icons) {
             self.read_desktop()?;
         }
+        if due(&mut self.deadlines.switcher) {
+            self.show_switcher()?;
+        }
         if due(&mut self.deadlines.hide) {
             self.hide_previews()?;
         }
@@ -908,8 +946,7 @@ impl Shell {
         };
         match (e.detail, view.click(e.event_x, e.event_y)) {
             (1, Some(Hit::Show(window))) => {
-                let data = [FROM_PAGER, e.time, 0, 0, 0];
-                self.ask(window, self.atoms._NET_ACTIVE_WINDOW, data)?;
+                self.bring(window, e.time)?;
                 self.hide_previews()
             }
             (1, Some(Hit::Close(window))) | (2, Some(Hit::Show(window))) => {
@@ -982,6 +1019,15 @@ impl Shell {
                 5 => (current + 1).min(count - 1),
                 _ => return Ok(()),
             };
+            // The second of two clicks on the current number shows all windows.
+            let own = (e.detail == 1 && index == current && !was_open).then_some(e.time);
+            let before = std::mem::replace(&mut self.workspace_click, own);
+            if let (Some(now), Some(before)) = (own, before)
+                && now.wrapping_sub(before) <= DOUBLE_CLICK_MS
+            {
+                self.workspace_click = None;
+                return self.open_overview();
+            }
             let data = [target, e.time, 0, 0, 0];
             self.ask(self.root, self.atoms._NET_CURRENT_DESKTOP, data)?;
         } else if e.detail == 1 && !was_open && self.view.search_at(e.event_x) {
@@ -1060,8 +1106,7 @@ impl Shell {
                 self.ask(task.window, self.atoms.WM_CHANGE_STATE, data)?;
             }
             (1, Some(task), _) => {
-                let data = [FROM_PAGER, time, 0, 0, 0];
-                self.ask(task.window, self.atoms._NET_ACTIVE_WINDOW, data)?;
+                self.bring(task.window, time)?;
             }
             (1 | 2, _, Some(app)) => self.start(app)?,
             _ => {}
@@ -1454,7 +1499,11 @@ impl Shell {
 
     fn open_popup(&mut self, mut menu: Content, area: Area) -> Result<()> {
         self.hide_previews()?;
-        let backdrop = self.behind(area)?;
+        // The overview covers the windows, so it shows the wallpaper behind them.
+        let backdrop = match menu {
+            Content::Overview(_) => self.below(area)?,
+            _ => self.behind(area)?,
+        };
         menu.prepare(&self.look, backdrop.as_ref());
 
         let events = EventMask::EXPOSURE
@@ -1692,6 +1741,16 @@ impl Shell {
                 }
                 Ok(())
             }
+            Action::ShowWindow(window) => {
+                self.close_menu()?;
+                self.bring(window, x11rb::CURRENT_TIME)
+            }
+            Action::CloseWindow(window) => self.ask_to_close(window, x11rb::CURRENT_TIME),
+            Action::GoToWorkspace(index) => {
+                self.close_menu()?;
+                let data = [index, x11rb::CURRENT_TIME, 0, 0, 0];
+                self.ask(self.root, self.atoms._NET_CURRENT_DESKTOP, data)
+            }
             Action::TogglePin(app) => {
                 if self.apps.toggle_pin(app) {
                     self.apps.save_pins();
@@ -1761,11 +1820,13 @@ impl Shell {
                     .change_window_attributes(window, &watch)?
                     .ignore_error();
             }
-            occupied.extend(first(read(window, self.atoms._NET_WM_DESKTOP)?));
+            let workspace = first(read(window, self.atoms._NET_WM_DESKTOP)?);
+            occupied.extend(workspace);
             let state = read(window, self.atoms._NET_WM_STATE)?;
             tasks.push(Task {
                 window,
                 class: self.class(window)?,
+                workspace: workspace.unwrap_or_default(),
                 hidden: state.contains(&self.atoms._NET_WM_STATE_HIDDEN),
                 active: active == Some(window),
             });
@@ -1790,6 +1851,7 @@ impl Shell {
             self.tasks = tasks;
             self.update_dock(false)?;
             self.update_previews()?;
+            self.update_overview()?;
         }
         Ok(())
     }

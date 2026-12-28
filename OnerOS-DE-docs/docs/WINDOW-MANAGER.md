@@ -8,10 +8,13 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 
 | Shortcut | Action |
 |---|---|
-| Alt+Tab, Alt+Shift+Tab | Switch windows, most recently used first. Esc cancels |
+| Alt+Tab, Alt+Shift+Tab | Switch applications, most recently used first |
+| Super+Tab, Super+Shift+Tab | Switch the windows of the current application |
+| Ctrl+Alt+Tab, Alt+Super+Tab | Show all windows |
 | Alt+F4 | Close |
-| Super+Up | Maximize or restore |
-| Super+Down | Minimize |
+| Super+Left, Super+Right | Left or right half of the screen |
+| Super+Up | From a half to a quarter, or maximize |
+| Super+Down | From a half to a quarter, restore, or minimize |
 | Super+F | Fullscreen on or off |
 | Super+1…4 | Go to a workspace |
 | Super+Shift+1…4 | Send the window to a workspace |
@@ -19,6 +22,8 @@ The rules for focus, stacking, workspaces, placement and panel space live in `on
 | Alt+right button | Resize it from the nearest corner |
 
 Shortcuts and the number of workspaces are fixed for now. The accent colour comes from `~/.config/oneros/appearance.conf`, or the file given with `--appearance`. This set is agreed for now (D-027).
+
+While switching, the arrow keys left and right also choose, down goes from an application to its windows and up goes back. Enter or letting go of the held key accepts, and Esc cancels.
 
 Dragging a title bar moves the window, and a double click maximizes it. Buttons act when released, so a press can be taken back.
 
@@ -29,6 +34,30 @@ Dragging a title bar moves the window, and a double click maximizes it. Buttons 
 - Maximized windows leave out the space reserved by panels. A panel that reserves nearly the whole monitor is ignored.
 - A fullscreen window covers panels while it is active.
 - When a monitor disappears, its windows move to a remaining one.
+
+## Switching
+
+The rules are in `oneros-core` (D-035). An application is all windows with the same `WM_CLASS`; a window without one counts for itself. Alt+Tab offers one window for each application, the one used last that is not minimized. Only the current workspace takes part, unless `switcher = all` is set in `appearance.conf`.
+
+The window that is chosen comes to the front at once, so switching works without the panel. For the panel, the root window has the property `_ONEROS_SWITCHER` (32-bit numbers): 1 if these are the windows of one application or else 0, the position of the chosen window, then the windows. It is empty when nothing is being switched. The panel shows it after 120 ms, so a quick Alt+Tab draws nothing. `_NET_ACTIVE_WINDOW` sent meanwhile ends the switch, which is how a click in it chooses.
+
+For the overview, `oneros-wm` releases the keyboard and sends the client message `_ONEROS_OVERVIEW` to the root window. Without a panel nothing happens. The overview itself is described in [PANEL-AND-DOCK.md](PANEL-AND-DOCK.md).
+
+## Snapping
+
+A window can fill a half or a quarter of its monitor, 8 pixels away from the edges and from its neighbour (D-036). It keeps its size from before for the way back:
+
+| From | Left | Right | Up | Down |
+|---|---|---|---|---|
+| Free | left half | right half | maximized | minimized |
+| Left half | | free | upper left | lower left |
+| Upper left | | upper right | maximized | left half |
+| Lower left | | lower right | left half | minimized |
+| Maximized | left half | right half | free | free |
+
+The right side mirrors the left. Dragging a window to the left or right edge of the monitor chooses the half there, or a quarter near the corners, and dragging it to the top maximizes. A line in the accent colour shows the place before the button is released. It is not a filled area, because that needs a compositing manager (D-016).
+
+`snapping = off` in `appearance.conf` turns both off. Super+Up and Super+Down then maximize and minimize. Windows of a fixed size do not snap. After a crash the next window manager finds snapped windows in the fifth number of `_ONEROS_FLOATING`.
 
 ## Frames
 
@@ -76,7 +105,7 @@ Applications that the shell starts are children of `oneros-wm`, not of the panel
 
 ## After a crash
 
-Applications keep running, and the session manager starts a new window manager. It restores position, size, stacking, focus, workspace, and the maximized, minimized and fullscreen states from window properties. `_ONEROS_FLOATING` is private and holds the frame geometry to return to.
+Applications keep running, and the session manager starts a new window manager. It restores position, size, snapping, stacking, focus, workspace, and the maximized, minimized and fullscreen states from window properties. `_ONEROS_FLOATING` is private and holds the frame geometry to return to.
 
 ## Cost
 
@@ -85,7 +114,7 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 ## Known gaps
 
 - Frames do not follow the scale of the shell.
-- No tiling or snapping to screen edges, and no configuration.
+- No tiling, and no window is suggested for the other half after snapping. Shortcuts cannot be changed.
 - Any new window takes the focus, even while the user is typing.
 - When the whole machine is overloaded, a very fast drag can stop short. Seen in 0.3 % of runs with 27 test sessions at once; the cause is unknown.
 - An application that hangs cannot be closed by force.

@@ -1,4 +1,5 @@
-//! What users choose about the look of the shell (decisions D-019 and D-020).
+//! What users choose about the look of the shell and the handling of windows
+//! (decisions D-019, D-020, D-035 and D-036).
 //!
 //! ```text
 //! # Comments take a whole line.
@@ -8,6 +9,8 @@
 //! wallpaper = lake-sunset
 //! fit = fill
 //! frames = large
+//! switcher = workspace
+//! snapping = on
 //! ```
 
 use std::fmt;
@@ -78,6 +81,10 @@ pub struct Appearance {
     pub wallpaper: String,
     pub fit: Fit,
     pub frames: Frames,
+    /// Whether switching goes through the windows of all workspaces.
+    pub switch_everywhere: bool,
+    /// Whether windows snap to halves and quarters of the screen.
+    pub snapping: bool,
 }
 
 impl Default for Appearance {
@@ -89,6 +96,8 @@ impl Default for Appearance {
             wallpaper: "lake-sunset".to_owned(),
             fit: Fit::Fill,
             frames: Frames::Large,
+            switch_everywhere: false,
+            snapping: true,
         }
     }
 }
@@ -164,6 +173,20 @@ impl Appearance {
                         _ => return Err(error("frames is large, small or none".to_owned())),
                     };
                 }
+                "switcher" => {
+                    appearance.switch_everywhere = match value {
+                        "workspace" => false,
+                        "all" => true,
+                        _ => return Err(error("switcher is workspace or all".to_owned())),
+                    };
+                }
+                "snapping" => {
+                    appearance.snapping = match value {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(error("snapping is on or off".to_owned())),
+                    };
+                }
                 _ => return Err(error(format!("unknown setting '{key}'"))),
             }
         }
@@ -219,6 +242,19 @@ impl Appearance {
                     Frames::None => "none",
                 }
                 .to_owned(),
+            ),
+            (
+                "switcher",
+                if self.switch_everywhere {
+                    "all"
+                } else {
+                    "workspace"
+                }
+                .to_owned(),
+            ),
+            (
+                "snapping",
+                if self.snapping { "on" } else { "off" }.to_owned(),
             ),
         ];
         let mut result = String::new();
@@ -293,6 +329,8 @@ mod tests {
             ("wallpaper =", 1),
             ("fit = both", 1),
             ("frames = 2", 1),
+            ("switcher = yes", 1),
+            ("snapping = 1", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),
             ("style = glass\ncolour = red", 2),
@@ -351,6 +389,8 @@ mod tests {
         look.set_glass(200);
         look.fit = Fit::Fit;
         look.frames = Frames::Small;
+        look.switch_everywhere = true;
+        look.snapping = false;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

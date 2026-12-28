@@ -6,6 +6,7 @@ mod cutout;
 mod frame;
 mod keys;
 mod launch;
+mod outline;
 mod popups;
 mod props;
 mod wm;

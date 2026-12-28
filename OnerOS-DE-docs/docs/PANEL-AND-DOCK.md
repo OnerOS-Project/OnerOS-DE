@@ -99,7 +99,11 @@ There is no index, which would cost memory and disk activity. A thread looks at 
 
 A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Dragging an icon changes the order; a running program that is dragged between pinned ones gets pinned. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
 
-**Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
+**Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 210 kB at scale 1 and is dropped with its window.
+
+**Switcher:** shows what Alt+Tab and Super+Tab go through, with the picture, the name and the number of windows of each application. The window manager has the keyboard and says what is chosen ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)); a click chooses too. What does not fit on the screen scrolls with the choice.
+
+**Overview:** Ctrl+Alt+Tab, Alt+Super+Tab, or a double click on the number of the current workspace covers everything below the panel with the workspaces at the top and the windows of one of them in a grid. The arrow keys and Tab choose, Enter opens, Esc or a click beside the windows leaves. Pointing at a window shows its cross. A click on a workspace or its number shows its windows, a second one goes there. It uses the same pictures as the dock, so they may be old. Windows cannot be dragged to another workspace yet.
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. The window manager starts them ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)), never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
@@ -131,6 +135,8 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     wallpaper = lake-sunset
     fit = fill
     frames = large
+    switcher = workspace
+    snapping = on
 
 A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` needs `oneros-wallpaper`; without it, surfaces are opaque. `oneros-wm` takes the accent from the same file.
 

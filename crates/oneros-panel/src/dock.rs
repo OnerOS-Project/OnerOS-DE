@@ -17,6 +17,7 @@ pub const RADIUS: f32 = 12.0;
 pub struct Task {
     pub window: u32,
     pub class: String,
+    pub workspace: u32,
     pub hidden: bool,
     pub active: bool,
 }
@@ -273,6 +274,7 @@ mod tests {
     fn task(window: u32, class: &str, active: bool) -> Task {
         Task {
             window,
+            workspace: 0,
             class: class.to_owned(),
             hidden: false,
             active,

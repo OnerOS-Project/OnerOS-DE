@@ -1,5 +1,7 @@
 //! Keyboard shortcuts.
 
+use oneros_core::desktop::Switch;
+use oneros_core::snap::Direction;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
@@ -8,11 +10,16 @@ use crate::Result;
 
 const TAB: u32 = 0xff09;
 const ESCAPE: u32 = 0xff1b;
+const ENTER: u32 = 0xff0d;
+const LEFT: u32 = 0xff51;
+const RIGHT: u32 = 0xff53;
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 const F4: u32 = 0xffc1;
 /// Both Alt keys and both Meta keys, which often share the Alt modifier.
 const ALT_KEYS: [u32; 4] = [0xffe9, 0xffea, 0xffe7, 0xffe8];
+
+const SUPER_KEYS: [u32; 2] = [0xffeb, 0xffec];
 
 const ALT: ModMask = ModMask::M1;
 const SUPER: ModMask = ModMask::M4;
@@ -21,25 +28,59 @@ const LOCKS: [ModMask; 2] = [ModMask::LOCK, ModMask::M2];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    Cycle { forward: bool },
+    Switch {
+        kind: Switch,
+        forward: bool,
+    },
+    /// Show all windows.
+    Overview,
     Close,
-    ToggleMaximized,
+    /// To a part of the screen, over all of it, or out of sight.
+    Snap(Direction),
     ToggleFullscreen,
-    Minimize,
     Workspace(usize),
     SendToWorkspace(usize),
 }
 
+/// What a key does while windows are being switched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Accept,
+    Cancel,
+}
+
+const STEPS: [(u32, Step); 7] = [
+    (TAB, Step::Tab),
+    (LEFT, Step::Left),
+    (RIGHT, Step::Right),
+    (UP, Step::Up),
+    (DOWN, Step::Down),
+    (ENTER, Step::Accept),
+    (ESCAPE, Step::Cancel),
+];
+
 /// Documented in `OnerOS-DE-docs/docs/WINDOW-MANAGER.md`.
 fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
     let mut list = vec![
-        (ALT, TAB, Action::Cycle { forward: true }),
-        (ALT | ModMask::SHIFT, TAB, Action::Cycle { forward: false }),
+        (ALT | ModMask::CONTROL, TAB, Action::Overview),
+        (ALT | SUPER, TAB, Action::Overview),
         (ALT, F4, Action::Close),
-        (SUPER, UP, Action::ToggleMaximized),
-        (SUPER, DOWN, Action::Minimize),
+        (SUPER, LEFT, Action::Snap(Direction::Left)),
+        (SUPER, RIGHT, Action::Snap(Direction::Right)),
+        (SUPER, UP, Action::Snap(Direction::Up)),
+        (SUPER, DOWN, Action::Snap(Direction::Down)),
         (SUPER, u32::from(b'f'), Action::ToggleFullscreen),
     ];
+    for (held, kind) in [(ALT, Switch::Applications), (SUPER, Switch::Windows)] {
+        for (modifiers, forward) in [(held, true), (held | ModMask::SHIFT, false)] {
+            list.push((modifiers, TAB, Action::Switch { kind, forward }));
+        }
+    }
     for (index, digit) in (b'1'..=b'9').enumerate().take(workspaces) {
         let key = u32::from(digit);
         list.push((SUPER, key, Action::Workspace(index)));
@@ -51,9 +92,9 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
 #[derive(PartialEq, Eq)]
 pub struct Keys {
     bindings: Vec<(ModMask, Keycode, Action)>,
-    tab: Vec<Keycode>,
-    escape: Vec<Keycode>,
+    steps: Vec<(Keycode, Step)>,
     alt: Vec<Keycode>,
+    super_: Vec<Keycode>,
 }
 
 impl Keys {
@@ -82,8 +123,11 @@ impl Keys {
             .collect();
         Ok(Self {
             bindings,
-            tab: keycodes(TAB),
-            escape: keycodes(ESCAPE),
+            steps: STEPS
+                .into_iter()
+                .flat_map(|(key, step)| keycodes(key).into_iter().map(move |code| (code, step)))
+                .collect(),
+            super_: SUPER_KEYS.iter().flat_map(|&k| keycodes(k)).collect(),
             alt: ALT_KEYS.iter().flat_map(|&k| keycodes(k)).collect(),
         })
     }
@@ -121,15 +165,16 @@ impl Keys {
             .map(|(_, _, action)| *action)
     }
 
-    pub fn is_tab(&self, code: Keycode) -> bool {
-        self.tab.contains(&code)
+    pub fn step(&self, code: Keycode) -> Option<Step> {
+        let found = self.steps.iter().find(|(key, _)| *key == code);
+        found.map(|(_, step)| *step)
     }
 
-    pub fn is_escape(&self, code: Keycode) -> bool {
-        self.escape.contains(&code)
-    }
-
-    pub fn is_alt(&self, code: Keycode) -> bool {
-        self.alt.contains(&code)
+    /// Whether this key has to stay pressed during this kind of switch.
+    pub fn holds(&self, kind: Switch, code: Keycode) -> bool {
+        match kind {
+            Switch::Applications => self.alt.contains(&code),
+            Switch::Windows => self.super_.contains(&code),
+        }
     }
 }

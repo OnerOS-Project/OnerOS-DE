@@ -8,6 +8,7 @@ pub mod desktop;
 pub mod entry;
 pub mod geometry;
 pub mod settings;
+pub mod snap;
 pub mod toolkit;
 
 /// Version of the OnerOS DE workspace.

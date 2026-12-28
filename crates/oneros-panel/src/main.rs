@@ -14,13 +14,16 @@ mod files;
 mod finder;
 mod look;
 mod menu;
+mod overview;
 mod personal;
 mod pictures;
 mod previews;
 mod quick;
 mod search;
+mod switcher;
 mod system;
 mod view;
+mod windows;
 mod x11;
 mod xsettings;
 

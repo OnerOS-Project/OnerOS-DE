@@ -2,7 +2,7 @@
 //! untrusted; anything malformed counts as absent.
 
 use oneros_core::geometry::{Edge, SizeLimits, Strut};
-use x11rb::properties::{WmHints, WmHintsState, WmSizeHints, WmSizeHintsSpecification};
+use x11rb::properties::{WmClass, WmHints, WmHintsState, WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -59,6 +59,8 @@ x11rb::atom_manager! {
         _XROOTPMAP_ID,
         _ONEROS_FLOATING,
         _ONEROS_LAUNCH,
+        _ONEROS_OVERVIEW,
+        _ONEROS_SWITCHER,
     }
 }
 
@@ -157,6 +159,17 @@ impl Props<'_> {
             });
         }
         Ok(String::new())
+    }
+
+    /// The name of the application, the same for all of its windows.
+    pub fn application(&self, window: Window) -> Result<String> {
+        let class = WmClass::get(self.conn, window)?.reply();
+        let Some(class) = class.ok().flatten() else {
+            return Ok(String::new());
+        };
+        let name = Some(class.class()).filter(|name| !name.is_empty());
+        let name = String::from_utf8_lossy(name.unwrap_or(class.instance()));
+        Ok(name.to_lowercase())
     }
 
     pub fn normal(&self, window: Window) -> Result<Normal> {

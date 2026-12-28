@@ -11,8 +11,8 @@ use x11rb::protocol::render::{self, ConnectionExt as _, *};
 use x11rb::protocol::xproto::{ConnectionExt as _, SubwindowMode, Visualid, Window};
 use x11rb::rust_connection::RustConnection;
 
-/// Largest size of a picture in logical pixels.
-pub const SIZE: (f32, f32) = (200.0, 125.0);
+/// Largest size of a picture in logical pixels, for the overview.
+pub const SIZE: (f32, f32) = (288.0, 180.0);
 
 pub struct Capture {
     formats: Vec<(Visualid, Pictformat)>,
@@ -153,10 +153,10 @@ mod tests {
 
     #[test]
     fn pictures_keep_their_proportions() {
-        assert_eq!(scaled((2000, 1250), SIZE), (200, 125));
-        assert_eq!(scaled((400, 1000), SIZE), (50, 125));
+        assert_eq!(scaled((2000, 1250), SIZE), (288, 180));
+        assert_eq!(scaled((400, 1000), SIZE), (72, 180));
         assert_eq!(scaled((100, 50), SIZE), (100, 50));
-        assert_eq!(scaled((30000, 1), SIZE), (200, 1));
+        assert_eq!(scaled((30000, 1), SIZE), (288, 1));
     }
 
     #[test]
