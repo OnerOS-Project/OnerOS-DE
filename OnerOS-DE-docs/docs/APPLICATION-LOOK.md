@@ -19,6 +19,12 @@ Programs that use GTK 3, GTK 4, libadwaita, Qt 5 or Qt 6, and xterm, get the dar
 - If another program already provides XSETTINGS, the panel leaves it to that.
 - Without a session, `oneros-panel` changes nothing.
 
+## Text
+
+- Applications get the font of the shell in 10.5 points, which is 14 pixels at 96 dots per inch. GTK 3 moves each letter to a whole pixel, and a size between two pixels, such as 10 points, squeezes the letters.
+- XSETTINGS also asks for smooth text with slight hinting and without coloured edges (`Xft/*`).
+- A program that asks for "Sans" gets what fontconfig names, not the font of the shell. The development shell maps it, and the fonts of GNOME that are missing there, to Roboto. A distribution has to do the same.
+
 ## Icons
 
 - GTK, Qt and the shell use the icon theme that the user chose for GTK (`gtk-icon-theme-name` in `~/.config/gtk-3.0/settings.ini`), otherwise Papirus-Dark if it is installed. GTK learns its name through XSETTINGS, Qt through `kdeglobals`.

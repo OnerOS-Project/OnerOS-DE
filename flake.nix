@@ -57,6 +57,43 @@
         };
       };
 
+      # The fonts of the project. Programs that ask for the default font, or for
+      # one of GNOME that is missing here, get that of the shell.
+      fonts =
+        pkgs:
+        let
+          families = [
+            "sans"
+            "sans-serif"
+            "system-ui"
+            "Adwaita Sans"
+            "Cantarell"
+          ];
+          prefer = family: font: ''
+            <match target="pattern">
+              <test name="family"><string>${family}</string></test>
+              <edit name="family" mode="prepend" binding="strong"><string>${font}</string></edit>
+            </match>
+          '';
+        in
+        pkgs.writeText "fonts.conf" ''
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            ${lib.concatMapStrings (family: prefer family "Roboto") families}
+            ${prefer "Adwaita Mono" "Fira Code"}
+            <include>${
+              pkgs.makeFontsConf {
+                fontDirectories = with pkgs; [
+                  roboto
+                  fira-code
+                  dejavu_fonts
+                ];
+              }
+            }</include>
+          </fontconfig>
+        '';
+
       crossShell =
         pkgs:
         {
@@ -94,13 +131,7 @@
             # QT_PLUGIN_PATH, which would affect every program in this shell.
             ONEROS_QT_PLUGINS = "${pkgs.kdePackages.breeze}/lib/qt-6/plugins";
             # The same fonts for everyone, whatever the host has installed.
-            FONTCONFIG_FILE = pkgs.makeFontsConf {
-              fontDirectories = with pkgs; [
-                roboto
-                fira-code
-                dejavu_fonts
-              ];
-            };
+            FONTCONFIG_FILE = fonts pkgs;
           };
         }
         // lib.optionalAttrs (system == "x86_64-linux") (

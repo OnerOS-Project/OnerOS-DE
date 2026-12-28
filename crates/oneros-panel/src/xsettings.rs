@@ -47,16 +47,27 @@ impl Settings {
 
     pub fn publish(&mut self, conn: &RustConnection, accent: Rgb, font: &str) -> Result<()> {
         self.serial += 1;
-        let (font, theme) = (format!("{font} 10"), toolkit::theme_name(accent));
+        let (font, theme) = (
+            format!("{font} {}", toolkit::FONT_SIZE),
+            toolkit::theme_name(accent),
+        );
         let icons = toolkit::icon_theme();
         let mut settings = vec![
-            ("Gtk/DecorationLayout", "menu:minimize,maximize,close"),
-            ("Gtk/FontName", &font),
-            ("Net/ThemeName", &theme),
+            (
+                "Gtk/DecorationLayout",
+                Value::Text("menu:minimize,maximize,close"),
+            ),
+            ("Gtk/FontName", Value::Text(&font)),
+            ("Net/ThemeName", Value::Text(&theme)),
+            // Smooth text, whatever the settings of the system say.
+            ("Xft/Antialias", Value::Number(1)),
+            ("Xft/Hinting", Value::Number(1)),
+            ("Xft/HintStyle", Value::Text("hintslight")),
+            ("Xft/RGBA", Value::Text("none")),
         ];
         // Otherwise GTK decides.
         if let Some(icons) = &icons {
-            settings.push(("Net/IconThemeName", icons));
+            settings.push(("Net/IconThemeName", Value::Text(icons)));
         }
         let data = encode(self.serial, &settings);
         let (window, kind) = (self.window, self.property);
@@ -65,22 +76,32 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Value<'a> {
+    Number(i32),
+    Text(&'a str),
+}
+
 /// The format of the XSETTINGS specification, in our byte order.
-fn encode(serial: u32, settings: &[(&str, &str)]) -> Vec<u8> {
+fn encode(serial: u32, settings: &[(&str, Value)]) -> Vec<u8> {
     let pad = |data: &mut Vec<u8>| data.resize(data.len().next_multiple_of(4), 0);
     let mut data = vec![u8::from(cfg!(target_endian = "big")), 0, 0, 0];
     data.extend(serial.to_ne_bytes());
     data.extend((settings.len() as u32).to_ne_bytes());
     for (name, value) in settings {
-        const STRING: u8 = 1;
-        data.extend([STRING, 0]);
+        data.extend([u8::from(matches!(value, Value::Text(_))), 0]);
         data.extend((name.len() as u16).to_ne_bytes());
         data.extend(name.as_bytes());
         pad(&mut data);
         data.extend(serial.to_ne_bytes());
-        data.extend((value.len() as u32).to_ne_bytes());
-        data.extend(value.as_bytes());
-        pad(&mut data);
+        match value {
+            Value::Number(number) => data.extend(number.to_ne_bytes()),
+            Value::Text(text) => {
+                data.extend((text.len() as u32).to_ne_bytes());
+                data.extend(text.as_bytes());
+                pad(&mut data);
+            }
+        }
     }
     data
 }
@@ -91,7 +112,7 @@ mod tests {
 
     #[test]
     fn follows_the_specification() {
-        let data = encode(7, &[("Net/ThemeName", "Aé")]);
+        let data = encode(7, &[("Net/ThemeName", Value::Text("Aé"))]);
         assert_eq!(data.len(), 12 + 4 + 16 + 4 + 4 + 4);
         assert_eq!(data[4..8], 7u32.to_ne_bytes());
         assert_eq!(data[8..12], 1u32.to_ne_bytes());
@@ -100,5 +121,10 @@ mod tests {
         assert_eq!(&data[16..32], b"Net/ThemeName\0\0\0");
         assert_eq!(data[36..40], 3u32.to_ne_bytes());
         assert_eq!(&data[40..], "Aé\0".as_bytes());
+
+        let data = encode(7, &[("Xft/Hinting", Value::Number(1))]);
+        assert_eq!(data.len(), 12 + 4 + 12 + 4 + 4);
+        assert_eq!(data[12], 0);
+        assert_eq!(data[32..], 1i32.to_ne_bytes());
     }
 }
