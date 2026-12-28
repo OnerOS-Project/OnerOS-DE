@@ -263,6 +263,7 @@ impl Viewer {
     }
 
     fn key(&mut self, key: Key, held: Held, requests: &mut Vec<Request>) {
+        let key = key.plain();
         let page = (self.list().h / self.row_height()).floor().max(1.0) as isize;
         match key {
             Key::Up => self.step(-1),

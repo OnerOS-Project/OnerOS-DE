@@ -2,6 +2,7 @@
 
 use oneros_ui::{Button, Clip, Fields, Input, Outcome, Request};
 use oneros_x11::app::held;
+use oneros_x11::read_key;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 
@@ -136,7 +137,7 @@ impl Shell {
                 if self.fields(surface).is_none() {
                     return Ok(false);
                 }
-                let Some(key) = self.key(e)? else {
+                let Some(key) = read_key(&self.conn, e)? else {
                     return Ok(false);
                 };
                 (surface, Input::Key(key, held(e.state)))

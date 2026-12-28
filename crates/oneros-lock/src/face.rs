@@ -14,7 +14,8 @@ use oneros_core::appearance::Saver;
 use oneros_core::{lock, settings};
 use oneros_draw::Fonts;
 use oneros_ui::clock::{MinuteTimer, day_month, weekday_name};
-use oneros_ui::{Look, Place, due, timeout};
+use oneros_ui::{Clip, Look, Place, due, timeout};
+use oneros_x11::clipboard::Clipboard;
 use oneros_x11::{
     Area, Result, Wallpaper, WallpaperAtoms, create_window, next_event, place, read_layouts,
     set_layout, upload,
@@ -24,6 +25,7 @@ use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
+use zeroize::Zeroize as _;
 
 use crate::view::{Deed, Facts, Layout, Request, View};
 use crate::wire::{Input, Wire};
@@ -100,6 +102,7 @@ struct Face {
     wire: Wire,
     stage: Place,
     program: Option<Program>,
+    clipboard: Clipboard,
 }
 
 /// The first monitor, or everything.
@@ -192,6 +195,7 @@ pub fn run(cover: Window, role: Role) -> Result<()> {
     let gc = conn.generate_id()?;
     conn.create_gc(gc, window, &CreateGCAux::new())?;
     let mut face = Face {
+        clipboard: Clipboard::new(&conn, window)?,
         conn,
         root,
         window,
@@ -289,6 +293,11 @@ impl Face {
                         };
                         upload(&self.conn, self.window, self.gc, self.view.picture(), area)?;
                     }
+                    Event::SelectionNotify(e) => {
+                        if let Some(clip) = self.clipboard.answered(&self.conn, &e)? {
+                            changed |= self.paste(clip);
+                        }
+                    }
                     Event::ConfigureNotify(e) => {
                         // The guard starts us again, with the new size.
                         if (u32::from(e.width), u32::from(e.height)) != self.size {
@@ -302,6 +311,7 @@ impl Face {
                 changed = true;
                 rest = Some(Instant::now() + REST);
             }
+            changed |= self.view.hold();
             if std::mem::take(&mut changed) {
                 self.show()?;
                 if !shown {
@@ -322,7 +332,7 @@ impl Face {
                 PollFd::new(self.wire.stream().as_fd(), PollFlags::POLLIN),
                 PollFd::new(timer.as_fd(), PollFlags::POLLIN),
             ];
-            match poll(&mut sources, timeout([rest])) {
+            match poll(&mut sources, timeout([rest, self.view.deadline()])) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -349,17 +359,22 @@ impl Face {
     /// Returns whether to draw.
     fn take(&mut self, input: Input) -> Result<bool> {
         let request = match input {
-            Input::Key(key) => {
+            Input::Key(key, held) => {
                 // A shortcut may have switched it.
                 let layout = read_layouts(&self.conn, self.root)?.1;
                 let switched = std::mem::replace(&mut self.view.layout, layout) != layout;
-                let request = self.view.key(key);
+                let request = self.view.key(key, held);
                 if switched {
                     self.view.refresh();
                 }
                 request
             }
-            Input::Click(x, y) => self.view.click(x, y),
+            Input::Click(x, y, held) => self.view.click(x, y, held),
+            Input::Menu(x, y) => self.view.menu(x, y),
+            Input::Release => {
+                self.view.release();
+                None
+            }
             Input::Move(x, y) => return Ok(self.view.point(x, y)),
             Input::Caps(on) => {
                 self.view.caps = on;
@@ -384,8 +399,23 @@ impl Face {
                 self.view.layout = read_layouts(&self.conn, self.root)?.1;
             }
             Some(Request::Do(deed)) => carry_out(deed),
+            Some(Request::Paste) => {
+                if let Some(clip) = self.clipboard.ask(&self.conn)? {
+                    self.paste(clip);
+                }
+            }
         }
         Ok(true)
+    }
+
+    /// Returns whether to draw.
+    fn paste(&mut self, clip: Clip) -> bool {
+        let Clip::Text(mut text) = clip else {
+            return false;
+        };
+        let pasted = self.view.paste(&text);
+        text.zeroize();
+        pasted
     }
 
     fn show(&mut self) -> Result<()> {

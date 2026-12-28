@@ -91,7 +91,7 @@ pub trait Fields {
 }
 
 fn menu(at: (f32, f32), room: (f32, f32), text: &Text) -> Popup<Edit> {
-    let marked = text.selected().is_some();
+    let marked = text.copied().is_some();
     let items = [
         (Icon::Cut, "Wytnij", Edit::Cut, marked),
         (Icon::Copy, "Kopiuj", Edit::Copy, marked),
@@ -115,7 +115,7 @@ fn marks(key: Key, held: Held) -> bool {
 fn act(text: &mut Text, edit: Edit, requests: &mut Vec<Request>) -> Outcome {
     match edit {
         Edit::Cut | Edit::Copy => {
-            let Some(selected) = text.selected() else {
+            let Some(selected) = text.copied() else {
                 return Outcome::Redraw;
             };
             requests.push(Request::Copy(Clip::Text(selected.to_owned())));

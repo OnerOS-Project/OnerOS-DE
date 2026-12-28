@@ -18,5 +18,4 @@ oneros-draw.workspace = true
 oneros-ui.workspace = true
 oneros-x11.workspace = true
 x11rb = { workspace = true, features = ["randr", "xkb"] }
-# Overwrites passwords in a way that the compiler does not remove.
-zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+zeroize.workspace = true

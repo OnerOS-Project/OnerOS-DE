@@ -2,13 +2,17 @@
 
 use std::io;
 use std::os::fd::BorrowedFd;
+use std::time::Instant;
 
 use nix::unistd::{Uid, User, getuid};
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, TextStyle};
-use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed, wrap};
+use oneros_ui::controls::{SMALL, Touch, WARNING, button, wrap};
 use oneros_ui::look::{SOFT, TEXT};
-use oneros_ui::{App, Button, Input, Key, Look, Place, Request as Wish};
-use zeroize::{Zeroize as _, Zeroizing};
+use oneros_ui::{
+    App, Button, Clip, Editing, Fields, Held, Input, Key, Look, Outcome, Place, Request as Wish,
+    Text,
+};
+use zeroize::Zeroize as _;
 
 use crate::helper::{Event, Helper};
 use crate::request::Request;
@@ -28,11 +32,6 @@ enum Control {
     Submit,
 }
 
-struct Prompt {
-    seen: bool,
-    text: String,
-}
-
 /// Begins to check a user, for a cookie.
 type Start = fn(&str, &str) -> io::Result<Helper>;
 
@@ -46,9 +45,10 @@ pub struct Dialog {
     own: bool,
     user: usize,
     helper: Option<Helper>,
-    prompt: Option<Prompt>,
-    /// Never grows, so no copies are left in memory.
-    answer: Zeroizing<String>,
+    /// What the helper asked for, until it is told.
+    prompt: Option<String>,
+    answer: Text,
+    editing: Editing,
     /// Enter was pressed. The helper may not have asked yet.
     submitted: bool,
     /// Whether this helper has got an answer.
@@ -98,7 +98,8 @@ impl Dialog {
             user: 0,
             helper: None,
             prompt: None,
-            answer: Zeroizing::new(String::with_capacity(MAX_PASSWORD)),
+            answer: Text::secret(MAX_PASSWORD),
+            editing: Editing::default(),
             submitted: false,
             answered: false,
             wrong: 0,
@@ -142,8 +143,8 @@ impl Dialog {
             return;
         }
         // If it is gone, that is heard next.
-        helper.answer(&self.answer).ok();
-        self.answer.zeroize();
+        helper.answer(self.answer.as_str()).ok();
+        self.answer.clear();
         self.answered = true;
     }
 
@@ -163,7 +164,9 @@ impl Dialog {
                 if self.answered {
                     self.submitted = false;
                 }
-                self.prompt = Some(Prompt { seen, text });
+                // Such as a code, which is no secret.
+                self.answer.reveal(seen);
+                self.prompt = Some(text);
                 self.give_answer();
             }
             Event::Note(text) => self.note = Some(text).filter(|text| !text.is_empty()),
@@ -204,7 +207,7 @@ impl Dialog {
         match control {
             Control::User if !self.submitted => {
                 self.user = (self.user + 1) % self.users.len();
-                self.answer.zeroize();
+                self.answer.clear();
                 (self.note, self.problem, self.refused) = (None, None, false);
                 self.focus = None;
                 self.begin();
@@ -224,29 +227,26 @@ impl Dialog {
         self.focus = stops[(at.unwrap_or(0) + step) % stops.len()];
     }
 
-    fn key(&mut self, key: Key, shift: bool, wishes: &mut Vec<Wish>) -> bool {
+    fn key(&mut self, key: Key, held: Held, wishes: &mut Vec<Wish>) -> bool {
         match (key, self.focus) {
             (Key::Escape, _) => wishes.push(Wish::Close),
-            (Key::Tab, _) => self.step(shift),
+            (Key::Tab | Key::BackTab, _) => self.step(key == Key::BackTab || held.shift),
             (Key::Enter | Key::Character(' '), Some(control)) => self.act(control, wishes),
             (Key::Enter, None) => self.submit(),
             // The answer is on its way.
             _ if self.submitted => return false,
-            (Key::Backspace, _) => {
-                self.focus = None;
-                return self.answer.pop().is_some();
-            }
-            (Key::Command('u'), _) => self.answer.zeroize(),
-            (Key::Character(c), _) => {
-                if c.is_control() || self.answer.len() + c.len_utf8() > MAX_PASSWORD {
+            _ => {
+                if !self.answer.key(key, held) {
                     return false;
                 }
-                self.answer.push(c);
-                (self.focus, self.refused) = (None, false);
+                self.edited();
             }
-            _ => return false,
         }
         true
+    }
+
+    fn edited(&mut self) {
+        (self.focus, self.refused) = (None, false);
     }
 
     fn draw_field(&self, painter: &mut Painter, fonts: &mut Fonts, look: &Look) {
@@ -259,30 +259,20 @@ impl Dialog {
         };
         painter.outline(x, y, w, h, 8.0, line);
         let (left, middle, room) = (x + 14.0, y + h / 2.0, w - 32.0);
-        if self.answer.is_empty() {
-            if !self.submitted {
-                let asked = self.prompt.as_ref().map(|prompt| prompt.text.as_str());
+        if self.answer.is_empty() && !self.submitted {
+            {
+                let asked = self.prompt.as_deref();
                 let asked = asked.unwrap_or_default().trim_end_matches([':', ' ']);
                 let usual = ["", "Password", "Hasło"].contains(&asked);
                 let hint = if usual { "Hasło" } else { asked };
                 painter.text_within(fonts, hint, left + 6.0, middle, NORMAL, look.muted, room);
-                cursor(painter, left, middle);
             }
-            return;
         }
-        let end = if self.prompt.as_ref().is_some_and(|prompt| prompt.seen) {
-            typed(painter, fonts, &self.answer, (left, middle), room)
+        let at = (left, middle);
+        if self.submitted {
+            self.answer.draw_still(painter, fonts, at, room);
         } else {
-            // Equal dots; the oldest scroll out of the field.
-            let count = self.answer.chars().count().min((room / 9.0) as usize);
-            for at in 0..count {
-                let x = left + at as f32 * 9.0;
-                painter.rounded(x, middle - 2.5, 5.0, 5.0, 2.5, TEXT);
-            }
-            left + count as f32 * 9.0
-        };
-        if !self.submitted {
-            cursor(painter, end, middle);
+            self.answer.draw(painter, fonts, look, at, room);
         }
     }
 
@@ -303,6 +293,32 @@ impl Dialog {
     }
 }
 
+impl Fields for Dialog {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        SIZE
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        if !FIELD.has(at.0, at.1) || self.submitted {
+            return None;
+        }
+        self.focus = None;
+        Some(&mut self.answer)
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        (!self.submitted).then_some(&mut self.answer)
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        true
+    }
+}
+
 impl App for Dialog {
     fn title(&self) -> String {
         "Wymagane hasło".to_owned()
@@ -311,8 +327,24 @@ impl App for Dialog {
     fn resized(&mut self, _size: (f32, f32)) {}
 
     fn input(&mut self, input: Input, wishes: &mut Vec<Wish>) -> bool {
+        match self.edit(&input, wishes) {
+            Outcome::Ignored => {}
+            Outcome::Edited => {
+                self.edited();
+                return true;
+            }
+            outcome => return outcome == Outcome::Redraw,
+        }
         match input {
-            Input::Key(key, held) => self.key(key, held.shift, wishes),
+            Input::Pasted(Clip::Text(mut text)) => {
+                if let Some(answer) = self.field() {
+                    answer.insert(&text);
+                    self.edited();
+                }
+                text.zeroize();
+                true
+            }
+            Input::Key(key, held) => self.key(key, held, wishes),
             Input::Press {
                 at,
                 button: Button::Main,
@@ -320,8 +352,6 @@ impl App for Dialog {
             } => {
                 if let Some(control) = self.find(at) {
                     self.act(control, wishes);
-                } else if FIELD.has(at.0, at.1) {
-                    self.focus = None;
                 }
                 true
             }
@@ -378,6 +408,11 @@ impl App for Dialog {
             };
             button(painter, fonts, look, word, place, main, touch);
         }
+        self.editing.draw(painter, fonts, look);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.editing.deadline()
     }
 
     fn sources(&self) -> Vec<BorrowedFd<'_>> {
@@ -386,7 +421,7 @@ impl App for Dialog {
 
     fn wake(&mut self) -> bool {
         let events = self.helper.as_mut().map(Helper::hear).unwrap_or_default();
-        let changed = !events.is_empty();
+        let changed = self.hold() || !events.is_empty();
         for event in events {
             self.heard(event);
         }
@@ -404,10 +439,8 @@ mod tests {
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::os::unix::net::UnixStream;
 
-    use oneros_core::appearance::Appearance;
-    use oneros_ui::Held;
-
     use super::*;
+    use oneros_core::appearance::Appearance;
 
     thread_local! {
         /// The other ends of the helpers that were started.
@@ -516,15 +549,41 @@ mod tests {
     #[test]
     fn passwords_never_move_in_memory() {
         let mut dialog = dialog(start);
-        let place = dialog.answer.as_ptr();
+        let place = dialog.answer.as_str().as_ptr();
         for _ in 0..2 * MAX_PASSWORD {
             dialog.input(
                 Input::Key(Key::Character('x'), Held::default()),
                 &mut vec![],
             );
         }
-        assert_eq!(dialog.answer.len(), MAX_PASSWORD);
-        assert_eq!(dialog.answer.as_ptr(), place);
+        assert_eq!(dialog.answer.as_str().len(), MAX_PASSWORD);
+        assert_eq!(dialog.answer.as_str().as_ptr(), place);
+    }
+
+    #[test]
+    fn a_password_can_be_pasted_but_not_copied() {
+        let mut dialog = dialog(start);
+        let mut wishes = Vec::new();
+        let command = |letter| Input::Key(Key::Command(letter), Held::default());
+        dialog.input(command('v'), &mut wishes);
+        assert_eq!(wishes, [Wish::Paste]);
+        let clip = Clip::Text("tajne hasło\n".to_owned());
+        dialog.input(Input::Pasted(clip), &mut wishes);
+        assert_eq!(dialog.answer.as_str(), "tajne hasło");
+        for letter in ['a', 'c', 'x'] {
+            dialog.input(command(letter), &mut wishes);
+        }
+        assert_eq!((dialog.answer.as_str(), wishes.len()), ("tajne hasło", 1));
+        let press = Input::Press {
+            at: (FIELD.x + 40.0, FIELD.y + 10.0),
+            button: Button::Menu,
+            twice: false,
+            held: Held::default(),
+        };
+        assert!(dialog.input(press, &mut wishes) && dialog.editing.is_open());
+        // Escape closes the menu, not the question.
+        dialog.input(Input::Key(Key::Escape, Held::default()), &mut wishes);
+        assert!(!dialog.editing.is_open() && wishes.len() == 1);
     }
 
     #[test]

@@ -398,6 +398,7 @@ impl Manager {
     }
 
     fn key(&mut self, key: Key, held: Held, requests: &mut Vec<Request>) {
+        let key = key.plain();
         let page = (self.list().h / self.row_height()).floor().max(1.0) as isize;
         match key {
             Key::Tab => self.next_focus(!held.shift),
@@ -478,7 +479,6 @@ impl Fields for Manager {
 }
 
 impl App for Manager {
-    fn title(&self) -> String {
     fn pointer(&self) -> Pointer {
         if self.held_edge.is_some() || matches!(self.hover, Some(Control::Edge(_))) {
             Pointer::Sideways
@@ -487,6 +487,7 @@ impl App for Manager {
         }
     }
 
+    fn title(&self) -> String {
         "Menedżer zadań".to_owned()
     }
 

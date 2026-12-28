@@ -953,6 +953,7 @@ impl Browser {
             }
             return;
         }
+        let key = key.plain();
         let columns = self.columns() as isize;
         let page = columns * (self.list().h / self.row_height()).floor().max(1.0) as isize;
         let shift = held.shift;
@@ -1011,7 +1012,7 @@ impl Browser {
                     tab.select(0, false, false);
                 }
             }
-            Key::Left | Key::Right | Key::Function(_) => {}
+            Key::Left | Key::Right | Key::BackTab | Key::Function(_) => {}
         }
     }
 

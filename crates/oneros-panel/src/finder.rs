@@ -480,7 +480,7 @@ impl Finder {
                 self.query.key(key, Held::default());
                 return Some(Action::Redraw);
             }
-            Key::Delete | Key::Function(_) | Key::Command(_) => return None,
+            Key::BackTab | Key::Delete | Key::Function(_) | Key::Command(_) => return None,
             Key::Tab => {
                 let at = SCOPES.iter().position(|s| s.0 == self.scope).unwrap_or(0);
                 self.show(SCOPES[(at + 1) % SCOPES.len()].0);

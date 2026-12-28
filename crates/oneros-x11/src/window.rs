@@ -145,7 +145,7 @@ pub fn read_key(conn: &RustConnection, e: &KeyPressEvent) -> Result<Option<Key>>
         Keysym::Left => Some(Key::Left),
         Keysym::Right => Some(Key::Right),
         Keysym::Tab => Some(Key::Tab),
-        Keysym::ISO_Left_Tab => Some(Key::Left),
+        Keysym::ISO_Left_Tab => Some(Key::BackTab),
         Keysym::Prior => Some(Key::PageUp),
         Keysym::Next => Some(Key::PageDown),
         Keysym::Home => Some(Key::Home),

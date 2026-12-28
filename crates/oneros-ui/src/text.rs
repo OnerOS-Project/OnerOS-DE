@@ -6,11 +6,14 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use oneros_draw::{Fonts, Ink, NORMAL, Painter, TextStyle};
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::look::{Look, TEXT};
 use crate::{Held, Key};
 
 const LONGEST: usize = 1024;
+/// From one dot of a password to the next.
+const DOT: f32 = 9.0;
 
 /// Where the letters were drawn last, for the pointer.
 #[derive(Clone, Debug, Default)]
@@ -27,7 +30,8 @@ struct Drawn {
 /// What was typed into a field.
 #[derive(Clone, Debug, Default)]
 pub struct Text {
-    text: String,
+    /// Overwritten when it goes, because it may be a password.
+    text: Zeroizing<String>,
     cursor: usize,
     /// The other end of the selection.
     anchor: usize,
@@ -37,6 +41,11 @@ pub struct Text {
     drawn: Rc<RefCell<Drawn>>,
     /// How many letters it may have, or 0 for the usual limit.
     most: usize,
+    /// A password: how many bytes it may have. It never moves in memory, and
+    /// cannot be copied.
+    secret: Option<usize>,
+    /// The password is shown.
+    revealed: bool,
 }
 
 impl PartialEq for Text {
@@ -56,7 +65,7 @@ impl Text {
         Self {
             cursor: text.len(),
             anchor: text.len(),
-            text,
+            text: Zeroizing::new(text),
             ..Self::default()
         }
     }
@@ -65,6 +74,24 @@ impl Text {
     pub fn with_most(mut self, most: usize) -> Self {
         self.most = most;
         self
+    }
+
+    /// For a password of at most this many bytes, shown as dots.
+    pub fn secret(longest: usize) -> Self {
+        Self {
+            text: Zeroizing::new(String::with_capacity(longest)),
+            secret: Some(longest),
+            ..Self::default()
+        }
+    }
+
+    /// Show a password, or dots again.
+    pub fn reveal(&mut self, revealed: bool) {
+        self.revealed = revealed;
+    }
+
+    fn is_dotted(&self) -> bool {
+        self.secret.is_some() && !self.revealed
     }
 
     pub fn as_str(&self) -> &str {
@@ -76,10 +103,10 @@ impl Text {
     }
 
     pub fn clear(&mut self) {
-        *self = Self {
-            most: self.most,
-            ..Self::default()
-        };
+        // Keeps the room, so that typing never moves it.
+        self.text.zeroize();
+        (self.cursor, self.anchor, self.dragging) = (0, 0, false);
+        self.drawn.borrow_mut().hidden = 0.0;
     }
 
     fn range(&self) -> Range<usize> {
@@ -88,6 +115,11 @@ impl Text {
 
     pub fn selected(&self) -> Option<&str> {
         Some(&self.text[self.range()]).filter(|text| !text.is_empty())
+    }
+
+    /// What may be taken to other places. Passwords may not.
+    pub fn copied(&self) -> Option<&str> {
+        self.selected().filter(|_| self.secret.is_none())
     }
 
     pub fn select_all(&mut self) {
@@ -103,24 +135,31 @@ impl Text {
     /// Put this in place of the selection. Lines after the first are left out.
     pub fn insert(&mut self, text: &str) {
         let range = self.range();
-        let mut room = LONGEST.saturating_sub(self.text.len() - range.len());
+        let mut room = self
+            .secret
+            .unwrap_or(LONGEST)
+            .saturating_sub(self.text.len() - range.len());
         let kept = self.text.chars().count() - self.text[range.clone()].chars().count();
         let most = match self.most {
             0 => usize::MAX,
             most => most.saturating_sub(kept),
         };
         let letters = text.lines().next().unwrap_or_default().chars();
-        let new: String = letters
+        let new = letters
             .filter(|letter| !letter.is_control())
             .take(most)
             .take_while(|letter| {
                 let fits = letter.len_utf8() <= room;
                 room = room.saturating_sub(letter.len_utf8());
                 fits
-            })
-            .collect();
-        self.text.replace_range(range.clone(), &new);
-        self.cursor = range.start + new.len();
+            });
+        // Letter by letter, which leaves no copies in memory.
+        self.text.drain(range.clone());
+        self.cursor = range.start;
+        for letter in new {
+            self.text.insert(self.cursor, letter);
+            self.cursor += letter.len_utf8();
+        }
         self.anchor = self.cursor;
     }
 
@@ -134,7 +173,8 @@ impl Text {
         let (mut passed, mut inside) = (0, false);
         for letter in letters {
             // Spaces and slashes, and then the word behind them.
-            if inside && !letter.is_alphanumeric() {
+            // Dots do not tell where words end.
+            if inside && !letter.is_alphanumeric() && !self.is_dotted() {
                 break;
             }
             inside |= letter.is_alphanumeric();
@@ -244,18 +284,42 @@ impl Text {
         self.draw_as(painter, fonts, look, at, room, NORMAL);
     }
 
+    /// The same without the cursor, while it cannot be changed.
+    pub fn draw_still(&self, painter: &mut Painter, fonts: &mut Fonts, at: (f32, f32), room: f32) {
+        self.draw_letters(painter, fonts, at, room, (NORMAL, None));
+    }
+
     pub fn draw_as(
         &self,
         painter: &mut Painter,
         fonts: &mut Fonts,
         look: &Look,
-        (left, middle): (f32, f32),
+        at: (f32, f32),
         room: f32,
         style: TextStyle,
     ) {
+        self.draw_letters(painter, fonts, at, room, (style, Some(look)));
+    }
+
+    /// `look` is for the cursor and the selection.
+    fn draw_letters(
+        &self,
+        painter: &mut Painter,
+        fonts: &mut Fonts,
+        (left, middle): (f32, f32),
+        room: f32,
+        (style, look): (TextStyle, Option<&Look>),
+    ) {
         let mut drawn = self.drawn.borrow_mut();
         drawn.left = left;
-        drawn.stops = fonts.stops(&self.text, style, painter.scale());
+        let dots = self.is_dotted();
+        drawn.stops = if dots {
+            let ends = self.text.char_indices().map(|(at, _)| at);
+            let ends = ends.chain([self.text.len()]).enumerate();
+            ends.map(|(count, at)| (at, count as f32 * DOT)).collect()
+        } else {
+            fonts.stops(&self.text, style, painter.scale())
+        };
         let place = |at: usize| {
             let stop = drawn.stops.iter().find(|stop| stop.0 >= at);
             stop.or(drawn.stops.last()).map_or(0.0, |stop| stop.1)
@@ -274,7 +338,7 @@ impl Text {
         let last = last.unwrap_or(first);
         let spot = |x: f32| left + x.clamp(first.1, last.1.max(first.1)) - first.1;
         let range = self.range();
-        if !range.is_empty() {
+        if let (Some(look), false) = (look, range.is_empty()) {
             let (from, to) = (spot(place(range.start)), spot(place(range.end)));
             let ink = Ink {
                 color: look.accent,
@@ -283,9 +347,17 @@ impl Text {
             painter.rounded(from, middle - 10.0, (to - from).max(1.0), 20.0, 3.0, ink);
         }
         let seen = &self.text[first.0..last.0.max(first.0)];
-        painter.text_within(fonts, seen, left, middle, style, TEXT, room + 8.0);
-        let x = spot(cursor);
-        painter.fill(x, middle - 8.0, 1.0, 16.0, TEXT);
+        if dots {
+            for at in 0..seen.chars().count() {
+                let x = left + at as f32 * DOT + 2.0;
+                painter.rounded(x, middle - 2.5, 5.0, 5.0, 2.5, TEXT);
+            }
+        } else {
+            painter.text_within(fonts, seen, left, middle, style, TEXT, room + 8.0);
+        }
+        if look.is_some() {
+            painter.fill(spot(cursor), middle - 8.0, 1.0, 16.0, TEXT);
+        }
         drawn.hidden = first.1;
     }
 }
@@ -359,6 +431,33 @@ mod tests {
         assert_eq!(text.as_str().len(), LONGEST - 1);
         text.insert("bc");
         assert_eq!(text.as_str().len(), LONGEST);
+    }
+
+    #[test]
+    fn passwords_stay_where_they_are() {
+        let mut text = Text::secret(12);
+        let place = text.as_str().as_ptr();
+        for letter in "dwa słowa i więcej".chars() {
+            text.key(Key::Character(letter), NONE);
+        }
+        assert_eq!(text.as_str(), "dwa słowa i");
+        assert_eq!(text.as_str().as_ptr(), place);
+        text.select_all();
+        assert!(text.selected().is_some() && text.copied().is_none());
+        let words = Held {
+            control: true,
+            ..NONE
+        };
+        text.key(Key::End, NONE);
+        text.key(Key::Left, words);
+        assert_eq!(text.cursor, 0, "no word can be told from another");
+        text.reveal(true);
+        assert!(text.copied().is_none());
+        text.key(Key::Right, words);
+        assert_eq!(text.cursor, 3);
+        text.clear();
+        text.insert("nowe");
+        assert_eq!((text.as_str(), text.as_str().as_ptr()), ("nowe", place));
     }
 
     #[test]

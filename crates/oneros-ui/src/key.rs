@@ -7,6 +7,8 @@ pub enum Key {
     Left,
     Right,
     Tab,
+    /// Shift and Tab.
+    BackTab,
     PageUp,
     PageDown,
     Home,
@@ -20,4 +22,14 @@ pub enum Key {
     /// A letter or digit together with Control.
     Command(char),
     Character(char),
+}
+
+impl Key {
+    /// Where there is no text, going back is the same as going left.
+    pub fn plain(self) -> Self {
+        match self {
+            Self::BackTab => Self::Left,
+            key => key,
+        }
+    }
 }

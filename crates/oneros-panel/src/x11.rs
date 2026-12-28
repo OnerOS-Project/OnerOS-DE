@@ -2361,7 +2361,7 @@ impl Shell {
     }
 
     fn key(&self, e: &KeyPressEvent) -> Result<Option<Key>> {
-        read_key(&self.conn, e)
+        Ok(read_key(&self.conn, e)?.map(Key::plain))
     }
 
     // Windows

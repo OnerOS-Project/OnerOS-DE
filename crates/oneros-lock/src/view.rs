@@ -1,14 +1,14 @@
 //! What the lock screen shows, and what clicks and keys do to it.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use oneros_core::appearance::Saver;
 use oneros_core::lock::Session;
 use oneros_draw::{Backdrop, Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
-use oneros_ui::controls::{SMALL, Touch, WARNING, button, cursor, typed};
+use oneros_ui::controls::{SMALL, Touch, WARNING, button};
 use oneros_ui::look::{SOFT, TEXT};
-use oneros_ui::{Key, Look, Place};
-use zeroize::{Zeroize as _, Zeroizing};
+use oneros_ui::{Button, Editing, Fields, Held, Input, Key, Look, Outcome, Place, Text};
 
 use crate::PREVIEW;
 use crate::wire::MAX_PASSWORD;
@@ -23,6 +23,8 @@ const CIRCLE: f32 = 146.0;
 const LAYOUTS: (f32, f32) = (340.0, 60.0);
 const MARGIN: f32 = 18.0;
 const CORNER: f32 = 44.0;
+/// Two clicks within this time and distance select everything.
+const TWICE: (Duration, u16) = (Duration::from_millis(400), 6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
@@ -68,6 +70,16 @@ pub struct Layout {
     pub name: String,
 }
 
+/// What people are asked about first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+    Deed(Deed),
+    /// Change to one of the other desktops.
+    Desktop(usize),
+    /// The same once more, because it ends the session. Not in a preview.
+    Sure(usize),
+}
+
 /// What does not change while the screen is locked.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -89,6 +101,8 @@ pub enum Request {
     Check,
     Layout(usize),
     Do(Deed),
+    /// Bring what is in the clipboard to [`View::paste`].
+    Paste,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +111,7 @@ enum Screen {
     Clock,
     Password,
     /// The question before an action, and whether the answer yes is chosen.
-    Question(Deed, bool),
+    Question(Ask, bool),
     /// Black, with a dim clock.
     Saver,
 }
@@ -139,7 +153,13 @@ pub struct View {
     stage: Place,
     facts: Facts,
     screen: Screen,
-    password: Zeroizing<String>,
+    password: Text,
+    /// Some of it came from the clipboard, which others must not see.
+    pasted: bool,
+    editing: Editing,
+    clicked: Option<(Instant, i16, i16)>,
+    /// The last click was the second of two.
+    twice: bool,
     reveal: bool,
     checking: bool,
     wrong: bool,
@@ -158,7 +178,42 @@ pub struct View {
     whole: bool,
 }
 
+impl Fields for View {
+    fn editing(&mut self) -> &mut Editing {
+        &mut self.editing
+    }
+
+    fn room(&self) -> (f32, f32) {
+        self.size
+    }
+
+    fn field_at(&mut self, at: (f32, f32)) -> Option<&mut Text> {
+        let place = self.password_place();
+        // A list may lie above it on a small screen.
+        if self.list_open.is_some() || !place.has(at.0, at.1) {
+            return None;
+        }
+        self.focus = None;
+        self.field()
+    }
+
+    fn field(&mut self) -> Option<&mut Text> {
+        let usable = self.screen == Screen::Password && !self.checking;
+        usable.then_some(&mut self.password)
+    }
+
+    fn is_mostly_text(&self) -> bool {
+        self.screen == Screen::Password
+    }
+}
+
 impl View {
+    /// The field without the button that shows the password.
+    fn password_place(&self) -> Place {
+        let Place { x, y, w, .. } = self.card();
+        Place::new(x + 26.0, y + 164.0, w - 52.0 - 46.0 - 8.0 - 44.0, 46.0)
+    }
+
     /// `size` and `stage` are in device pixels.
     pub fn new(
         scale: f32,
@@ -200,7 +255,11 @@ impl View {
             ),
             facts,
             screen: Screen::Clock,
-            password: Zeroizing::new(String::with_capacity(MAX_PASSWORD)),
+            password: Text::secret(MAX_PASSWORD),
+            pasted: false,
+            editing: Editing::default(),
+            clicked: None,
+            twice: false,
             reveal: false,
             checking: false,
             wrong: false,
@@ -223,7 +282,7 @@ impl View {
     }
 
     pub fn password(&self) -> &str {
-        &self.password
+        self.password.as_str()
     }
 
     /// What was chosen to go to, or nothing.
@@ -254,9 +313,8 @@ impl View {
     }
 
     fn forget(&mut self) {
-        // Overwrites it and keeps the room, so that typing never moves it.
-        self.password.zeroize();
-        self.reveal = false;
+        self.password.clear();
+        (self.reveal, self.pasted) = (false, false);
     }
 
     fn turn(&mut self, screen: Screen) {
@@ -268,6 +326,8 @@ impl View {
             self.desktop = None;
         }
         (self.hover, self.focus) = (None, None);
+        self.editing = Editing::default();
+        self.password.release();
     }
 
     /// Begin with the screensaver.
@@ -435,13 +495,99 @@ impl View {
             self.turn(Screen::Clock);
             return true;
         }
+        let at = (f32::from(x) / self.scale, f32::from(y) / self.scale);
+        match self.edit(&Input::Point(Some(at)), &mut Vec::new()) {
+            Outcome::Ignored => {}
+            outcome => {
+                self.whole = true;
+                return outcome != Outcome::Taken;
+            }
+        }
         let hover = self.at(x, y);
         let changed = std::mem::replace(&mut self.hover, hover) != hover;
         self.whole |= changed;
         changed
     }
 
-    pub fn click(&mut self, x: i16, y: i16) -> Option<Request> {
+    /// Pass something on to the field. `None` if it is not for it.
+    fn type_in(&mut self, input: &Input) -> Option<Option<Request>> {
+        let menu = self.editing.is_open();
+        let mut wishes = Vec::new();
+        let outcome = self.edit(input, &mut wishes);
+        // The menu reaches out of the card.
+        self.whole |= menu || self.editing.is_open();
+        // Nothing can be copied, so this is all it can ask for.
+        if !wishes.is_empty() {
+            return Some(Some(Request::Paste));
+        }
+        match outcome {
+            Outcome::Ignored => return None,
+            Outcome::Taken => return Some(None),
+            Outcome::Redraw => {}
+            Outcome::Edited => self.edited(),
+        }
+        Some(Some(Request::Redraw))
+    }
+
+    fn edited(&mut self) {
+        (self.wrong, self.focus) = (false, None);
+        self.pasted &= !self.password.is_empty();
+    }
+
+    pub fn paste(&mut self, text: &str) -> bool {
+        let Some(password) = self.field() else {
+            return false;
+        };
+        password.insert(text);
+        self.edited();
+        self.pasted = !self.password.is_empty();
+        self.reveal = false;
+        self.whole = true;
+        true
+    }
+
+    /// When to call [`Fields::hold`].
+    pub fn deadline(&self) -> Option<Instant> {
+        self.editing.deadline()
+    }
+
+    pub fn hold(&mut self) -> bool {
+        let opened = Fields::hold(self);
+        self.whole |= opened;
+        opened
+    }
+
+    pub fn release(&mut self) {
+        self.edit(&Input::Release, &mut Vec::new());
+    }
+
+    fn press(&mut self, x: i16, y: i16, button: Button, held: Held) -> Option<Option<Request>> {
+        let now = Instant::now();
+        let twice = button == Button::Main
+            && self
+                .clicked
+                .replace((now, x, y))
+                .is_some_and(|(then, a, b)| {
+                    now - then <= TWICE.0 && a.abs_diff(x).max(b.abs_diff(y)) <= TWICE.1
+                });
+        self.twice = twice;
+        self.type_in(&Input::Press {
+            at: (f32::from(x) / self.scale, f32::from(y) / self.scale),
+            button,
+            twice,
+            held,
+        })
+    }
+
+    /// The second button.
+    pub fn menu(&mut self, x: i16, y: i16) -> Option<Request> {
+        self.press(x, y, Button::Menu, Held::default()).flatten()
+    }
+
+    pub fn click(&mut self, x: i16, y: i16, held: Held) -> Option<Request> {
+        if let Some(request) = self.press(x, y, Button::Main, held) {
+            return request;
+        }
         self.whole = true;
         self.focus = None;
         match self.at(x, y) {
@@ -457,11 +603,14 @@ impl View {
 
     fn activate(&mut self, control: Control) -> Option<Request> {
         match control {
-            Control::Reveal => self.reveal = !self.reveal,
+            Control::Reveal => self.reveal = !self.reveal && !self.pasted,
             Control::Submit => return self.submit(),
-            Control::Deed(deed) => self.turn(Screen::Question(deed, false)),
+            Control::Deed(deed) => self.turn(Screen::Question(Ask::Deed(deed), false)),
             Control::Layouts => self.toggle(List::Layouts),
             Control::Desktops => self.toggle(List::Desktops),
+            Control::Desktop(Some(at)) if self.desktop != Some(at) => {
+                self.turn(Screen::Question(Ask::Desktop(at), false));
+            }
             Control::Desktop(at) => {
                 self.desktop = at;
                 self.list_open = None;
@@ -473,8 +622,20 @@ impl View {
             }
             Control::Cancel => self.turn(Screen::Password),
             Control::Agree => {
-                let Screen::Question(deed, _) = self.screen else {
-                    return None;
+                let deed = match self.screen {
+                    // A double click must not answer both questions.
+                    Screen::Question(Ask::Sure(_), _) if self.twice => return None,
+                    Screen::Question(Ask::Deed(deed), _) => deed,
+                    Screen::Question(Ask::Desktop(at), _) if !self.facts.preview => {
+                        self.turn(Screen::Question(Ask::Sure(at), false));
+                        return Some(Request::Redraw);
+                    }
+                    Screen::Question(Ask::Desktop(at) | Ask::Sure(at), _) => {
+                        self.turn(Screen::Password);
+                        self.desktop = Some(at);
+                        return Some(Request::Redraw);
+                    }
+                    _ => return None,
                 };
                 self.turn(Screen::Clock);
                 self.forget();
@@ -500,7 +661,11 @@ impl View {
         Some(Request::Check)
     }
 
-    pub fn key(&mut self, key: Key) -> Option<Request> {
+    pub fn key(&mut self, key: Key, held: Held) -> Option<Request> {
+        self.twice = false;
+        if let Some(request) = self.type_in(&Input::Key(key, held)) {
+            return request;
+        }
         let types = matches!(key, Key::Character(_) | Key::Backspace);
         self.whole |= !types || self.focus.is_some() || self.screen != Screen::Password;
         match self.screen {
@@ -511,25 +676,31 @@ impl View {
                 self.turn(Screen::Password);
                 // The first letter already belongs to the password.
                 match key {
-                    Key::Character(_) => self.type_key(key),
+                    Key::Character(_) => self.type_key(key, held),
                     _ => Some(Request::Redraw),
                 }
             }
-            Screen::Question(deed, yes) => match key {
+            Screen::Question(ask, yes) => match key {
                 Key::Escape => self.activate(Control::Cancel),
                 Key::Enter if yes => self.activate(Control::Agree),
                 Key::Enter => self.activate(Control::Cancel),
-                Key::Tab | Key::Left | Key::Right => {
-                    self.screen = Screen::Question(deed, !yes);
+                Key::Tab | Key::BackTab | Key::Left | Key::Right => {
+                    self.screen = Screen::Question(ask, !yes);
                     Some(Request::Redraw)
                 }
                 _ => None,
             },
-            Screen::Password => self.type_key(key),
+            Screen::Password => self.type_key(key, held),
         }
     }
 
-    fn type_key(&mut self, key: Key) -> Option<Request> {
+    fn type_key(&mut self, key: Key, held: Held) -> Option<Request> {
+        // Within the password once there is one, and not on a button.
+        let within = self.focus.is_none() && !self.password.is_empty();
+        let sideways = matches!(key, Key::Left | Key::Right | Key::Home | Key::End);
+        if within && sideways && !self.checking {
+            return self.password.key(key, held).then_some(Request::Redraw);
+        }
         match (key, self.focus) {
             (Key::Enter | Key::Character(' '), Some(control)) => return self.activate(control),
             (Key::Enter, None) => return self.submit(),
@@ -542,20 +713,16 @@ impl View {
                 self.forget();
                 self.turn(Screen::Clock);
             }
+            (Key::Tab, _) if held.shift => self.step(-1),
             (Key::Tab | Key::Right | Key::Down, _) => self.step(1),
-            (Key::Left | Key::Up, _) => self.step(-1),
+            (Key::BackTab | Key::Left | Key::Up, _) => self.step(-1),
             // The answer to the last one is still missing.
             _ if self.checking => return None,
-            (Key::Backspace, _) => {
-                self.password.pop()?;
-                (self.wrong, self.focus) = (false, None);
-            }
-            (Key::Character(c), _) => {
-                if c.is_control() || self.password.len() + c.len_utf8() > MAX_PASSWORD {
+            (Key::Backspace | Key::Character(_), _) => {
+                if !self.password.typed(key, held)? {
                     return None;
                 }
-                self.password.push(c);
-                (self.wrong, self.focus) = (false, None);
+                self.edited();
             }
             _ => return None,
         }
@@ -614,9 +781,10 @@ impl View {
                 self.draw_card(fonts);
                 self.draw_actions(fonts);
             }
-            Screen::Question(deed, yes) => self.draw_question(fonts, deed, yes),
+            Screen::Question(ask, yes) => self.draw_question(fonts, ask, yes),
         }
         self.draw_corners(fonts);
+        self.editing.draw(&mut self.painter, fonts, &self.look);
         whole
     }
 
@@ -693,25 +861,15 @@ impl View {
         painter.outline(left, top, width, 46.0, 9.0, line);
         painter.outline(left + 1.0, top + 1.0, width - 2.0, 44.0, 8.0, line);
         let (start, room) = (left + 16.0, width - 68.0);
-        if self.password.is_empty() {
-            let hint = if self.checking { "" } else { "Hasło" };
-            painter.text(fonts, hint, start + 6.0, middle, NORMAL, look.muted);
-            cursor(painter, start, middle);
+        if self.password.is_empty() && !self.checking {
+            painter.text(fonts, "Hasło", start + 6.0, middle, NORMAL, look.muted);
+        }
+        self.password.reveal(self.reveal);
+        let at = (start, middle);
+        if self.checking {
+            self.password.draw_still(painter, fonts, at, room);
         } else {
-            let end = if self.reveal {
-                typed(painter, fonts, &self.password, (start, middle), room)
-            } else {
-                // Equal dots; the oldest scroll out of the field.
-                let count = self.password.chars().count().min((room / 9.0) as usize);
-                for at in 0..count {
-                    let x = start + at as f32 * 9.0;
-                    painter.rounded(x, middle - 2.5, 5.0, 5.0, 2.5, TEXT);
-                }
-                start + count as f32 * 9.0
-            };
-            if !self.checking {
-                cursor(painter, end, middle);
-            }
+            self.password.draw(painter, fonts, &look, at, room);
         }
 
         for control in [Control::Reveal, Control::Submit] {
@@ -727,7 +885,9 @@ impl View {
                 let color = look.accent.foreground();
                 painter.icon(Icon::Forward, center - 9.0, middle - 9.0, 18.0, color);
             } else {
-                let color = if self.reveal || touch.hover {
+                let color = if self.pasted {
+                    look.muted
+                } else if self.reveal || touch.hover {
                     look.accent
                 } else {
                     SOFT
@@ -789,9 +949,26 @@ impl View {
         }
     }
 
-    fn draw_question(&mut self, fonts: &mut Fonts, deed: Deed, yes: bool) {
+    fn draw_question(&mut self, fonts: &mut Fonts, ask: Ask, yes: bool) {
         let place = self.question();
-        let (_, icon, _, question, detail) = deed.texts();
+        let (word, icon, question, detail) = match ask {
+            Ask::Deed(deed) => {
+                let (word, icon, _, question, detail) = deed.texts();
+                (word, icon, question.to_owned(), detail)
+            }
+            Ask::Desktop(at) => (
+                "Zmień",
+                Icon::Monitors,
+                format!("Zmienić środowisko na {}?", self.desktop_name(Some(at))),
+                "Po haśle ta sesja się zakończy, niezapisane zmiany przepadną.",
+            ),
+            Ask::Sure(_) => (
+                "Tak, zmień",
+                Icon::Monitors,
+                "Na pewno zakończyć tę sesję?".to_owned(),
+                "Wszystkie otwarte aplikacje zostaną zamknięte.",
+            ),
+        };
         let (look, center) = (self.look, place.x + place.w / 2.0);
         let (left, top) = (center - CIRCLE / 2.0, place.y - 28.0 - CIRCLE);
         let painter = &mut self.painter;
@@ -803,7 +980,10 @@ impl View {
         self.surface(place, 14.0);
         let painter = &mut self.painter;
         let title = TextStyle::strong(18.0);
-        painter.centered(fonts, question, center, place.y + 36.0, title, TEXT);
+        let used = fonts.width(&question, title, painter.scale());
+        let left = center - used.min(place.w - 40.0) / 2.0;
+        let middle = place.y + 36.0;
+        painter.text_within(fonts, &question, left, middle, title, TEXT, place.w - 40.0);
         let detail = if self.facts.preview {
             "To tylko podgląd, nic się nie stanie."
         } else {
@@ -814,7 +994,7 @@ impl View {
             let main = control == Control::Agree;
             let mut touch = self.touch(control);
             touch.focus = main == yes;
-            let name = if main { deed.texts().0 } else { "Anuluj" };
+            let name = if main { word } else { "Anuluj" };
             button(&mut self.painter, fonts, &look, name, place, main, touch);
         }
     }
@@ -927,6 +1107,12 @@ mod tests {
     use super::*;
     use oneros_core::appearance::Appearance;
 
+    const NONE: Held = Held {
+        control: false,
+        shift: false,
+        alt: false,
+    };
+
     fn view(size: (u32, u32)) -> View {
         let layout = |short: &str, name: &str| Layout {
             short: short.to_owned(),
@@ -964,7 +1150,7 @@ mod tests {
 
     fn type_text(view: &mut View, text: &str) {
         for c in text.chars() {
-            assert_eq!(view.key(Key::Character(c)), Some(Request::Redraw));
+            assert_eq!(view.key(Key::Character(c), NONE), Some(Request::Redraw));
         }
     }
 
@@ -975,7 +1161,7 @@ mod tests {
             .find(|c| c.0 == control)
             .unwrap()
             .1;
-        view.click((place.x + 5.0) as i16, (place.y + 5.0) as i16)
+        view.click((place.x + 5.0) as i16, (place.y + 5.0) as i16, NONE)
     }
 
     #[test]
@@ -991,7 +1177,8 @@ mod tests {
                 (|_: &mut View| {}) as fn(&mut View),
                 open,
                 |view| view.list_open = Some(List::Desktops),
-                |view| view.turn(Screen::Question(Deed::SwitchUser, true)),
+                |view| view.turn(Screen::Question(Ask::Deed(Deed::SwitchUser), true)),
+                |view| view.turn(Screen::Question(Ask::Sure(0), false)),
                 |view| view.turn(Screen::Saver),
             ] {
                 step(&mut view);
@@ -1016,32 +1203,32 @@ mod tests {
         let all = view.draw(&mut Fonts::default());
         assert_eq!(all.w, 1280.0, "also after several keys at once");
         let card = view.card();
-        view.key(Key::Character(' '));
+        view.key(Key::Character(' '), NONE);
         assert_eq!(view.draw(&mut Fonts::default()).w, card.w, "only the card");
-        assert_eq!(view.key(Key::Enter), Some(Request::Check));
-        assert_eq!(view.key(Key::Enter), None, "one check at a time");
-        assert_eq!(view.key(Key::Character('x')), None);
+        assert_eq!(view.key(Key::Enter, NONE), Some(Request::Check));
+        assert_eq!(view.key(Key::Enter, NONE), None, "one check at a time");
+        assert_eq!(view.key(Key::Character('x'), NONE), None);
         view.refuse();
         assert!(view.wrong && view.password().is_empty());
-        assert_eq!(view.key(Key::Enter), None, "nothing to check");
+        assert_eq!(view.key(Key::Enter, NONE), None, "nothing to check");
         type_text(&mut view, "a");
         assert!(!view.wrong);
-        view.key(Key::Escape);
+        view.key(Key::Escape, NONE);
         assert_eq!((view.screen, view.password()), (Screen::Clock, ""));
-        assert_eq!(view.key(Key::Escape), None);
+        assert_eq!(view.key(Key::Escape, NONE), None);
     }
 
     #[test]
     fn a_password_never_moves_in_memory() {
         let mut view = view((800, 600));
-        view.key(Key::Enter);
-        let place = view.password.as_ptr();
+        view.key(Key::Enter, NONE);
+        let place = view.password().as_ptr();
         for _ in 0..2 {
             for _ in 0..MAX_PASSWORD + 5 {
-                view.key(Key::Character('x'));
+                view.key(Key::Character('x'), NONE);
             }
             assert_eq!(view.password().len(), MAX_PASSWORD);
-            assert_eq!(view.password.as_ptr(), place);
+            assert_eq!(view.password().as_ptr(), place);
             view.refuse();
         }
     }
@@ -1049,18 +1236,18 @@ mod tests {
     #[test]
     fn actions_ask_first() {
         let mut view = view((1280, 800));
-        view.click(5, 5);
+        view.click(5, 5, NONE);
         type_text(&mut view, "tajne");
         click(&mut view, Control::Deed(Deed::Off));
         // Enter alone does not switch anything off.
-        view.key(Key::Enter);
+        view.key(Key::Enter, NONE);
         assert_eq!(view.screen, Screen::Password);
         click(&mut view, Control::Deed(Deed::Off));
-        view.key(Key::Right);
-        assert_eq!(view.key(Key::Enter), Some(Request::Do(Deed::Off)));
+        view.key(Key::Right, NONE);
+        assert_eq!(view.key(Key::Enter, NONE), Some(Request::Do(Deed::Off)));
         assert_eq!((view.screen, view.password()), (Screen::Clock, ""));
         view.facts.preview = true;
-        view.click(5, 5);
+        view.click(5, 5, NONE);
         click(&mut view, Control::Deed(Deed::Off));
         assert_eq!(click(&mut view, Control::Agree), Some(Request::Redraw));
     }
@@ -1079,18 +1266,18 @@ mod tests {
     #[test]
     fn the_keyboard_reaches_everything() {
         let mut view = view((1280, 800));
-        view.key(Key::Enter);
+        view.key(Key::Enter, NONE);
         let mut seen = Vec::new();
         for _ in 0..7 {
-            view.key(Key::Tab);
+            view.key(Key::Tab, NONE);
             seen.push(view.focus);
         }
         let deeds = Deed::ALL.map(|deed| Some(Control::Deed(deed)));
         assert_eq!(seen[..2], [Some(Control::Reveal), Some(Control::Submit)]);
         assert_eq!(seen[2..5], deeds);
         assert_eq!(seen[5..], [Some(Control::Layouts), None]);
-        view.key(Key::Left);
-        view.key(Key::Enter);
+        view.key(Key::Left, NONE);
+        view.key(Key::Enter, NONE);
         assert_eq!(view.list_open, Some(List::Layouts));
         assert_eq!(
             click(&mut view, Control::Layout(1)),
@@ -1103,13 +1290,26 @@ mod tests {
     fn another_desktop_is_chosen_for_one_attempt() {
         let mut view = with_desktops((1280, 800), 2);
         assert!(view.desktops().is_none(), "not beside the clock");
-        view.key(Key::Enter);
+        view.key(Key::Enter, NONE);
         assert_eq!(view.desktop(), "");
         click(&mut view, Control::Desktops);
         click(&mut view, Control::Desktop(Some(1)));
+        // Enter alone keeps this one.
+        view.key(Key::Enter, NONE);
+        assert_eq!((view.screen, view.desktop()), (Screen::Password, ""));
+        click(&mut view, Control::Desktops);
+        click(&mut view, Control::Desktop(Some(1)));
+        click(&mut view, Control::Agree);
+        let sure = Screen::Question(Ask::Sure(1), false);
+        assert_eq!((view.screen, view.desktop()), (sure, ""));
+        // The second half of a double click is no second answer.
+        click(&mut view, Control::Agree);
+        assert_eq!((view.screen, view.desktop()), (sure, ""));
+        view.key(Key::Right, NONE);
+        view.key(Key::Enter, NONE);
         assert_eq!((view.desktop(), view.list_open), ("d1", None));
         type_text(&mut view, "źle");
-        assert_eq!(view.key(Key::Enter), Some(Request::Check));
+        assert_eq!(view.key(Key::Enter, NONE), Some(Request::Check));
         view.refuse();
         assert_eq!(view.desktop(), "d1", "a slip of the finger");
         click(&mut view, Control::Desktops);
@@ -1120,5 +1320,39 @@ mod tests {
         assert_eq!(view.desktop(), "", "whoever comes next");
         let view = self::view((1280, 800));
         assert!(view.controls().iter().all(|c| c.0 != Control::Desktops));
+    }
+
+    #[test]
+    fn the_password_can_be_marked_and_pasted_but_not_read() {
+        let mut view = view((1280, 800));
+        type_text(&mut view, "tajne");
+        let place = view.password_place();
+        let at = ((place.x + 20.0) as i16, (place.y + 20.0) as i16);
+        assert_eq!(view.menu(at.0, at.1), Some(Request::Redraw));
+        assert!(view.editing.is_open());
+        view.draw(&mut Fonts::default());
+        view.key(Key::Escape, NONE);
+        assert_eq!((view.editing.is_open(), view.password()), (false, "tajne"));
+        // Nothing gets out.
+        view.key(Key::Command('a'), NONE);
+        assert_ne!(view.key(Key::Command('c'), NONE), Some(Request::Paste));
+        view.key(Key::Command('x'), NONE);
+        assert_eq!(view.password(), "tajne");
+        assert_eq!(view.key(Key::Command('v'), NONE), Some(Request::Paste));
+        assert!(view.paste("ze schowka\ndalej"));
+        assert_eq!(view.password(), "ze schowka");
+        // Whoever stands here must not see what was copied.
+        click(&mut view, Control::Reveal);
+        assert!(!view.reveal);
+        type_text(&mut view, "x");
+        click(&mut view, Control::Reveal);
+        assert!(!view.reveal);
+        view.key(Key::Command('a'), NONE);
+        view.key(Key::Backspace, NONE);
+        type_text(&mut view, "y");
+        click(&mut view, Control::Reveal);
+        assert!(view.reveal);
+        view.turn(Screen::Clock);
+        assert!(!view.paste("x"), "only into the field");
     }
 }

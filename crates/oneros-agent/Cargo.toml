@@ -16,5 +16,4 @@ oneros-ui.workspace = true
 oneros-x11.workspace = true
 # The same D-Bus library as in the session manager. polkit speaks nothing else.
 rustbus.workspace = true
-# Overwrites passwords in a way that the compiler does not remove.
-zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+zeroize.workspace = true

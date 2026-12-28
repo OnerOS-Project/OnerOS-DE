@@ -13,3 +13,5 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nix = { workspace = true, features = ["poll", "time"] }
 oneros-core.workspace = true
 oneros-draw.workspace = true
+# For fields with passwords.
+zeroize.workspace = true

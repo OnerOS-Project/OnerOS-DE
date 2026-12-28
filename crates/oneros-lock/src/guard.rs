@@ -12,6 +12,7 @@ use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::unistd::Pid;
 use oneros_ui::{due, timeout};
+use oneros_x11::app::held;
 use oneros_x11::{Result, grab, lock_owner, read_key, set_class};
 use x11rb::connection::Connection as _;
 use x11rb::errors::ReplyError;
@@ -169,6 +170,7 @@ pub fn run(role: Role, tell: bool) -> Result<()> {
     );
     let events = EventMask::KEY_PRESS
         | EventMask::BUTTON_PRESS
+        | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION
         | EventMask::VISIBILITY_CHANGE;
     let cover = conn.generate_id()?;
@@ -345,12 +347,16 @@ impl Guard {
                     self.tell(Input::Caps(caps));
                 }
                 if let Some(key) = read_key(&self.conn, e)? {
-                    self.tell(Input::Key(key));
+                    self.tell(Input::Key(key, held(e.state)));
                 }
             }
             Event::ButtonPress(e) if e.detail == 1 => {
-                self.tell(Input::Click(e.root_x, e.root_y));
+                self.tell(Input::Click(e.root_x, e.root_y, held(e.state)));
             }
+            Event::ButtonPress(e) if e.detail == 3 => {
+                self.tell(Input::Menu(e.root_x, e.root_y));
+            }
+            Event::ButtonRelease(e) if e.detail == 1 => self.tell(Input::Release),
             Event::MotionNotify(e) => self.tell(Input::Move(e.root_x, e.root_y)),
             Event::VisibilityNotify(e) if e.state != Visibility::UNOBSCURED => self.raise()?,
             Event::ConfigureNotify(e) if e.window == self.root => {

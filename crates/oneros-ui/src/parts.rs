@@ -435,7 +435,7 @@ impl<T> Question<T> {
             Key::Enter if self.yes => return Answer::Yes,
             Key::Enter => return Answer::No,
             Key::Tab => self.yes = !self.yes,
-            Key::Left | Key::Right if self.text.is_none() => self.yes = !self.yes,
+            Key::Left | Key::Right | Key::BackTab if self.text.is_none() => self.yes = !self.yes,
             key => {
                 if let Some(text) = &mut self.text
                     && text.key(key, held)

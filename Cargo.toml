@@ -10,6 +10,8 @@ publish = false
 
 [workspace.dependencies]
 nix = { version = "0.32", default-features = false }
+# Overwrites passwords in a way that the compiler does not remove.
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 oneros-core = { path = "crates/oneros-core" }
 oneros-draw = { path = "crates/oneros-draw" }
 oneros-image = { path = "crates/oneros-image" }
