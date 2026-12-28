@@ -27,6 +27,8 @@ make run        # build, then open the desktop in a nested window
 make test-run   # the same session headless, with a crash recovery test
 ```
 
+`make run SOUND=1` also gives the nested session the sound server of your computer: programs in it can be heard, and its volume, outputs and mute are then those of your computer. Without it the volume there is only a preview. The keys for the volume reach it only in full screen, see below; before that they belong to your desktop.
+
 `make run` starts `oneros-session` with `dev/session.conf` inside Xephyr. Logs appear in the terminal. Ctrl-C ends it with status 0. Closing the window also ends it, but after about 3 seconds and with status 1; see the known gaps in [SESSION.md](SESSION.md). Home, configuration, runtime directory and D-Bus are private to the run and deleted afterwards.
 
 You see the wallpaper, panel, dock and start menu. The look is set in `dev/appearance.conf`: accent, Glass, wallpaper, window frames. What you choose in the settings lasts until the session ends; change the file to keep it. The start menu offers the applications of your system; they run inside the nested session, with an empty home directory that is deleted afterwards. To quit, right-click the desktop and choose "Quit", or log out from the start menu. Both end only the nested session. The nested session is X11 only.

@@ -38,8 +38,8 @@ build: ## Debug build (default)
 release: ## Optimised build
 	$(CARGO) build --workspace --locked --release
 
-run: build ## Open the desktop in a nested window
-	$(PYTHON) scripts/dev-run.py
+run: build ## Open the desktop in a nested window; SOUND=1 lets it use your sound
+	$(PYTHON) scripts/dev-run.py $(if $(SOUND),--sound)
 
 test: ## Run all Rust tests
 	$(CARGO) test --workspace --locked

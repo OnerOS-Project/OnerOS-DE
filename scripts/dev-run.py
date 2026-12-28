@@ -2,6 +2,7 @@
 """Run OnerOS DE in a nested X session, isolated from the host desktop.
 
 Usage: dev-run.py           open a window; logs go to this terminal, Ctrl-C ends it
+       dev-run.py --sound   the same, and let it use and change the sound of this computer
        dev-run.py --check   headless self-test: start, crash recovery, clean stop
 
 Build first; `make run` and `make test-run` do that.
@@ -35,6 +36,15 @@ def wait_for(condition, seconds=10):
             return value
         time.sleep(0.05)
     sys.exit(f"FAIL  timed out waiting for {condition.__name__}")
+
+
+def host_sound():
+    """The sound server of the desktop around, which only `--sound` lets in."""
+    own = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "pulse/native")
+    server = os.environ.get("PULSE_SERVER") or f"unix:{own}"
+    if server == f"unix:{own}" and not own.is_socket():
+        sys.exit(f"there is no sound server at {own}")
+    return {"PULSE_SERVER": server}
 
 
 def self_test(proc, children, how):
@@ -223,23 +233,24 @@ def lock_test(manager, launcher, menu):
 
 def main():
     check = sys.argv[1:] == ["--check"]
-    if sys.argv[1:] and not check:
+    sound = sys.argv[1:] == ["--sound"]
+    if sys.argv[1:] and not check and not sound:
         sys.exit(__doc__)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     if check:
         # Once for each way to quit.
         return run("start") or run("desktop")
-    return run()
+    return run(extra=host_sound() if sound else {})
 
 
-def run(check=None):
+def run(check=None, extra=None):
     if check:
         nested.t_start("headless", 1024, 768)
     else:
         nested.t_start("window", 1280, 800)
     tail = helper = None
     try:
-        env = dict(nested.session.env)
+        env = dict(nested.session.env) | (extra or {})
         # A copy, so that Personalization can change it without touching the original.
         settings = pathlib.Path(env["XDG_CONFIG_HOME"], "oneros")
         settings.mkdir()
