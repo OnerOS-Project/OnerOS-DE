@@ -4,10 +4,11 @@
 use oneros_draw::{Fonts, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
 
-use crate::look::{Look, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::overview::{VEIL, grid};
 use crate::windows::{self, CAPTION, SHAPE, Shown};
+use oneros_ui::Key;
+use oneros_ui::look::{Look, TEXT};
 
 pub const RADIUS: f32 = 10.0;
 const MARGIN: f32 = 24.0;

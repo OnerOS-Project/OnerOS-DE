@@ -6,9 +6,10 @@ use oneros_core::color::Rgb;
 use oneros_core::entry::fold;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
-use crate::look::{Look, Place, SOFT, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::system::State;
+use oneros_ui::Key;
+use oneros_ui::look::{Look, Place, SOFT, TEXT};
 
 /// Largest size, and the least that window managers should allow.
 pub const SIZE: (f32, f32) = (980.0, 648.0);

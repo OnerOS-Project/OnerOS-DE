@@ -9,9 +9,10 @@ use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 
 use crate::agenda::{Agenda, Event, holiday, is_free, weeks};
-use crate::clock::{day_month, month_name, weekday_name};
-use crate::look::{Look, Place, SOFT, TEXT};
-use crate::menu::Key;
+use oneros_ui::Key;
+use oneros_ui::clock::{day_month, month_name, weekday_name};
+use oneros_ui::controls::{WARNING, cursor, typed};
+use oneros_ui::look::{Look, Place, SOFT, TEXT};
 
 pub const SIZE: (f32, f32) = (980.0, 584.0);
 pub const LEAST: (f32, f32) = (640.0, 440.0);
@@ -979,7 +980,7 @@ impl Calendar {
         let bottom = self.size.1 - EDGE - FIELD - 14.0;
         let hidden = count.saturating_sub(self.skip + room);
         if !self.problem.is_empty() {
-            let color = Rgb::new(0xf8, 0x71, 0x71);
+            let color = WARNING;
             painter.text_within(fonts, self.problem, x, bottom, SMALL, color, w);
         } else if hidden > 0 {
             let more = format!("i jeszcze {hidden}, przewiń");
@@ -1008,8 +1009,8 @@ impl Calendar {
                     if self.text.is_empty() {
                         painter.text(fonts, "18:00 kino", left, middle, NORMAL, look.muted);
                     } else {
-                        let end = tail(painter, fonts, &self.text, (left, middle), w - 18.0);
-                        painter.fill(end + 1.0, middle - 8.0, 1.0, 16.0, TEXT);
+                        let end = typed(painter, fonts, &self.text, (left, middle), w - 18.0);
+                        cursor(painter, end, middle);
                     }
                 }
                 Control::Add => {
@@ -1056,7 +1057,7 @@ impl Calendar {
         if !draft.whole_day {
             painter.centered(fonts, "do", x + VALUES + 108.0, y + 237.0, NORMAL, SOFT);
         }
-        let color = Rgb::new(0xf8, 0x71, 0x71);
+        let color = WARNING;
         painter.text(fonts, draft.problem, x + 22.0, y + 327.0, SMALL, color);
 
         for (control, Place { x, y, w, h }) in controls {
@@ -1081,9 +1082,9 @@ impl Calendar {
                     if text.is_empty() && !focus {
                         painter.text(fonts, "Nazwa", left, middle, NORMAL, look.muted);
                     }
-                    let end = tail(painter, fonts, text, (left, middle), w - 26.0);
+                    let end = typed(painter, fonts, text, (left, middle), w - 26.0);
                     if focus {
-                        painter.fill(end + 1.0, middle - 8.0, 1.0, 16.0, TEXT);
+                        cursor(painter, end, middle);
                     }
                 }
                 Control::DayBefore | Control::DayAfter => {
@@ -1133,24 +1134,6 @@ impl Calendar {
             }
         }
     }
-}
-
-/// Draw the end of a text that is being typed, and return where it ends.
-fn tail(
-    painter: &mut Painter,
-    fonts: &mut Fonts,
-    text: &str,
-    (left, middle): (f32, f32),
-    room: f32,
-) -> f32 {
-    let mut seen = text;
-    while fonts.width(seen, NORMAL, painter.scale()) > room {
-        let mut chars = seen.chars();
-        chars.next();
-        seen = chars.as_str();
-    }
-    // The room is known to be enough, so nothing is shortened.
-    left + painter.text_within(fonts, seen, left, middle, NORMAL, TEXT, room + 8.0)
 }
 
 /// Events that begin soon, shown below the panel until they are clicked.

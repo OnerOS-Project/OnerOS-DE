@@ -12,6 +12,7 @@ publish = false
 nix = { version = "0.32", default-features = false }
 oneros-core = { path = "crates/oneros-core" }
 oneros-draw = { path = "crates/oneros-draw" }
+oneros-ui = { path = "crates/oneros-ui" }
 oneros-x11 = { path = "crates/oneros-x11" }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 x11rb = "0.14"
@@ -30,6 +31,9 @@ expect_used = "warn"
 opt-level = 2
 
 [profile.dev.package.oneros-draw]
+opt-level = 2
+
+[profile.dev.package.oneros-ui]
 opt-level = 2
 
 [profile.dev.package.oneros-x11]

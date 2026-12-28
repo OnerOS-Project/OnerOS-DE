@@ -10,9 +10,10 @@ use crate::apps::{App, Apps, MAX_PINS};
 use crate::categories::{self, Strip};
 use crate::files::Kind;
 use crate::leave::{Abilities, Group, Leave, Reply};
-use crate::look::{Look, TEXT};
 use crate::preferences::Page;
 use crate::system::{Power, Toggle};
+use oneros_ui::Key;
+use oneros_ui::look::{Look, TEXT};
 
 const PADDING: f32 = 6.0;
 const WIDTH: f32 = 420.0;
@@ -82,23 +83,6 @@ pub enum Action {
     /// The surface has another size now.
     Resize,
     Power(Power),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Up,
-    Down,
-    Left,
-    Right,
-    Tab,
-    PageUp,
-    PageDown,
-    Home,
-    End,
-    Enter,
-    Escape,
-    Backspace,
-    Character(char),
 }
 
 /// A row after the applications.

@@ -6,8 +6,8 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
 use crate::face::Face;
-use crate::look::{Look, SOFT, TEXT};
 use crate::windows;
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Largest size of a picture.
 const SIZE: (f32, f32) = (200.0, 125.0);

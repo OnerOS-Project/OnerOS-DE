@@ -16,7 +16,7 @@
 //! The pixmaps vanish with the wallpaper process; readers must expect that.
 
 use oneros_core::color::Rgb;
-use oneros_draw::Pixmap;
+use oneros_draw::{Backdrop, Pixmap};
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -46,14 +46,6 @@ pub struct Wallpaper {
     pub glass: Option<Glass>,
     /// Percent.
     pub least_opacity: u8,
-}
-
-/// What lies below one surface, both as large as the surface.
-pub struct Backdrop {
-    pub sharp: Pixmap,
-    pub blurred: Pixmap,
-    /// Least opacity of glass, 0.0 to 1.0.
-    pub least_opacity: f64,
 }
 
 impl Wallpaper {

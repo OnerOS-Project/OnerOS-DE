@@ -10,10 +10,11 @@ use oneros_x11::Backdrop;
 use crate::apps::{App, Apps};
 use crate::face::Face;
 use crate::files;
-use crate::look::{Look, Place, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::preferences::Page;
 use crate::search::Found;
+use oneros_ui::Key;
+use oneros_ui::look::{Look, Place, TEXT};
 
 const PADDING: f32 = 14.0;
 pub const RADIUS: f32 = 12.0;

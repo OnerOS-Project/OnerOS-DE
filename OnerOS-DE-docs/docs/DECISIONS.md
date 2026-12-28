@@ -47,6 +47,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-039 | Start menu | Categories in one row that scrolls; account and power behind two buttons, with a question |
 | D-040 | Content of windows | The server keeps it for all windows but fullscreen ones; no compositing manager |
 | D-041 | Calendar | A window of the shell process; events in an iCalendar file |
+| D-042 | Shared UI code | A small library of our own, `oneros-ui`; no toolkit |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -235,6 +236,13 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** The clock leads to a calendar with events, and reminders have to come while no window is open.
 **Decision:** The calendar is a window of `oneros-panel`, like the settings (D-038). Events are kept in one iCalendar file.
 **Consequences:** The timer of the clock, which wakes once a minute anyway, also looks for reminders, so no further process is needed. Other programs can read the events. A fault in the calendar affects the panel, which the session manager restarts. There is no synchronization with other computers.
+
+### D-042: Shared UI code (2026-12-28)
+
+**Context:** The lock screen, and later the file manager and task manager, need the timers, popups and controls that were inside the panel.
+**Decision:** They move to a library, `oneros-ui`, which knows no display server. Popups, grabs and the reading of keys on X11 are in `oneros-x11`.
+**Alternatives:** `iced`, `egui` and `slint` bring their own look and event loop, and more memory; GTK and Qt are not in Rust, and Qt needs C++.
+**Consequences:** No new dependency. It is a first version: controls move there once a second program needs them, not before.
 
 ## Proposals requiring validation
 

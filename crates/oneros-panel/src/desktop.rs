@@ -9,7 +9,7 @@ use oneros_core::entry::{Entry, fold};
 use oneros_draw::{Fonts, Icon, Ink, Painter, Pixmap, TextStyle};
 
 use crate::apps::{self, App};
-use crate::look::{Look, SOFT, TEXT};
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Size of the area of one icon.
 pub const TILE: (f32, f32) = (96.0, 88.0);

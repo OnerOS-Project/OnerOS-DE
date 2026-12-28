@@ -147,7 +147,7 @@ A choice applies at once: the panel writes `appearance.conf`, keeping comments, 
 
 **One process:** panel, dock and start menu share one process, so that fonts are loaded once and there is one connection to the display. If it crashes, all three return together (D-022).
 
-`oneros-draw` holds the drawing code for all shell components and `oneros-panel/src/view.rs` the look; neither knows about X11, which is confined to `x11.rs` and `x11/`.
+`oneros-draw` holds the drawing code for all shell components, and `oneros-ui` colours, keys, timers, dates and simple controls. Neither knows about X11, and nor do the surfaces of the panel: X11 is confined to `oneros-x11`, which also opens popups and reads keys, and to `x11.rs` and `x11/` in the panel.
 
 The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, or `~/.config/oneros/appearance.conf`:
 

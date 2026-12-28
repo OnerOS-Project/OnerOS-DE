@@ -4,8 +4,8 @@
 use oneros_draw::{Fonts, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
-use crate::look::{Look, SOFT, TEXT};
 use crate::windows::{self, SHAPE, Shown};
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 const PADDING: f32 = 14.0;
 /// Space between a tile's edge and what it holds.

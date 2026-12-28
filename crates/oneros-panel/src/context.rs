@@ -7,9 +7,10 @@ use crate::desktop;
 use crate::dock::Item;
 use crate::face::Face;
 use crate::files::Kind;
-use crate::look::{Look, SOFT, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::preferences::Page;
+use oneros_ui::Key;
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 const WIDTH: f32 = 250.0;
 const PADDING: f32 = 6.0;

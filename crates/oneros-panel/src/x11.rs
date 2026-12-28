@@ -21,29 +21,29 @@ use oneros_core::color::Rgb;
 use oneros_core::settings;
 use oneros_core::toolkit;
 use oneros_draw::{Fonts, Icon, Pixmap};
+use oneros_ui::clock::MinuteTimer;
+use oneros_ui::{Key, Look, due, timeout};
 use oneros_x11::{
-    Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, round_corners, upload,
+    Area, Backdrop, Wallpaper, WallpaperAtoms, create_window, download, grab, keep_picture, place,
+    read_key, read32, round_corners, show_popup, ungrab, upload, whole,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
-use xkeysym::Keysym;
 
 use crate::Result;
 use crate::agenda::Agenda;
 use crate::apps::{self, Apps};
 use crate::calendar::{Calendar, Reminder};
 use crate::capture::Capture;
-use crate::clock::MinuteTimer;
 use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
 use crate::leave::Abilities;
-use crate::look::Look;
-use crate::menu::{self, Action, Key, Menu};
+use crate::menu::{self, Action, Menu};
 use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::preferences::{Page, Preferences};
@@ -272,27 +272,15 @@ struct Deadlines {
 
 impl Deadlines {
     fn timeout(&self) -> PollTimeout {
-        let next = [
+        timeout([
             self.show,
             self.hide,
             self.screenshot,
             self.icons,
             self.switcher,
             self.frame,
-        ]
-        .into_iter()
-        .flatten()
-        .min();
-        next.map_or(PollTimeout::NONE, |at| {
-            // Rounded up, or we would wake just before the time.
-            let wait = at.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
-            PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX)
-        })
+        ])
     }
-}
-
-fn due(deadline: &mut Option<Instant>) -> bool {
-    deadline.take_if(|at| *at <= Instant::now()).is_some()
 }
 
 struct Shell {
@@ -424,33 +412,8 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
     }
 }
 
-fn whole(picture: &Pixmap) -> Area {
-    Area {
-        x: 0,
-        y: 0,
-        width: picture.width(),
-        height: picture.height(),
-    }
-}
-
-/// Create a window that is not shown yet. Its position is set later.
 fn window(conn: &RustConnection, root: Window, events: EventMask, popup: bool) -> Result<Window> {
-    let window = conn.generate_id()?;
-    let aux = CreateWindowAux::new()
-        .event_mask(events)
-        .override_redirect(u32::from(popup))
-        // Keeps the content on the server when the window is not resized.
-        .bit_gravity(Gravity::NORTH_WEST);
-    let (depth, class) = (x11rb::COPY_DEPTH_FROM_PARENT, WindowClass::INPUT_OUTPUT);
-    conn.create_window(depth, window, root, 0, 0, 1, 1, 0, class, 0, &aux)?;
-    conn.change_property8(
-        PropMode::REPLACE,
-        window,
-        AtomEnum::WM_CLASS,
-        AtomEnum::STRING,
-        b"oneros-panel\0oneros-panel\0",
-    )?;
-    Ok(window)
+    create_window(conn, root, "oneros-panel", events, popup)
 }
 
 /// Whether the session runs in a window of another desktop.
@@ -717,13 +680,7 @@ impl Shell {
     }
 
     fn place(&self, window: Window, area: Area) -> Result<()> {
-        let place = ConfigureWindowAux::new()
-            .x(area.x)
-            .y(area.y)
-            .width(area.width)
-            .height(area.height);
-        self.conn.configure_window(window, &place)?;
-        Ok(())
+        place(&self.conn, window, area)
     }
 
     // Events
@@ -1736,27 +1693,22 @@ impl Shell {
         picture: &Pixmap,
         radius: f32,
     ) -> Result<Window> {
-        let conn = &self.conn;
-        let window = window(conn, self.root, events, true)?;
-        self.place(window, area)?;
-        self.round(window, area, radius)?;
-        self.keep_picture(window, picture)?;
-        conn.map_window(window)?;
-        Ok(window)
+        let (on, radius) = ((self.root, self.gc), self.pixels(radius) as i32);
+        show_popup(
+            &self.conn,
+            on,
+            "oneros-panel",
+            events,
+            area,
+            picture,
+            radius,
+        )
     }
 
     /// Give a window its picture as the background, which the server then draws
     /// without asking us.
     fn keep_picture(&self, window: Window, picture: &Pixmap) -> Result<()> {
-        let (conn, pixmap) = (&self.conn, self.conn.generate_id()?);
-        let (width, height) = (picture.width() as u16, picture.height() as u16);
-        conn.create_pixmap(24, pixmap, self.root, width, height)?;
-        upload(conn, pixmap, self.gc, picture, whole(picture))?;
-        let aux = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
-        conn.change_window_attributes(window, &aux)?;
-        // The server keeps it as long as the window needs it.
-        conn.free_pixmap(pixmap)?;
-        Ok(())
+        keep_picture(&self.conn, window, self.gc, picture)
     }
 
     fn round(&self, window: Window, area: Area, radius: f32) -> Result<()> {
@@ -1765,22 +1717,12 @@ impl Shell {
     }
 
     fn grab(&self) -> Result<bool> {
-        let (now, free) = (x11rb::CURRENT_TIME, GrabMode::ASYNC);
-        let events =
-            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
-        let none = x11rb::NONE;
-        let conn = &self.conn;
-        let keyboard = conn.grab_keyboard(false, self.root, now, free, free)?;
         // Events in our own windows still arrive there, all others at the root.
-        let pointer = conn.grab_pointer(true, self.root, events, free, free, none, none, now)?;
-        let (keyboard, pointer) = (keyboard.reply()?.status, pointer.reply()?.status);
-        Ok(keyboard == GrabStatus::SUCCESS && pointer == GrabStatus::SUCCESS)
+        grab(&self.conn, self.root, true)
     }
 
     fn ungrab(&self) -> Result<()> {
-        self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
-        self.conn.ungrab_pointer(x11rb::CURRENT_TIME)?;
-        Ok(())
+        ungrab(&self.conn)
     }
 
     fn close_menu(&mut self) -> Result<()> {
@@ -1961,40 +1903,8 @@ impl Shell {
         }
     }
 
-    /// What a key press means on the current layout.
     fn key(&self, e: &KeyPressEvent) -> Result<Option<Key>> {
-        let map = self.conn.get_keyboard_mapping(e.detail, 1)?.reply()?;
-        let state = u16::from(e.state);
-        let shift = usize::from(state & u16::from(ModMask::SHIFT) != 0);
-        let level3 = usize::from(state & u16::from(ModMask::M5) != 0);
-        let group = usize::from(state >> 13 & 1);
-        // Groups 1 and 2 with two levels each, then the levels reached by AltGr.
-        let columns = [2 * group + 4 * level3 + shift, 2 * group + shift, shift, 0];
-        let Some(symbol) = columns
-            .into_iter()
-            .filter_map(|column| map.keysyms.get(column).copied())
-            .find(|symbol| *symbol != x11rb::NO_SYMBOL)
-        else {
-            return Ok(None);
-        };
-        let commands = u16::from(ModMask::CONTROL | ModMask::M1 | ModMask::M4);
-        Ok(match Keysym::from(symbol) {
-            Keysym::Up => Some(Key::Up),
-            Keysym::Down => Some(Key::Down),
-            Keysym::Left => Some(Key::Left),
-            Keysym::Right => Some(Key::Right),
-            Keysym::Tab => Some(Key::Tab),
-            Keysym::ISO_Left_Tab => Some(Key::Left),
-            Keysym::Prior => Some(Key::PageUp),
-            Keysym::Next => Some(Key::PageDown),
-            Keysym::Home => Some(Key::Home),
-            Keysym::End => Some(Key::End),
-            Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
-            Keysym::Escape => Some(Key::Escape),
-            Keysym::BackSpace => Some(Key::Backspace),
-            _ if state & commands != 0 => None,
-            symbol => symbol.key_char().map(Key::Character),
-        })
+        read_key(&self.conn, e)
     }
 
     // Windows

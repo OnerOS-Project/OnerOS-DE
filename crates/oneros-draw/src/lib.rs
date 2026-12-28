@@ -28,6 +28,13 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
+    pub const fn light(size: f32) -> Self {
+        Self {
+            size,
+            weight: Weight::LIGHT,
+        }
+    }
+
     pub const fn normal(size: f32) -> Self {
         Self {
             size,
@@ -53,6 +60,14 @@ impl TextStyle {
 /// The usual text of the interface.
 pub const NORMAL: TextStyle = TextStyle::normal(13.0);
 pub const STRONG: TextStyle = TextStyle::strong(13.0);
+
+/// What lies below one surface, both as large as the surface.
+pub struct Backdrop {
+    pub sharp: Pixmap,
+    pub blurred: Pixmap,
+    /// Least opacity of glass, 0.0 to 1.0.
+    pub least_opacity: f64,
+}
 
 /// A colour that may be translucent.
 #[derive(Clone, Copy, Debug, PartialEq)]

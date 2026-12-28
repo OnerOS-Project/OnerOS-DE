@@ -516,10 +516,10 @@ dependencies = [
  "nix",
  "oneros-core",
  "oneros-draw",
+ "oneros-ui",
  "oneros-x11",
  "resvg",
  "x11rb",
- "xkeysym",
 ]
 
 [[package]]
@@ -528,6 +528,16 @@ version = "0.0.0"
 dependencies = [
  "nix",
  "oneros-core",
+]
+
+[[package]]
+name = "oneros-ui"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "nix",
+ "oneros-core",
+ "oneros-draw",
 ]
 
 [[package]]
@@ -559,7 +569,9 @@ version = "0.0.0"
 dependencies = [
  "oneros-core",
  "oneros-draw",
+ "oneros-ui",
  "x11rb",
+ "xkeysym",
 ]
 
 [[package]]

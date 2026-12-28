@@ -2,8 +2,7 @@
 
 use oneros_core::appearance::{Appearance, GLASS_MUTED, GLASS_RAISED, GLASS_TINT, Style};
 use oneros_core::color::Rgb;
-use oneros_draw::{Ink, Painter};
-use oneros_x11::Backdrop;
+use oneros_draw::{Backdrop, Ink, Painter};
 
 const WHITE: Rgb = Rgb::new(0xff, 0xff, 0xff);
 pub const TEXT: Rgb = WHITE;

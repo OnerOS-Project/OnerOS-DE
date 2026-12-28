@@ -3,7 +3,7 @@
 use oneros_core::entry::Entry;
 use oneros_draw::{Fonts, Icon, Painter, TextStyle};
 
-use crate::look::{Look, SOFT, TEXT};
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 pub const HEIGHT: f32 = 48.0;
 const PILL: f32 = 28.0;

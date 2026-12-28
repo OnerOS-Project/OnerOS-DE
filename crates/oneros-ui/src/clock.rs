@@ -1,5 +1,6 @@
 //! The clock text, and a timer that fires when it has to change.
 
+use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::Duration;
 
@@ -8,8 +9,12 @@ use nix::errno::Errno;
 use nix::sys::time::TimeSpec;
 use nix::sys::timerfd::{ClockId, Expiration, TimerFd, TimerFlags, TimerSetTimeFlags};
 
-use crate::Result;
-use crate::view::Clock;
+/// The text in the panel.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    pub time: String,
+    pub date: String,
+}
 
 const DAYS: [&str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
 const MONTHS: [&str; 12] = [
@@ -83,13 +88,13 @@ fn text<Tz: TimeZone>(now: &DateTime<Tz>) -> Clock {
 pub struct MinuteTimer(TimerFd);
 
 impl MinuteTimer {
-    pub fn new() -> Result<Self> {
+    pub fn new() -> io::Result<Self> {
         let flags = TimerFlags::TFD_NONBLOCK | TimerFlags::TFD_CLOEXEC;
         Ok(Self(TimerFd::new(ClockId::CLOCK_REALTIME, flags)?))
     }
 
     /// The text for now. Sets the timer for the next one.
-    pub fn next(&self) -> Result<Clock> {
+    pub fn next(&self) -> io::Result<Clock> {
         // Clears an expired timer. Neither error matters: the timer has not
         // expired, or the system time was changed.
         match self.0.wait() {
@@ -98,7 +103,7 @@ impl MinuteTimer {
         }
         let now = Local::now();
         let minute = (now.timestamp().div_euclid(60) + 1) * 60;
-        let at = TimeSpec::from_duration(Duration::from_secs(minute.try_into()?));
+        let at = TimeSpec::from_duration(Duration::from_secs(minute.max(0).cast_unsigned()));
         // An absolute time is also right after the computer was asleep.
         self.0.set(
             Expiration::OneShot(at),

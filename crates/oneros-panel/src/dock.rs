@@ -5,7 +5,7 @@ use oneros_x11::Backdrop;
 
 use crate::apps::App;
 use crate::face::Face;
-use crate::look::{Look, SOFT, TEXT};
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 /// Space between the dock and the edge of the screen.
 pub const GAP: f32 = 8.0;

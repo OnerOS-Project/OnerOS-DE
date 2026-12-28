@@ -10,11 +10,12 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::agenda::{Agenda, holiday, is_free};
-use crate::clock::{day_month, long_date, month_name};
-use crate::look::{Look, Place, SOFT, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::preferences::Page;
 use crate::system::{State, Toggle, Volume};
+use oneros_ui::Key;
+use oneros_ui::clock::{day_month, long_date, month_name};
+use oneros_ui::look::{Look, Place, SOFT, TEXT};
 
 const WIDTH: f32 = 352.0;
 const PADDING: f32 = 14.0;

@@ -2,9 +2,10 @@
 
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, STRONG, TextStyle};
 
-use crate::look::{Look, SOFT, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::system::Power;
+use oneros_ui::Key;
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 const LIST: (f32, f32) = (232.0, 144.0);
 const QUESTION: (f32, f32) = (320.0, 150.0);

@@ -4,9 +4,10 @@ use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
 
-use crate::look::{Look, SOFT, TEXT};
-use crate::menu::{Action, Key};
+use crate::menu::Action;
 use crate::windows::{self, CAPTION, SHAPE, Shown};
+use oneros_ui::Key;
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 pub const VEIL: Ink = Ink {
     color: Rgb::new(0x0c, 0x0e, 0x12),

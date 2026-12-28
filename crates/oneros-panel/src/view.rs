@@ -3,7 +3,8 @@
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
-use crate::look::{Look, SOFT, TEXT};
+use oneros_ui::clock::Clock;
+use oneros_ui::look::{Look, SOFT, TEXT};
 
 const MARGIN: f32 = 8.0;
 /// Narrower search fields hold only their icon.
@@ -23,12 +24,6 @@ pub struct Workspaces {
     pub count: u32,
     pub current: u32,
     pub occupied: Vec<u32>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Clock {
-    pub time: String,
-    pub date: String,
 }
 
 /// The search field while the search is open.
