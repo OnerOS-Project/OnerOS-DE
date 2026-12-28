@@ -60,6 +60,16 @@ This file records currently agreed project direction. Update it when a decision 
 | D-052 | Several monitors | Panel and dock on the main one; settings add either to all others |
 | D-053 | Text fields | One common field with selection and a menu; passwords can be pasted, not copied |
 | D-054 | Another desktop from the lock screen | Off by default; two questions, then the password |
+| D-055 | Quick actions | Through `wpctl`, `nmcli` and `systemctl` where they exist |
+| D-056 | Construction of the lock screen | A guard that alone can unlock, a process that draws, one that checks passwords |
+| D-057 | Rescue | `oneros-rescue`, a process of its own for the shortcut that restarts a shell that hangs |
+| D-058 | Our applications | Each a process of its own, on one shared window layer, without a toolkit |
+| D-059 | Music player | MPRIS, from a thread that lives while the action center is open |
+| D-060 | D-Bus | `rustbus`, on threads |
+| D-061 | Changing to another desktop | The choice goes to AccountsService, then the session ends |
+| D-062 | Screensaver | A state of the lock screen |
+| D-063 | Monitors | Arranged by the settings through RandR, confirmed within 15 seconds, remembered for each set |
+| D-064 | Hiding panel and dock | Never, always, or only from windows, each with its own setting |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -307,23 +317,54 @@ This file records currently agreed project direction. Update it when a decision 
 ### D-054: Another desktop from the lock screen (2026-12-28)
 
 **Decision:** Off by default. Choosing one asks twice, because it ends the session, and nothing happens without the right password. A preview asks once.
-**Consequences:** Unsaved changes are lost, and the password is needed again at the login screen. How the choice reaches the login screen is still a proposal, see below. Implemented as a first version, never run against a real login screen.
+**Consequences:** Unsaved changes are lost, and the password is needed again at the login screen. How the choice reaches the login screen is D-061. Implemented as a first version, never run against a real login screen.
+
+### D-055: Quick actions (2026-12-28)
+
+**Decision:** Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
+
+### D-056: Construction of the lock screen (2026-12-28)
+
+**Decision:** The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented on X11 as a first version.
+
+### D-057: Rescue (2026-12-28)
+
+**Decision:** `oneros-rescue`, a process of its own for the shortcut that restarts a shell that hangs ([SESSION.md](SESSION.md#when-the-shell-hangs)). In the window manager or the panel it would hang with them; in the session manager it would add X11 to a process that knows no display server. It wakes up for every key.
+
+### D-058: Our applications (2026-12-28)
+
+**Decision:** Applications of our own, such as the file manager and the log viewer, each as a separate process on one shared window layer (`App` in `oneros-ui`, `app` in `oneros-x11`), without a toolkit ([APPLICATIONS.md](APPLICATIONS.md)). Implemented as a first version. A crash then ends one window, at the price of about 14 MB for each.
+
+### D-059: Music player (2026-12-28)
+
+**Decision:** The music player of the action center speaks MPRIS from a thread of `oneros-panel` that lives only while the action center is open, with `rustbus` as elsewhere. Pictures of covers are decoded by `oneros-image`, a small library that was part of `oneros-files` (`jpeg-decoder`, `png`, `gif`, `image-webp`: all pure Rust, MIT or Apache-2.0). They come from other programs, which makes the memory-safe decoders and their limits on size matter. Implemented and tried with mpv on x86_64 only.
+
+### D-060: D-Bus (2026-12-28)
+
+**Decision:** Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. As a server it cannot send error messages, so `oneros-core` writes these; with that, notifications and the agent of polkit work. A tray would be the next test of this choice. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
+
+### D-061: Changing to another desktop (2026-12-28)
+
+**Decision:** For D-054, storing the choice in AccountsService and then ending the session ([LOCK-SCREEN.md](LOCK-SCREEN.md)). The alternative, a second session beside the locked one through `dm-tool`, keeps programs open but takes the memory of two desktops and works with LightDM only. Implemented as a first version.
+
+### D-062: Screensaver (2026-12-28)
+
+**Decision:** The screensaver as a state of the lock screen, not a program of its own ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented as a first version.
+
+### D-063: Monitors (2026-12-28)
+
+**Decision:** Monitors arranged by the settings page inside the panel through RandR, not by a program such as `xrandr` or `autorandr`: changes are applied together, must be confirmed within 15 seconds, and are remembered for each set of monitors in `displays.conf` ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented on X11 as a first version.
+
+### D-064: Hiding panel and dock (2026-12-28)
+
+**Decision:** Panel and dock that hide always or only from windows, each with its own setting, visible by default. The window manager tells whether a window reaches into their place, so that the panel need not follow every window ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented on X11 as a first version.
 
 ## Proposals requiring validation
 
 - Unix Domain Sockets for private internal IPC and D-Bus for desktop ecosystem integration.
 - Shared backend-independent interfaces for desktop concepts, with separate Wayland and X11 implementations. The rules for windows in `oneros-core` are such a part; only X11 uses them so far.
-- Quick actions through `wpctl`, `nmcli` and `systemctl` where they exist ([ACTION-CENTER.md](ACTION-CENTER.md)). Implemented as a first version; events over D-Bus may replace them.
-- The construction of the lock screen: a small guard process that alone can unlock, a second process that draws, and a short-lived one that checks each password ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented on X11 as a first version.
-- `oneros-rescue`, a process of its own for the shortcut that restarts a shell that hangs ([SESSION.md](SESSION.md#when-the-shell-hangs)). In the window manager or the panel it would hang with them; in the session manager it would add X11 to a process that knows no display server. It wakes up for every key.
-- Applications of our own, such as the file manager and the log viewer, each as a separate process on one shared window layer (`App` in `oneros-ui`, `app` in `oneros-x11`), without a toolkit ([APPLICATIONS.md](APPLICATIONS.md)). Implemented as a first version. A crash then ends one window, at the price of about 14 MB for each.
-- The music player of the action center speaks MPRIS from a thread of `oneros-panel` that lives only while the action center is open, with `rustbus` as elsewhere. Pictures of covers are decoded by `oneros-image`, a small library that was part of `oneros-files` (`jpeg-decoder`, `png`, `gif`, `image-webp`: all pure Rust, MIT or Apache-2.0). They come from other programs, which makes the memory-safe decoders and their limits on size matter. Implemented and tried with mpv on x86_64 only.
-- Hearing of coming sleep from logind over D-Bus, on a thread of `oneros-session`, with `rustbus` 0.19 (MIT, pure Rust, no runtime; it brings about ten small crates, among them older versions of `nix` and `syn`). Alternatives: `zbus`, which is better maintained but brings an asynchronous runtime; `dbus`, which needs a C library; a helper such as `xss-lock`, which is one more process. If notifications or a tray need D-Bus as a server, this choice should be looked at again. Implemented and tested with a stand-in for logind; the crate was not built for ARM or x86.
-- For D-054, storing the choice in AccountsService and then ending the session ([LOCK-SCREEN.md](LOCK-SCREEN.md)). The alternative, a second session beside the locked one through `dm-tool`, keeps programs open but takes the memory of two desktops and works with LightDM only. Implemented as a first version.
-- The screensaver as a state of the lock screen, not a program of its own ([LOCK-SCREEN.md](LOCK-SCREEN.md)). Implemented as a first version.
-- Monitors arranged by the settings page inside the panel through RandR, not by a program such as `xrandr` or `autorandr`: changes are applied together, must be confirmed within 15 seconds, and are remembered for each set of monitors in `displays.conf` ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)). Implemented on X11 as a first version.
-- Panel and dock that hide always or only from windows, each with its own setting, visible by default. The window manager tells whether a window reaches into their place, so that the panel need not follow every window ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)). Implemented on X11 as a first version.
 - `make` targets for cross builds. Those for building, testing and running are in use; cross builds are untested.
+- Notifications in `oneros-panel`, on a thread of their own ([ACTION-CENTER.md](ACTION-CENTER.md)). A process of its own would survive a restart of the panel and keep pictures of other programs out of it, but need about 14 MB and its own windows. Implemented as a first version.
 
 ## Open technical questions
 
