@@ -4,11 +4,14 @@ use tiny_skia::{Path, PathBuilder};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Airplane,
     Apps,
     Back,
     Battery,
+    Bluetooth,
     Briefcase,
     Calendar,
+    Cast,
     Check,
     Clock,
     Close,
@@ -19,8 +22,10 @@ pub enum Icon {
     Files,
     Forward,
     Game,
+    Hotspot,
     Info,
     Keyboard,
+    Leaf,
     Left,
     Lock,
     LogOut,
@@ -35,11 +40,14 @@ pub enum Icon {
     Picture,
     Pin,
     Power,
+    Quiet,
     Restart,
     Right,
+    Rotate,
     Search,
     Settings,
     Sleep,
+    Sun,
     Switch,
     Terminal,
     Tool,
@@ -55,11 +63,14 @@ impl Icon {
     /// All icons, for the test.
     #[cfg(test)]
     const ALL: &[Self] = &[
+        Self::Airplane,
         Self::Apps,
         Self::Back,
         Self::Battery,
+        Self::Bluetooth,
         Self::Briefcase,
         Self::Calendar,
+        Self::Cast,
         Self::Check,
         Self::Clock,
         Self::Close,
@@ -70,8 +81,10 @@ impl Icon {
         Self::Files,
         Self::Forward,
         Self::Game,
+        Self::Hotspot,
         Self::Info,
         Self::Keyboard,
+        Self::Leaf,
         Self::Left,
         Self::Lock,
         Self::LogOut,
@@ -86,11 +99,14 @@ impl Icon {
         Self::Picture,
         Self::Pin,
         Self::Power,
+        Self::Quiet,
         Self::Restart,
         Self::Right,
+        Self::Rotate,
         Self::Search,
         Self::Settings,
         Self::Sleep,
+        Self::Sun,
         Self::Switch,
         Self::Terminal,
         Self::Tool,
@@ -110,6 +126,32 @@ impl Icon {
     /// centre and radius.
     fn data(self) -> (&'static str, &'static [Circle]) {
         match self {
+            Self::Airplane => (
+                "M12 3c1 0 1.5 1 1.5 3v3l7 4v2l-7 -2v4l2.5 2v1.5l-4 -1l-4 1v-1.5l2.5 -2v-4l-7 2v-2l7 -4v-3c0 -2 0.5 -3 1.5 -3z",
+                &[],
+            ),
+            Self::Bluetooth => ("M7 7l10 10l-5 4v-18l5 4l-10 10", &[]),
+            Self::Cast => (
+                "M3 9v-4h18v14h-7M3 13c3.31 0 6 2.69 6 6M3 17c1.1 0 2 0.9 2 2",
+                &[],
+            ),
+            Self::Hotspot => (
+                "M8.5 15.5c-1.9 -1.9 -1.9 -5.1 0 -7M15.5 8.5c1.9 1.9 1.9 5.1 0 7M5.5 18.5c-3.6 -3.6 -3.6 -9.4 0 -13M18.5 5.5c3.6 3.6 3.6 9.4 0 13",
+                &[(12.0, 12.0, 1.5)],
+            ),
+            Self::Leaf => (
+                "M5 19c-1 -9 5 -14 15 -15c0 10 -5 16 -13 13M5 20c2 -5 5 -8 9 -10",
+                &[],
+            ),
+            Self::Quiet => ("M8 12h8", &[(12.0, 12.0, 9.0)]),
+            Self::Rotate => (
+                "M9 4l11 11l-5 5l-11 -11zM15 3c3.31 0 6 2.69 6 6M9 21c-3.31 0 -6 -2.69 -6 -6",
+                &[],
+            ),
+            Self::Sun => (
+                "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4l1.4 -1.4M17 7l1.4 -1.4",
+                &[(12.0, 12.0, 4.0)],
+            ),
             Self::Apps => ("M4 4h6v6h-6zM14 4h6v6h-6zM4 14h6v6h-6zM14 14h6v6h-6z", &[]),
             Self::Briefcase => ("M3 8h18v12h-18zM9 8v-4h6v4M3 13h18", &[]),
             Self::Tool => (

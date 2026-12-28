@@ -13,7 +13,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, more than one monitor, real status icons, screen readers |
 | Wallpaper and settings | Works | A dialog for own colours and pictures |
 | Desktop icons | First version | Moving, renaming, deleting, keyboard |
-| Quick actions | First version | The full action center, Bluetooth, brightness; most of it untried on a real computer |
+| Quick actions | Works | Lists of networks and devices, media, events over D-Bus; most of it untried on a real computer |
 | Look of GTK and Qt applications | Works | Qt 5 untried |
 | Lock screen | Designed (D-031) | All code |
 | Notifications | Designed | All code |

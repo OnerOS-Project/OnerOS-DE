@@ -1,8 +1,8 @@
-//! Quick actions: a small first version of the action center, with a calendar
-//! below the clock.
+//! The action center: switches, volume and brightness, and a calendar below the
+//! clock.
 
 use chrono::{DateTime, Datelike as _, Days, Local, Months, NaiveDate, Weekday};
-use oneros_core::appearance::{Appearance, Style};
+use oneros_core::appearance::Appearance;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
@@ -10,7 +10,7 @@ use crate::clock::{long_date, month_name};
 use crate::look::{Look, Place, SOFT, TEXT};
 use crate::menu::{Action, Key};
 use crate::preferences::Page;
-use crate::system::{State, Volume};
+use crate::system::{State, Toggle, Volume};
 
 const WIDTH: f32 = 352.0;
 const PADDING: f32 = 14.0;
@@ -21,29 +21,26 @@ const GAP: f32 = 8.0;
 /// Switches in a row, and their height.
 const COLUMNS: usize = 5;
 const TILE: f32 = 52.0;
-const SOUND: f32 = HEADER + TILE + GAP;
+const SLIDERS: f32 = HEADER + 2.0 * (TILE + GAP);
 const SLIDER: f32 = 44.0;
-const CLOCK: f32 = SOUND + SLIDER + GAP;
 const FACE: f32 = 72.0;
-/// Top of the calendar in the card of the clock, and of its days.
-const MONTH: f32 = CLOCK + FACE;
-const DAYS: f32 = MONTH + 62.0;
-const DAY: (f32, f32) = ((INNER - 16.0) / 7.0, 32.0);
+/// From the top of the calendar to its days.
+const MONTH: f32 = 62.0;
+const DAY: f32 = (INNER - 16.0) / 7.0;
+/// Height of a week, also where there is little room.
+const WEEK: (f32, f32) = (32.0, 27.0);
 const CARD: f32 = 10.0;
 const SMALL: TextStyle = TextStyle::normal(12.0);
 const STEP: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Control {
-    Settings,
-    Network,
-    Glass,
-    Snapping,
     Screenshot,
-    Overview,
-    Look,
+    /// Position among the switches.
+    Switch(usize),
+    Settings,
     Mute,
-    Track,
+    Track(Slider),
     Clock,
     Earlier,
     Month,
@@ -51,31 +48,97 @@ enum Control {
     Day(NaiveDate),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slider {
+    Volume,
+    Brightness,
+}
+
+/// How a switch or slider works here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Works,
+    /// Only shows what it would look like: the session runs in a window, and the
+    /// computer belongs to the desktop around it.
+    Sample,
+    Missing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switch {
+    pub toggle: Toggle,
+    pub on: bool,
+    pub reach: Reach,
+}
+
+impl Switch {
+    /// `on` is `None` if this computer does not have it.
+    pub fn new(toggle: Toggle, on: Option<bool>, sample: bool) -> Self {
+        let reach = match on {
+            Some(_) => Reach::Works,
+            None if sample => Reach::Sample,
+            None => Reach::Missing,
+        };
+        Self {
+            toggle,
+            on: on.unwrap_or(false),
+            reach,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self.toggle {
+            Toggle::Wifi => Icon::Network,
+            Toggle::Bluetooth => Icon::Bluetooth,
+            Toggle::Airplane => Icon::Airplane,
+            Toggle::NightLight => Icon::Sleep,
+            Toggle::Saver => Icon::Leaf,
+            Toggle::Cast => Icon::Cast,
+            Toggle::Rotation => Icon::Rotate,
+            Toggle::Hotspot => Icon::Hotspot,
+            Toggle::Quiet => Icon::Quiet,
+        }
+    }
+
+    /// Name and state, for the line below the title.
+    fn text(self) -> String {
+        let name = match self.toggle {
+            Toggle::Wifi => "Wi-Fi",
+            Toggle::Bluetooth => "Bluetooth",
+            Toggle::Airplane => "Tryb samolotowy",
+            Toggle::NightLight => "Nocne światło",
+            Toggle::Saver => "Oszczędzanie energii",
+            Toggle::Cast => "Rzutowanie ekranu",
+            Toggle::Rotation => "Obrót ekranu",
+            Toggle::Hotspot => "Punkt dostępu",
+            Toggle::Quiet => "Nie przeszkadzać",
+        };
+        match (self.reach, self.on) {
+            (Reach::Sample, _) => format!("{name}: tylko podgląd w oknie"),
+            (Reach::Missing, _) => format!("{name}: niedostępne"),
+            _ if self.toggle == Toggle::Cast => name.to_owned(),
+            (_, true) => format!("{name}: włączone"),
+            (_, false) => format!("{name}: wyłączone"),
+        }
+    }
+}
+
 pub struct Quick {
     painter: Painter,
     scale: f32,
+    /// Logical height that there is for all of it.
+    room: f32,
     pub state: State,
+    pub switches: Vec<Switch>,
+    /// Sliders that only show what they would look like.
+    samples: Vec<Slider>,
     pub appearance: Appearance,
     current: Option<Control>,
-    holding: bool,
+    holding: Option<Slider>,
     today: NaiveDate,
     /// First day of the month on display, if the calendar is open.
     month: Option<NaiveDate>,
     selected: Option<NaiveDate>,
-}
-
-fn height(open: bool) -> f32 {
-    let calendar = if open {
-        DAYS - MONTH + 6.0 * DAY.1 + 8.0
-    } else {
-        0.0
-    };
-    MONTH + calendar + PADDING
-}
-
-fn painter(scale: f32, open: bool) -> Option<Painter> {
-    let size = |v: f32| (v * scale).round() as u32;
-    Painter::new(scale, (size(WIDTH), size(height(open))))
 }
 
 /// The day at the top left of a month: a Monday.
@@ -84,61 +147,130 @@ fn first_shown(month: NaiveDate) -> NaiveDate {
 }
 
 impl Quick {
-    pub fn new(scale: f32, state: State, appearance: Appearance, today: NaiveDate) -> Option<Self> {
-        Some(Self {
-            painter: painter(scale, false)?,
+    /// `sample` shows switches and sliders that do nothing here.
+    pub fn new(
+        scale: f32,
+        room: f32,
+        mut state: State,
+        switches: Vec<Switch>,
+        appearance: Appearance,
+        today: NaiveDate,
+        sample: bool,
+    ) -> Option<Self> {
+        let mut samples = Vec::new();
+        if sample && state.brightness.is_none() {
+            state.brightness = Some(80);
+            samples.push(Slider::Brightness);
+        }
+        if sample && state.volume.is_none() {
+            state.volume = Some(Volume {
+                percent: 50,
+                muted: false,
+            });
+            samples.push(Slider::Volume);
+        }
+        let mut quick = Self {
+            painter: Painter::new(scale, (1, 1))?,
             scale,
+            room,
             state,
+            switches,
+            samples,
             appearance,
             current: None,
-            holding: false,
+            holding: None,
             today,
             month: None,
             selected: None,
-        })
+        };
+        quick.fit()?;
+        Some(quick)
+    }
+
+    /// Take the size that the content needs.
+    fn fit(&mut self) -> Option<()> {
+        let size = |v: f32| (v * self.scale).round() as u32;
+        self.painter = Painter::new(self.scale, (size(WIDTH), size(self.height())))?;
+        Some(())
     }
 
     pub fn picture(&self) -> &Pixmap {
         self.painter.pixmap()
     }
 
-    fn switches(&self) -> impl Iterator<Item = Control> {
-        // Without a radio there is nothing to switch.
-        let network = self.state.network.wifi.map(|_| Control::Network);
-        let others = [
-            Control::Glass,
-            Control::Snapping,
-            Control::Screenshot,
-            Control::Overview,
-            Control::Look,
-        ];
-        network.into_iter().chain(others).take(COLUMNS)
+    /// With the calendar open the sliders make room where there is little.
+    fn is_tight(&self) -> bool {
+        let rest = 2.0 * (SLIDER + GAP) + FACE + MONTH + 6.0 * WEEK.0 + 8.0 + PADDING;
+        self.month.is_some() && self.room < SLIDERS + rest
+    }
+
+    fn sliders(&self) -> Vec<(Slider, Place)> {
+        if self.is_tight() {
+            return Vec::new();
+        }
+        // Without sound its place says so.
+        let light = self.state.brightness.map(|_| Slider::Brightness);
+        let place = |at| {
+            let y = SLIDERS + at as f32 * (SLIDER + GAP);
+            Place::new(PADDING, y, INNER, SLIDER)
+        };
+        let all = [Some(Slider::Volume), light].into_iter().flatten();
+        all.enumerate().map(|(at, s)| (s, place(at))).collect()
+    }
+
+    /// Top of the clock's card.
+    fn clock(&self) -> f32 {
+        SLIDERS + self.sliders().len() as f32 * (SLIDER + GAP)
+    }
+
+    fn week(&self) -> f32 {
+        if self.is_tight() { WEEK.1 } else { WEEK.0 }
+    }
+
+    /// Height of the clock's card.
+    fn card(&self) -> f32 {
+        let calendar = self.month.map_or(0.0, |_| MONTH + 6.0 * self.week() + 8.0);
+        FACE + calendar
+    }
+
+    fn height(&self) -> f32 {
+        self.clock() + self.card() + PADDING
     }
 
     fn controls(&self) -> Vec<(Control, Place)> {
-        let settings = Place::new(WIDTH - PADDING - 36.0, 13.0, 36.0, 36.0);
-        let mut list = vec![(Control::Settings, settings)];
+        let screenshot = Place::new(WIDTH - PADDING - 36.0, 13.0, 36.0, 36.0);
+        let mut list = vec![(Control::Screenshot, screenshot)];
         let wide = (INNER - (COLUMNS - 1) as f32 * GAP) / COLUMNS as f32;
-        for (index, control) in self.switches().enumerate() {
-            let x = PADDING + index as f32 * (wide + GAP);
-            list.push((control, Place::new(x, HEADER, wide, TILE)));
+        let switches = (0..self.switches.len()).map(Control::Switch);
+        for (index, control) in switches.chain([Control::Settings]).enumerate() {
+            let x = PADDING + (index % COLUMNS) as f32 * (wide + GAP);
+            let y = HEADER + (index / COLUMNS) as f32 * (TILE + GAP);
+            list.push((control, Place::new(x, y, wide, TILE)));
         }
-        if self.state.volume.is_some() {
-            let mute = Place::new(PADDING + 4.0, SOUND + 4.0, 36.0, 36.0);
-            let track = Place::new(PADDING + 52.0, SOUND + 4.0, INNER - 112.0, 36.0);
-            list.extend([(Control::Mute, mute), (Control::Track, track)]);
+        for (slider, Place { y, .. }) in self.sliders() {
+            if slider == Slider::Volume {
+                if self.state.volume.is_none() {
+                    continue;
+                }
+                let mute = Place::new(PADDING + 4.0, y + 4.0, 36.0, 36.0);
+                list.push((Control::Mute, mute));
+            }
+            let track = Place::new(PADDING + 52.0, y + 4.0, INNER - 112.0, 36.0);
+            list.push((Control::Track(slider), track));
         }
-        list.push((Control::Clock, Place::new(PADDING, CLOCK, INNER, FACE)));
+        let clock = self.clock();
+        list.push((Control::Clock, Place::new(PADDING, clock, INNER, FACE)));
         if let Some(month) = self.month {
-            let button = |x| Place::new(x, MONTH + 2.0, 32.0, 32.0);
-            let title = Place::new(PADDING + 48.0, MONTH + 2.0, INNER - 96.0, 32.0);
+            let top = clock + FACE;
+            let button = |x| Place::new(x, top + 2.0, 32.0, 32.0);
+            let title = Place::new(PADDING + 48.0, top + 2.0, INNER - 96.0, 32.0);
             list.push((Control::Earlier, button(PADDING + 8.0)));
             list.push((Control::Month, title));
             list.push((Control::Later, button(WIDTH - PADDING - 40.0)));
             for (index, day) in first_shown(month).iter_days().take(42).enumerate() {
-                let x = PADDING + 8.0 + (index % 7) as f32 * DAY.0;
-                let y = DAYS + (index / 7) as f32 * DAY.1;
-                list.push((Control::Day(day), Place::new(x, y, DAY.0, DAY.1)));
+                let x = PADDING + 8.0 + (index % 7) as f32 * DAY;
+                let y = top + MONTH + (index / 7) as f32 * self.week();
+                list.push((Control::Day(day), Place::new(x, y, DAY, self.week())));
             }
         }
         list
@@ -149,29 +281,55 @@ impl Quick {
         self.controls().into_iter().find(|(_, p)| p.has(x, y))
     }
 
-    /// Whether the pointer holds the slider, also outside.
+    /// Whether the pointer holds a slider, also outside.
     pub fn is_held(&self) -> bool {
-        self.holding
+        self.holding.is_some()
     }
 
-    /// The button was released: use the volume chosen last.
+    /// The button was released: use what was chosen last.
     pub fn release(&mut self) -> Option<Action> {
-        std::mem::take(&mut self.holding).then_some(Action::SetVolume)
+        self.holding.take().map(Self::apply)
     }
 
-    fn slide(&mut self, x: i16) -> bool {
-        let track = self.controls().into_iter().find(|c| c.0 == Control::Track);
-        let (Some((_, place)), Some(volume)) = (track, &mut self.state.volume) else {
+    fn apply(slider: Slider) -> Action {
+        match slider {
+            Slider::Volume => Action::SetVolume,
+            Slider::Brightness => Action::SetBrightness,
+        }
+    }
+
+    /// Whether the brightness is that of a real screen.
+    pub fn has_light(&self) -> bool {
+        !self.samples.contains(&Slider::Brightness)
+    }
+
+    /// Whether the volume is that of a real output.
+    pub fn has_sound(&self) -> bool {
+        !self.samples.contains(&Slider::Volume)
+    }
+
+    fn value(&mut self, slider: Slider) -> Option<&mut u8> {
+        match slider {
+            Slider::Volume => self.state.volume.as_mut().map(|v| &mut v.percent),
+            Slider::Brightness => self.state.brightness.as_mut(),
+        }
+    }
+
+    fn slide(&mut self, slider: Slider, x: i16) -> bool {
+        let wanted = Control::Track(slider);
+        let track = self.controls().into_iter().find(|c| c.0 == wanted);
+        let share = |place: Place| (f32::from(x) / self.scale - place.x) / place.w;
+        let share = track.map(|(_, place)| share(place));
+        let (Some(share), Some(value)) = (share, self.value(slider)) else {
             return false;
         };
-        let share = (f32::from(x) / self.scale - place.x) / place.w;
         let percent = (share.clamp(0.0, 1.0) * 100.0).round() as u8;
-        std::mem::replace(&mut volume.percent, percent) != percent
+        std::mem::replace(value, percent) != percent
     }
 
     pub fn point(&mut self, x: i16, y: i16) -> bool {
-        if self.holding {
-            return self.slide(x);
+        if let Some(slider) = self.holding {
+            return self.slide(slider, x);
         }
         let current = self.at(x, y).map(|(control, _)| control);
         let changed = current != self.current;
@@ -181,9 +339,9 @@ impl Quick {
 
     pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
         let (control, _) = self.at(x, y)?;
-        if control == Control::Track {
-            self.holding = true;
-            self.slide(x);
+        if let Control::Track(slider) = control {
+            self.holding = Some(slider);
+            self.slide(slider, x);
             return Some(Action::Redraw);
         }
         self.activate(control)
@@ -191,39 +349,53 @@ impl Quick {
 
     fn activate(&mut self, control: Control) -> Option<Action> {
         match control {
-            Control::Settings | Control::Look => return Some(Action::Settings(Page::Look)),
-            Control::Network => {
-                let wifi = self.state.network.wifi.as_mut()?;
-                *wifi = !*wifi;
-                return Some(Action::SetWifi);
-            }
-            Control::Glass => {
-                self.appearance.style = match self.appearance.style {
-                    Style::Glass => Style::Opaque,
-                    Style::Opaque => Style::Glass,
-                };
-                return Some(Action::ApplyLook);
-            }
-            Control::Snapping => {
-                self.appearance.snapping = !self.appearance.snapping;
-                return Some(Action::ApplyLook);
+            Control::Settings => return Some(Action::Settings(Page::Look)),
+            Control::Switch(at) => {
+                let switch = self.switches.get_mut(at)?;
+                if switch.reach == Reach::Missing {
+                    return None;
+                }
+                switch.on = !switch.on;
+                let toggle = switch.toggle;
+                match (toggle, switch.on, switch.reach) {
+                    (Toggle::Airplane, on, _) => {
+                        // All radios go together.
+                        let radios = [Toggle::Wifi, Toggle::Bluetooth];
+                        let radios = self
+                            .switches
+                            .iter_mut()
+                            .filter(|s| s.reach != Reach::Missing && radios.contains(&s.toggle));
+                        radios.for_each(|radio| radio.on = !on);
+                    }
+                    (Toggle::NightLight, on, Reach::Works) => {
+                        self.appearance.night_light = on;
+                        return Some(Action::ApplyLook);
+                    }
+                    (Toggle::Quiet, on, _) => {
+                        self.appearance.do_not_disturb = on;
+                        return Some(Action::ApplyLook);
+                    }
+                    _ => {}
+                }
+                if self.switches[at].reach == Reach::Works {
+                    return Some(Action::Switch(toggle));
+                }
             }
             Control::Screenshot => return Some(Action::Screenshot),
-            Control::Overview => return Some(Action::Overview),
             Control::Mute => {
                 let volume = self.state.volume.as_mut()?;
                 volume.muted = !volume.muted;
                 return Some(Action::SetMuted);
             }
-            Control::Track => return None,
+            Control::Track(_) => return None,
             Control::Clock => {
                 let month = match self.month {
                     Some(_) => None,
                     None => self.today.with_day(1),
                 };
-                self.painter = painter(self.scale, month.is_some())?;
                 self.month = month;
                 self.selected = None;
+                self.fit()?;
                 return Some(Action::Resize);
             }
             Control::Earlier => self.turn(false),
@@ -266,13 +438,17 @@ impl Quick {
             self.current = Some(Control::Month);
             return Some(Action::Redraw);
         }
-        let volume = self.state.volume.as_mut()?;
-        volume.percent = if up {
-            (volume.percent + STEP).min(100)
-        } else {
-            volume.percent.saturating_sub(STEP)
+        let slider = match self.current {
+            Some(Control::Track(slider)) => slider,
+            _ => Slider::Volume,
         };
-        Some(Action::SetVolume)
+        let value = self.value(slider)?;
+        *value = if up {
+            (*value + STEP).min(100)
+        } else {
+            value.saturating_sub(STEP)
+        };
+        Some(Self::apply(slider))
     }
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
@@ -309,7 +485,7 @@ impl Quick {
         let last = list.len() - 1;
         let next = match (key, at) {
             (Key::Escape, _) => return Some(Action::Close),
-            (Key::Left | Key::Right, _) if self.current == Some(Control::Track) => {
+            (Key::Left | Key::Right, _) if matches!(self.current, Some(Control::Track(_))) => {
                 return self.scroll(key == Key::Right);
             }
             (Key::Enter | Key::Character(' '), _) => return self.activate(self.current?),
@@ -324,7 +500,7 @@ impl Quick {
     }
 
     pub fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
-        let size = (WIDTH, height(self.month.is_some()));
+        let size = (WIDTH, self.height());
         look.floating(&mut self.painter, size, RADIUS, look.sheet, backdrop);
         self.painter.keep_as_base();
     }
@@ -333,19 +509,16 @@ impl Quick {
     /// or else the state of the computer.
     fn status(&self) -> String {
         let network = self.state.network;
-        let on = |on: bool| if on { "włączone" } else { "wyłączone" };
         match self.current {
             Some(Control::Settings) => "Ustawienia".to_owned(),
-            Some(Control::Look) => "Ustawienia wyglądu".to_owned(),
-            Some(Control::Network) => format!("Wi-Fi: {}", on(network.wifi == Some(true))),
-            Some(Control::Glass) => {
-                format!("Glass: {}", on(self.appearance.style == Style::Glass))
-            }
-            Some(Control::Snapping) => {
-                format!("Przyciąganie okien: {}", on(self.appearance.snapping))
-            }
+            Some(Control::Switch(at)) if at < self.switches.len() => self.switches[at].text(),
             Some(Control::Screenshot) => "Zrzut ekranu do folderu obrazów".to_owned(),
-            Some(Control::Overview) => "Wszystkie okna".to_owned(),
+            Some(Control::Track(Slider::Brightness)) if !self.has_light() => {
+                "Jasność: tylko podgląd w oknie".to_owned()
+            }
+            Some(Control::Track(Slider::Volume) | Control::Mute) if !self.has_sound() => {
+                "Głośność: tylko podgląd w oknie".to_owned()
+            }
             _ => {
                 let connected = if network.connected {
                     "Połączono z siecią"
@@ -362,27 +535,22 @@ impl Quick {
 
     pub fn draw(&mut self, fonts: &mut Fonts, look: &Look, now: &DateTime<Local>) {
         self.today = now.date_naive();
-        self.painter
-            .clear(0.0, 0.0, WIDTH, height(self.month.is_some()));
+        self.painter.clear(0.0, 0.0, WIDTH, self.height());
         let status = self.status();
         let painter = &mut self.painter;
         let (x, room) = (PADDING + 2.0, INNER - 48.0);
         let title = TextStyle::strong(18.0);
         painter.text(fonts, "Centrum akcji", x, 23.0, title, TEXT);
         painter.text_within(fonts, &status, x, 44.0, SMALL, look.muted, room);
-        painter.rounded(PADDING, SOUND, INNER, SLIDER, CARD, look.highlight);
-        if self.state.volume.is_none() {
-            let text = "Dźwięk jest tu niedostępny";
-            let middle = SOUND + SLIDER / 2.0;
-            painter.icon(Icon::Volume, PADDING + 13.0, middle - 9.0, 18.0, look.muted);
-            painter.text(fonts, text, PADDING + 52.0, middle, NORMAL, look.muted);
+        for (slider, place) in self.sliders() {
+            self.draw_slider(fonts, look, slider, place);
         }
-        let card = height(self.month.is_some()) - CLOCK - PADDING;
-        painter.rounded(PADDING, CLOCK, INNER, card, CARD, look.highlight);
+        let (clock, card) = (self.clock(), self.card());
+        self.painter
+            .rounded(PADDING, clock, INNER, card, CARD, look.highlight);
         for (control, place) in self.controls() {
             match control {
-                Control::Mute => self.draw_volume(fonts, look),
-                Control::Track => {}
+                Control::Mute | Control::Track(_) => {}
                 Control::Clock => self.draw_clock(fonts, look, now, place),
                 Control::Day(day) => self.draw_day(fonts, look, day, place),
                 Control::Earlier | Control::Month | Control::Later => {
@@ -392,35 +560,36 @@ impl Quick {
             }
         }
         if self.month.is_some() {
+            let middle = clock + FACE + MONTH - 13.0;
             let names = ["pn", "wt", "śr", "cz", "pt", "so", "nd"];
             for (at, name) in names.into_iter().enumerate() {
-                let center = PADDING + 8.0 + (at as f32 + 0.5) * DAY.0;
+                let center = PADDING + 8.0 + (at as f32 + 0.5) * DAY;
                 let color = if at > 4 { look.accent } else { look.muted };
                 self.painter
-                    .centered(fonts, name, center, DAYS - 13.0, SMALL, color);
+                    .centered(fonts, name, center, middle, SMALL, color);
             }
         }
     }
 
     fn draw_tile(&mut self, look: &Look, control: Control, place: Place) {
-        let (icon, on) = match control {
-            Control::Network => (Icon::Network, self.state.network.wifi == Some(true)),
-            Control::Glass => (Icon::Window, self.appearance.style == Style::Glass),
-            Control::Snapping => (Icon::Dock, self.appearance.snapping),
-            Control::Screenshot => (Icon::Picture, false),
-            Control::Overview => (Icon::Windows, false),
-            Control::Look => (Icon::Look, false),
-            _ => (Icon::Settings, false),
+        let (icon, on, usable) = match control {
+            Control::Switch(at) => {
+                let switch = self.switches[at];
+                (switch.icon(), switch.on, switch.reach != Reach::Missing)
+            }
+            Control::Screenshot => (Icon::Picture, false, true),
+            _ => (Icon::Settings, false, true),
         };
+        let plain = if usable { TEXT } else { look.muted };
         let Place { x, y, w, h } = place;
         let painter = &mut self.painter;
         let current = self.current == Some(control);
         let (back, color) = if on {
             (look.accent.into(), look.accent.foreground())
         } else if current {
-            (look.line, TEXT)
+            (look.line, plain)
         } else {
-            (look.highlight, TEXT)
+            (look.highlight, plain)
         };
         painter.rounded(x, y, w, h, CARD, back);
         if current && on {
@@ -430,17 +599,27 @@ impl Quick {
         painter.icon(icon, center - 10.0, middle - 10.0, 20.0, color);
     }
 
-    fn draw_volume(&mut self, fonts: &mut Fonts, look: &Look) {
-        let Some(Volume { percent, muted }) = self.state.volume else {
-            return;
-        };
-        let middle = SOUND + SLIDER / 2.0;
+    fn draw_slider(&mut self, fonts: &mut Fonts, look: &Look, slider: Slider, place: Place) {
+        let middle = place.y + SLIDER / 2.0;
+        let (current, held) = (self.current, self.holding == Some(slider));
+        let volume = self.state.volume;
         let painter = &mut self.painter;
-        if self.current == Some(Control::Mute) {
+        painter.rounded(place.x, place.y, place.w, place.h, CARD, look.highlight);
+        let (icon, percent, muted) = match (slider, volume) {
+            (Slider::Volume, Some(Volume { percent, muted })) => (Icon::Volume, percent, muted),
+            (Slider::Volume, None) => {
+                let text = "Dźwięk jest tu niedostępny";
+                painter.icon(Icon::Volume, PADDING + 13.0, middle - 9.0, 18.0, look.muted);
+                painter.text(fonts, text, PADDING + 52.0, middle, NORMAL, look.muted);
+                return;
+            }
+            _ => (Icon::Sun, self.state.brightness.unwrap_or(0), false),
+        };
+        if slider == Slider::Volume && current == Some(Control::Mute) {
             painter.rounded(PADDING + 4.0, middle - 18.0, 36.0, 36.0, 8.0, look.line);
         }
         let color = if muted { look.muted } else { TEXT };
-        painter.icon(Icon::Volume, PADDING + 13.0, middle - 9.0, 18.0, color);
+        painter.icon(icon, PADDING + 13.0, middle - 9.0, 18.0, color);
         let (x, width) = (PADDING + 52.0, INNER - 112.0);
         let used = width * f32::from(percent) / 100.0;
         painter.rounded(x, middle - 3.0, width, 6.0, 3.0, look.line);
@@ -449,7 +628,7 @@ impl Quick {
             painter.rounded(x, middle - 3.0, used, 6.0, 3.0, color);
         }
         painter.rounded(x + used - 8.0, middle - 8.0, 16.0, 16.0, 8.0, TEXT);
-        if self.current == Some(Control::Track) || self.holding {
+        if held || current == Some(Control::Track(slider)) {
             let (x, y) = (x + used - 11.0, middle - 11.0);
             painter.outline(x, y, 22.0, 22.0, 11.0, look.accent);
         }
@@ -501,7 +680,8 @@ impl Quick {
     fn draw_day(&mut self, fonts: &mut Fonts, look: &Look, day: NaiveDate, place: Place) {
         let Place { x, y, w, h } = place;
         let (center, middle) = (x + w / 2.0, y + h / 2.0);
-        let (left, top) = (center - 14.0, middle - 14.0);
+        let size = h.min(28.0);
+        let (left, top) = (center - size / 2.0, middle - size / 2.0);
         let painter = &mut self.painter;
         let inside = self.month.is_some_and(|m| m.month() == day.month());
         let weekend = day.weekday().num_days_from_monday() > 4;
@@ -511,13 +691,13 @@ impl Quick {
             _ => (TEXT, NORMAL),
         };
         if day == self.today {
-            painter.rounded(left, top, 28.0, 28.0, 14.0, look.accent);
+            painter.rounded(left, top, size, size, size / 2.0, look.accent);
             (color, style) = (look.accent.foreground(), STRONG);
         } else if self.selected == Some(day) {
-            painter.rounded(left, top, 28.0, 28.0, 14.0, look.line);
+            painter.rounded(left, top, size, size, size / 2.0, look.line);
         }
         if self.current == Some(Control::Day(day)) {
-            painter.outline(left, top, 28.0, 28.0, 14.0, SOFT);
+            painter.outline(left, top, size, size, size / 2.0, SOFT);
         }
         let text = day.day().to_string();
         painter.centered(fonts, &text, center, middle, style, color);
@@ -533,7 +713,19 @@ mod tests {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
     }
 
-    fn quick(own_computer: bool, volume: bool) -> Quick {
+    const TOGGLES: [Toggle; 9] = [
+        Toggle::Wifi,
+        Toggle::Bluetooth,
+        Toggle::Airplane,
+        Toggle::NightLight,
+        Toggle::Saver,
+        Toggle::Cast,
+        Toggle::Rotation,
+        Toggle::Hotspot,
+        Toggle::Quiet,
+    ];
+
+    fn with_room(own_computer: bool, volume: bool, room: f32) -> Quick {
         let state = State {
             volume: volume.then_some(Volume {
                 percent: 40,
@@ -544,8 +736,25 @@ mod tests {
                 wifi: own_computer.then_some(true),
             },
             battery: Some(80),
+            brightness: own_computer.then_some(60),
+            ..State::default()
         };
-        Quick::new(1.0, state, Appearance::default(), date(2026, 12, 27)).unwrap()
+        let on = |toggle| match toggle {
+            Toggle::Saver => None,
+            _ => own_computer.then_some(toggle == Toggle::Wifi),
+        };
+        let switches = TOGGLES.map(|t| Switch::new(t, on(t), !own_computer));
+        let (switches, look) = (switches.to_vec(), Appearance::default());
+        let today = date(2026, 12, 27);
+        Quick::new(1.0, room, state, switches, look, today, !own_computer).unwrap()
+    }
+
+    fn quick(own_computer: bool, volume: bool) -> Quick {
+        with_room(own_computer, volume, 740.0)
+    }
+
+    fn switch(toggle: Toggle) -> Control {
+        Control::Switch(TOGGLES.iter().position(|t| *t == toggle).unwrap())
     }
 
     fn center(quick: &Quick, wanted: Control) -> (i16, i16) {
@@ -563,25 +772,31 @@ mod tests {
     }
 
     #[test]
-    fn offers_only_what_is_there() {
-        let nested = quick(false, false);
-        let has = |quick: &Quick, wanted| quick.controls().iter().any(|c| c.0 == wanted);
-        for control in [Control::Network, Control::Track] {
-            assert!(!has(&nested, control), "{control:?}");
-            assert!(has(&quick(true, true), control), "{control:?}");
-        }
-        for mut quick in [nested, quick(true, true)] {
-            assert_eq!(quick.switches().count(), COLUMNS);
+    fn everything_is_shown_and_fits() {
+        for (own, volume, room) in [
+            (false, false, 740.0),
+            (true, true, 740.0),
+            (true, true, 548.0),
+        ] {
+            let mut quick = with_room(own, volume, room);
             for open in [false, true] {
                 assert_eq!(quick.month.is_some(), open);
-                for (control, p) in quick.controls() {
-                    let fits = p.x + p.w <= WIDTH - PADDING + 0.1 && p.y + p.h <= height(open);
+                let controls = quick.controls();
+                for control in TOGGLES.map(switch).into_iter().chain([Control::Settings]) {
+                    assert!(controls.iter().any(|c| c.0 == control), "{control:?}");
+                }
+                let light = Control::Track(Slider::Brightness);
+                let tight = open && room < 600.0;
+                assert_eq!(controls.iter().any(|c| c.0 == light), !tight);
+                assert!(quick.height() <= room, "{} {room}", quick.height());
+                for (control, p) in controls {
+                    let fits = p.x + p.w <= WIDTH - PADDING + 0.1 && p.y + p.h <= quick.height();
                     assert!(fits, "{control:?}");
                 }
                 let look = Look::new(&Appearance::default(), None);
                 quick.prepare(&look, None);
                 quick.draw(&mut Fonts::default(), &look, &Local::now());
-                assert_eq!(quick.picture().height(), height(open) as u32);
+                assert_eq!(quick.picture().height(), quick.height() as u32);
                 quick.today = date(2026, 12, 27);
                 assert_eq!(click(&mut quick, Control::Clock), Some(Action::Resize));
             }
@@ -591,24 +806,41 @@ mod tests {
     #[test]
     fn switches_tell_what_they_change() {
         let mut quick = quick(true, true);
-        assert_eq!(click(&mut quick, Control::Glass), Some(Action::ApplyLook));
-        assert_eq!(quick.appearance.style, Style::Glass);
-        assert_eq!(
-            click(&mut quick, Control::Snapping),
-            Some(Action::ApplyLook)
-        );
-        assert!(!quick.appearance.snapping);
-        assert_eq!(click(&mut quick, Control::Network), Some(Action::SetWifi));
-        assert_eq!(quick.state.network.wifi, Some(false));
+        let night = switch(Toggle::NightLight);
+        assert_eq!(click(&mut quick, night), Some(Action::ApplyLook));
+        assert!(quick.appearance.night_light);
+        let quiet = switch(Toggle::Quiet);
+        assert_eq!(click(&mut quick, quiet), Some(Action::ApplyLook));
+        assert!(quick.appearance.do_not_disturb);
+        let plane = click(&mut quick, switch(Toggle::Airplane));
+        assert_eq!(plane, Some(Action::Switch(Toggle::Airplane)));
+        assert!(!quick.switches[0].on, "Wi-Fi goes off with it");
+        assert_eq!(click(&mut quick, switch(Toggle::Saver)), None, "missing");
+        assert!(quick.status().ends_with("niedostępne") || quick.current.is_none());
         assert_eq!(click(&mut quick, Control::Mute), Some(Action::SetMuted));
         let settings = click(&mut quick, Control::Settings);
         assert_eq!(settings, Some(Action::Settings(Page::Look)));
     }
 
     #[test]
+    fn in_a_window_switches_are_only_shown() {
+        let mut quick = quick(false, false);
+        for toggle in [Toggle::Wifi, Toggle::Saver, Toggle::Rotation] {
+            let at = switch(toggle);
+            assert_eq!(click(&mut quick, at), Some(Action::Redraw));
+            quick.current = Some(at);
+            assert!(quick.status().contains("podgląd"));
+        }
+        assert!(quick.switches[0].on && !quick.has_light() && !quick.has_sound());
+    }
+
+    #[test]
     fn the_volume_follows_the_pointer() {
         let mut quick = quick(true, true);
-        assert_eq!(click(&mut quick, Control::Track), Some(Action::Redraw));
+        assert_eq!(
+            click(&mut quick, Control::Track(Slider::Volume)),
+            Some(Action::Redraw)
+        );
         assert_eq!(quick.state.volume.unwrap().percent, 50);
         assert!(quick.point(2000, -50) && quick.is_held());
         assert_eq!(quick.release(), Some(Action::SetVolume));
@@ -654,13 +886,15 @@ mod tests {
         click(&mut quick, Control::Clock);
         quick.current = None;
         let mut seen = Vec::new();
-        for _ in 0..14 {
+        for _ in 0..24 {
             quick.key(Key::Tab);
             seen.push(quick.current.unwrap());
         }
-        assert_eq!(seen[0], Control::Settings);
-        assert_eq!(seen[12], Control::Day(date(2026, 12, 1)));
-        assert_eq!(seen[13], Control::Settings);
+        // Header, ten tiles, three controls of sliders, clock, three of the month.
+        assert_eq!(seen[0], Control::Screenshot);
+        assert_eq!(seen[10], Control::Settings);
+        assert_eq!(seen[18], Control::Day(date(2026, 12, 1)));
+        assert_eq!(seen[19], Control::Screenshot);
         assert_eq!(quick.key(Key::Escape), Some(Action::Close));
     }
 }

@@ -2,6 +2,7 @@
 
 mod desktop;
 mod preferences;
+mod screen;
 mod windows;
 
 use std::collections::HashMap;
@@ -44,10 +45,10 @@ use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
-use crate::quick::{self, Quick};
+use crate::quick::{self, Quick, Switch};
 use crate::search::{self, News, Search};
 use crate::switcher::Switcher;
-use crate::system::{self, State};
+use crate::system::{self, State, Toggle};
 use crate::view::{Span, Typing, View, Workspaces};
 use crate::xsettings::Settings;
 use desktop::Icons;
@@ -59,6 +60,8 @@ const FROM_PAGER: u32 = 2;
 /// Pointer movement, in logical pixels, that turns a click into a drag.
 const DRAG_THRESHOLD: f32 = 6.0;
 const DOUBLE_CLICK_MS: u32 = 400;
+/// Shows the screen on a television.
+const CASTER: &str = "gnome-network-displays";
 /// How long the pointer rests on the dock before pictures of windows appear,
 /// and how long it may be away before they go.
 const HOVER: Duration = Duration::from_millis(300);
@@ -319,6 +322,8 @@ struct Shell {
     previews: Option<(Window, Previews)>,
     switcher: Option<(Window, Switcher)>,
     preferences: Option<(Window, Preferences)>,
+    /// Whether the screen has the warm colours of the night light.
+    warm: bool,
     /// Last click on the number of the current workspace.
     workspace_click: Option<Timestamp>,
     deadlines: Deadlines,
@@ -529,6 +534,7 @@ impl Shell {
             previews: None,
             switcher: None,
             preferences: None,
+            warm: false,
             workspace_click: None,
             deadlines: Deadlines::default(),
             search: Search::new()?,
@@ -566,6 +572,7 @@ impl Shell {
 
     fn refresh(&mut self) -> Result<()> {
         self.update_toolkits()?;
+        self.apply_night_light()?;
         self.hide_previews()?;
         // What changes the look stays, to show it.
         let stays = |popup: &Popup| popup.menu.appearance().is_some();
@@ -1481,18 +1488,63 @@ impl Shell {
         // Network and power belong to the desktop that shows our window.
         let guest = is_nested() || self.session.is_none();
         let state = State::read(guest);
+        let switches = self.switches(&state, guest)?;
         let look = self.appearance.clone();
-        let Some(quick) = Quick::new(self.scale, state, look, chrono::Local::now().date_naive())
-        else {
+        let ((_, room), top) = self.space_below();
+        let today = chrono::Local::now().date_naive();
+        let quick = Quick::new(self.scale, room, state, switches, look, today, guest);
+        let Some(quick) = quick else {
             return Ok(());
         };
         let size = whole(quick.picture());
         let area = self.fit(Area {
             x: self.screen.0 as i32 - size.width as i32 - self.pixels(dock::GAP) as i32,
-            y: self.space_below().1,
+            y: top,
             ..size
         });
         self.open_popup(Content::Quick(quick), area)
+    }
+
+    /// The switches of the action center, in their order.
+    fn switches(&self, state: &State, guest: bool) -> Result<Vec<Switch>> {
+        let night = self.can_be_warm()?.then_some(self.appearance.night_light);
+        let states = [
+            (Toggle::Wifi, state.network.wifi),
+            (Toggle::Bluetooth, state.bluetooth),
+            (Toggle::Airplane, state.airplane),
+            (Toggle::NightLight, night),
+            (Toggle::Saver, state.saver),
+            (Toggle::Cast, apps::installed(CASTER).then_some(false)),
+            (Toggle::Rotation, self.turned()?),
+            (Toggle::Hotspot, state.hotspot),
+            (Toggle::Quiet, Some(self.appearance.do_not_disturb)),
+        ];
+        let switches = states.map(|(toggle, on)| Switch::new(toggle, on, guest));
+        Ok(switches.to_vec())
+    }
+
+    /// Something was switched in the action center.
+    fn switch(&mut self, toggle: Toggle) -> Result<()> {
+        let on = match &self.popup {
+            Some(Popup {
+                menu: Content::Quick(quick),
+                ..
+            }) => quick.switches.iter().any(|s| s.toggle == toggle && s.on),
+            _ => return Ok(()),
+        };
+        match toggle {
+            Toggle::Cast => {
+                self.close_menu()?;
+                return self.launch(vec![CASTER.to_owned()]);
+            }
+            Toggle::Rotation => {
+                // Everything moves, and opens again where it belongs.
+                self.close_menu()?;
+                return self.turn(on);
+            }
+            _ => system::switch(toggle, on),
+        }
+        self.show_menu()
     }
 
     /// Pass on what was changed in the quick actions, and show it.
@@ -1502,14 +1554,22 @@ impl Shell {
             ..
         }) = &self.popup
         {
-            match (action, quick.state.volume, quick.state.network.wifi) {
-                (Action::SetVolume, Some(volume), _) => system::set_volume(volume.percent),
-                (Action::SetMuted, Some(volume), _) => system::set_muted(volume.muted),
-                (Action::SetWifi, _, Some(on)) => system::set_wifi(on),
+            match (action, quick.state.volume) {
+                (Action::SetVolume, Some(volume)) if quick.has_sound() => {
+                    system::set_volume(volume.percent)
+                }
+                (Action::SetMuted, Some(volume)) if quick.has_sound() => {
+                    system::set_muted(volume.muted)
+                }
+                (Action::SetBrightness, ..) if quick.has_light() => {
+                    system::set_brightness(quick.state.brightness.unwrap_or(100));
+                }
                 _ => {}
             }
             if let Some((_, view)) = &mut self.preferences {
                 view.state = quick.state.clone();
+                // Not what the action center only shows as a sample.
+                view.state.volume = view.state.volume.filter(|_| quick.has_sound());
             }
         }
         self.show_settings()?;
@@ -1780,16 +1840,15 @@ impl Shell {
             Action::FindAll => self.find_all(),
             Action::OpenFound => self.open_found(),
             Action::OpenQuick => self.open_quick(),
-            Action::SetVolume | Action::SetMuted | Action::SetWifi => self.change_system(action),
+            Action::SetVolume | Action::SetMuted | Action::SetWifi | Action::SetBrightness => {
+                self.change_system(action)
+            }
+            Action::Switch(toggle) => self.switch(toggle),
             Action::Screenshot => {
                 self.close_menu()?;
                 // Windows need a moment to draw what was covered.
                 self.deadlines.screenshot = Some(Instant::now() + SETTLE);
                 Ok(())
-            }
-            Action::Overview => {
-                self.close_menu()?;
-                self.open_overview()
             }
             Action::Resize => self.resize_menu(),
             Action::Power(power) => {

@@ -8,19 +8,28 @@ The action center opens from the status area or the clock in the panel. It makes
 
 A click on the status icons or the clock opens it, on X11 only:
 
-| Part | Works | Condition |
+| Part | How | Condition |
 |---|---|---|
-| Header | Opens the settings; the line below the title says whether there is a connection, the battery in percent, or the name of the button below the pointer | None |
-| Wi-Fi switch | Through `nmcli` | A wireless device and NetworkManager, not in a session that runs in a window |
-| Glass, snapping, screenshot, all windows, appearance | Yes; the picture goes to the folder for pictures. There are five buttons, so appearance makes room for Wi-Fi | None |
-| Volume and mute | Through `wpctl` (PipeWire) | Its server can be reached |
+| Header | Takes a picture of the screen, into the folder for pictures. The line below the title says whether there is a connection and the battery in percent, or the name and state of what is below the pointer | None |
+| Wi-Fi, hotspot | `nmcli` | A wireless device and NetworkManager |
+| Bluetooth, airplane mode | `/sys/class/rfkill`, changed with `rfkill` | A radio, and the right to use `/dev/rfkill` |
+| Night light | Warmer colours through RandR; kept as `night-light` in `appearance.conf` | A screen with adjustable colours |
+| Power saving | The profile `power-saver` of power-profiles-daemon, through `busctl` | The daemon runs |
+| Screen casting | Starts `gnome-network-displays` | It is installed |
+| Rotation | Turns the screen by a quarter through RandR, and back | The driver can |
+| Do not disturb | Kept as `do-not-disturb` in `appearance.conf`, for the reminders of a calendar | None |
+| Settings | Opens the settings | None |
+| Volume and mute | `wpctl` (PipeWire) | Its server can be reached |
+| Brightness | `/sys/class/backlight`, changed through logind | A built-in screen |
 | Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today | None |
 
-- The calendar only shows days. There is no calendar application yet, so there are no events.
+- What is missing is shown muted and says so in the line below the title.
+- A session that runs in a window must not change the computer below it. There every switch and slider can be tried, but those of the computer change nothing; the line below the title says that it is a preview.
+- With less than about 600 pixels of height, the calendar takes the place of the sliders and its weeks move closer together.
 - Suspend, restart, power off and log out are in the start menu ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)).
 - The values are read when it opens and do not follow changes from elsewhere.
-- The shell waits for these programs, at most 0.4 s each. Following events over D-Bus would avoid that; see the open points.
-- The volume was only tried with a stand-in for `wpctl`. The Wi-Fi switch, battery, suspend, restart and power off have not been tried on a real computer.
+- The shell waits for these programs, at most 0.4 s, all at the same time. Following events over D-Bus would avoid that; see the open points.
+- The volume was only tried with a stand-in for `wpctl`. None of the other switches, nor the brightness and the battery, have been tried on a real computer.
 
 ## Contents
 
@@ -32,7 +41,7 @@ A click on the status icons or the clock opens it, on X11 only:
 | Clock | Time and full date, without seconds |
 | Media | Title, artist, position, playback buttons; only while a player is running |
 
-A toggle whose hardware or service is missing is left out, not shown disabled. Users choose which toggles appear and in what order.
+A toggle whose hardware or service is missing is muted and says so, so that the places stay the same. Users choose which toggles appear and in what order.
 
 Wi-Fi and Bluetooth open a second surface to the left, with a switch, a list and a link to the settings. Wi-Fi has a search field. Networks show whether they are protected in the list itself.
 
@@ -96,5 +105,5 @@ None of this has been measured.
 
 - Where the data comes from: NetworkManager, BlueZ, PipeWire or PulseAudio, UPower and MPRIS are the likely sources, mostly over D-Bus. None is chosen, and each must be optional.
 - Whether it belongs to the panel's process.
-- Night light, casting and rotation differ between X11 and Wayland, and may not be possible on both.
+- Night light, casting and rotation differ between X11 and Wayland. They exist for X11 only.
 - Whether to show the weather, which needs a network service and a location.

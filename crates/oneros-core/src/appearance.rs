@@ -11,6 +11,8 @@
 //! frames = large
 //! switcher = workspace
 //! snapping = on
+//! night-light = off
+//! do-not-disturb = off
 //! ```
 
 use std::fmt;
@@ -85,6 +87,10 @@ pub struct Appearance {
     pub switch_everywhere: bool,
     /// Whether windows snap to halves and quarters of the screen.
     pub snapping: bool,
+    /// Warmer colours in the evening.
+    pub night_light: bool,
+    /// Whether reminders stay silent.
+    pub do_not_disturb: bool,
 }
 
 impl Default for Appearance {
@@ -98,6 +104,8 @@ impl Default for Appearance {
             frames: Frames::Large,
             switch_everywhere: false,
             snapping: true,
+            night_light: false,
+            do_not_disturb: false,
         }
     }
 }
@@ -180,12 +188,17 @@ impl Appearance {
                         _ => return Err(error("switcher is workspace or all".to_owned())),
                     };
                 }
-                "snapping" => {
-                    appearance.snapping = match value {
+                "snapping" | "night-light" | "do-not-disturb" => {
+                    let on = match value {
                         "on" => true,
                         "off" => false,
-                        _ => return Err(error("snapping is on or off".to_owned())),
+                        _ => return Err(error(format!("{key} is on or off"))),
                     };
+                    match key {
+                        "snapping" => appearance.snapping = on,
+                        "night-light" => appearance.night_light = on,
+                        _ => appearance.do_not_disturb = on,
+                    }
                 }
                 _ => return Err(error(format!("unknown setting '{key}'"))),
             }
@@ -252,11 +265,14 @@ impl Appearance {
                 }
                 .to_owned(),
             ),
-            (
-                "snapping",
-                if self.snapping { "on" } else { "off" }.to_owned(),
-            ),
         ];
+        for (name, on) in [
+            ("snapping", self.snapping),
+            ("night-light", self.night_light),
+            ("do-not-disturb", self.do_not_disturb),
+        ] {
+            settings.push((name, if on { "on" } else { "off" }.to_owned()));
+        }
         let mut result = String::new();
         for line in text.lines() {
             let key = line.split_once('=').map(|(key, _)| key.trim());
@@ -331,6 +347,7 @@ mod tests {
             ("frames = 2", 1),
             ("switcher = yes", 1),
             ("snapping = 1", 1),
+            ("night-light = yes", 1),
             ("glass = 101", 1),
             ("glass = -1", 1),
             ("style = glass\ncolour = red", 2),
@@ -391,6 +408,8 @@ mod tests {
         look.frames = Frames::Small;
         look.switch_everywhere = true;
         look.snapping = false;
+        look.night_light = true;
+        look.do_not_disturb = true;
         let text = "# My look\n  glass = 5\n\n# accent = #ffffff\nstyle=opaque\n";
         let updated = look.update(text);
         assert!(

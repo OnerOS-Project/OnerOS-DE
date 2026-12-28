@@ -11,7 +11,7 @@ use crate::files::Kind;
 use crate::leave::{Abilities, Group, Leave, Reply};
 use crate::look::{Look, TEXT};
 use crate::preferences::Page;
-use crate::system::Power;
+use crate::system::{Power, Toggle};
 
 const PADDING: f32 = 6.0;
 const WIDTH: f32 = 420.0;
@@ -72,9 +72,10 @@ pub enum Action {
     SetVolume,
     SetMuted,
     SetWifi,
+    SetBrightness,
+    /// Switch something of the action center, which knows the new state.
+    Switch(Toggle),
     Screenshot,
-    /// Show all windows.
-    Overview,
     /// The surface has another size now.
     Resize,
     Power(Power),

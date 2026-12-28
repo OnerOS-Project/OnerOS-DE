@@ -10,6 +10,17 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+/// The name NetworkManager gives to a connection for others.
+const HOTSPOT: &str = "Hotspot";
+const BACKLIGHT: &str = "/sys/class/backlight";
+/// The property of power-profiles-daemon with the profile in use.
+const PROFILE: [&str; 4] = [
+    "net.hadess.PowerProfiles",
+    "/net/hadess/PowerProfiles",
+    "net.hadess.PowerProfiles",
+    "ActiveProfile",
+];
+const SAVER: &str = "power-saver";
 /// Longer than any of these programs needs. The shell waits for them.
 const PATIENCE: Duration = Duration::from_millis(400);
 
@@ -40,22 +51,69 @@ pub struct State {
     pub network: Network,
     /// Percent.
     pub battery: Option<u8>,
+    /// Of the built-in screen, 1 to 100.
+    pub brightness: Option<u8>,
+    pub bluetooth: Option<bool>,
+    /// Whether every radio is off.
+    pub airplane: Option<bool>,
+    /// Whether the computer saves energy.
+    pub saver: Option<bool>,
+    /// Whether others can use our connection.
+    pub hotspot: Option<bool>,
+}
+
+/// What the action center can switch on and off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    Wifi,
+    Bluetooth,
+    Airplane,
+    NightLight,
+    Saver,
+    Cast,
+    Rotation,
+    Hotspot,
+    Quiet,
 }
 
 impl State {
     pub fn read(nested: bool) -> Self {
-        let own_computer = !nested;
-        let mut network = network(Path::new("/sys/class/net"));
-        if own_computer && network.wifi.is_some() {
-            network.wifi = output("nmcli", &["-t", "radio", "wifi"]).map(|t| t.trim() == "enabled");
-        } else {
-            network.wifi = None;
-        }
-        Self {
-            volume: output("wpctl", &["get-volume", SINK]).and_then(|text| volume(&text)),
-            network,
+        let get_volume = || output("wpctl", &["get-volume", SINK]).and_then(|text| volume(&text));
+        let mut state = Self {
+            network: network(Path::new("/sys/class/net")),
             battery: battery(Path::new("/sys/class/power_supply")),
+            ..Self::default()
+        };
+        if nested {
+            state.volume = get_volume();
+            state.network.wifi = None;
+            return state;
         }
+        (state.bluetooth, state.airplane) = radios(Path::new("/sys/class/rfkill"));
+        state.brightness = backlight(Path::new(BACKLIGHT)).map(|light| light.percent);
+        let has_wifi = state.network.wifi.is_some();
+        // Side by side, because each of them takes a moment.
+        std::thread::scope(|scope| {
+            let sound = scope.spawn(get_volume);
+            let wifi = scope.spawn(|| {
+                let text = output("nmcli", &["-t", "radio", "wifi"]).filter(|_| has_wifi)?;
+                Some(text.trim() == "enabled")
+            });
+            let hotspot = scope.spawn(|| {
+                let active = ["-t", "-f", "NAME", "connection", "show", "--active"];
+                let text = output("nmcli", &active).filter(|_| has_wifi)?;
+                Some(text.lines().any(|name| name == HOTSPOT))
+            });
+            let saver = scope.spawn(|| {
+                let text = output("busctl", &[&["get-property"], &PROFILE[..]].concat())?;
+                Some(text.contains(SAVER))
+            });
+            state.volume = sound.join().ok().flatten();
+            state.network.wifi = wifi.join().ok().flatten();
+            state.hotspot = hotspot.join().ok().flatten();
+            state.saver = saver.join().ok().flatten();
+        });
+        state
     }
 }
 
@@ -104,6 +162,58 @@ pub fn set_wifi(on: bool) {
     let _ = output("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]);
 }
 
+pub fn set_brightness(percent: u8) {
+    if let Some(light) = backlight(Path::new(BACKLIGHT)) {
+        // Never completely dark.
+        let value = (light.most * u32::from(percent.clamp(1, 100)) / 100).max(1);
+        // The login manager may change it; the file belongs to root.
+        let words = [
+            "call",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1/session/auto",
+            "org.freedesktop.login1.Session",
+            "SetBrightness",
+            "ssu",
+            "backlight",
+            &light.name,
+            &value.to_string(),
+        ];
+        aside("busctl", &words);
+    }
+}
+
+/// Switch something that belongs to the computer. The others belong to the shell.
+pub fn switch(toggle: Toggle, on: bool) {
+    let radio = if on { "unblock" } else { "block" };
+    match toggle {
+        Toggle::Wifi => set_wifi(on),
+        Toggle::Bluetooth => aside("rfkill", &[radio, "bluetooth"]),
+        Toggle::Airplane => aside("rfkill", &[if on { "block" } else { "unblock" }, "all"]),
+        Toggle::Saver => {
+            let profile = if on { SAVER } else { "balanced" };
+            let words = [&["set-property"], &PROFILE[..], &["s", profile]].concat();
+            aside("busctl", &words);
+        }
+        Toggle::Hotspot if on => aside("nmcli", &["device", "wifi", "hotspot"]),
+        Toggle::Hotspot => aside("nmcli", &["connection", "down", HOTSPOT]),
+        Toggle::NightLight | Toggle::Cast | Toggle::Rotation | Toggle::Quiet => {}
+    }
+}
+
+/// Run a program that may take long without waiting for it.
+fn aside(program: &'static str, arguments: &[&str]) {
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    std::thread::spawn(move || match command.status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("oneros-panel: {program}: {status}"),
+        Err(error) => eprintln!("oneros-panel: {program}: {error}"),
+    });
+}
+
 pub fn power(action: Power) {
     let verb = match action {
         Power::Suspend => "suspend",
@@ -140,6 +250,41 @@ fn network(directory: &Path) -> Network {
         }
     }
     network
+}
+
+/// Whether Bluetooth is on, and whether all radios are off. `None` without any.
+fn radios(directory: &Path) -> (Option<bool>, Option<bool>) {
+    let (mut bluetooth, mut airplane) = (None, None);
+    for radio in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let read = |name| std::fs::read_to_string(radio.path().join(name)).unwrap_or_default();
+        let on = read("soft").trim() == "0" && read("hard").trim() != "1";
+        airplane = Some(airplane.unwrap_or(true) && !on);
+        if read("type").trim() == "bluetooth" {
+            bluetooth = Some(bluetooth.unwrap_or(false) || on);
+        }
+    }
+    (bluetooth, airplane)
+}
+
+struct Backlight {
+    name: String,
+    percent: u8,
+    most: u32,
+}
+
+fn backlight(directory: &Path) -> Option<Backlight> {
+    let light = std::fs::read_dir(directory).ok()?.flatten().next()?;
+    let read = |name| -> Option<u32> {
+        let text = std::fs::read_to_string(light.path().join(name)).ok()?;
+        text.trim().parse().ok()
+    };
+    let most = read("max_brightness").filter(|most| *most > 0)?;
+    let share = u64::from(read("brightness")?) * 100 / u64::from(most);
+    Some(Backlight {
+        name: light.file_name().into_string().ok()?,
+        percent: share.clamp(1, 100) as u8,
+        most,
+    })
 }
 
 fn battery(directory: &Path) -> Option<u8> {
@@ -228,6 +373,12 @@ mod tests {
             ("power/mouse/type", "Battery\n"),
             ("power/mouse/scope", "Device\n"),
             ("power/mouse/capacity", "3\n"),
+            ("radio/0/type", "wlan\n"),
+            ("radio/0/soft", "1\n"),
+            ("radio/1/type", "bluetooth\n"),
+            ("radio/1/soft", "0\n"),
+            ("light/panel/brightness", "30\n"),
+            ("light/panel/max_brightness", "120\n"),
             ("power/BAT0/type", "Battery\n"),
             ("power/BAT0/capacity", "84\n"),
         ] {
@@ -236,7 +387,13 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
         let seen = (network(&root.join("net")), battery(&root.join("power")));
+        assert_eq!(radios(&root.join("radio")), (Some(true), Some(false)));
+        std::fs::write(root.join("radio/1/soft"), "1\n").unwrap();
+        assert_eq!(radios(&root.join("radio")), (Some(false), Some(true)));
+        let light = backlight(&root.join("light")).unwrap();
+        assert_eq!((light.name.as_str(), light.percent), ("panel", 25));
         std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(radios(&root), (None, None));
         let expected = Network {
             connected: false,
             wifi: Some(false),

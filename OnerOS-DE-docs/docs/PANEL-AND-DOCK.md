@@ -152,6 +152,8 @@ The appearance is read at start from `$XDG_CONFIG_HOME/oneros/appearance.conf`, 
     frames = large
     switcher = workspace
     snapping = on
+    night-light = off
+    do-not-disturb = off
 
 A missing file means the defaults. A mistake is reported with its line, and the defaults are used, so the panel always appears. `style = glass` needs `oneros-wallpaper`; without it, surfaces are opaque. `oneros-wm` takes the accent from the same file.
 
