@@ -42,7 +42,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 ## Log viewer: `oneros-logs`
 
 - **System:** the journal of systemd through `journalctl`: everything, the kernel, the programs of the user. Filters for warnings and errors apply to the whole boot, not only to what is loaded. Without systemd, the usual files in `/var/log`, if they can be read. Also the log of the X server.
-- **Desktop:** the files of `oneros-session --log-dir`, one for each component; programs started by the window manager write to its log. Without `--log-dir`, the entries of our components in the journal.
+- **Desktop:** the files of `oneros-session --log-dir`, one for each component; programs started by the window manager write to its log. Without `--log-dir`, the entries of our components in the journal. A line without a time, as other programs write them, shows that of the line before.
 - This boot or session, or the one before. New entries appear while "Na bieżąco" is on.
 - The newest 2000 entries are loaded, up to 5000 are kept. The search looks only through these.
 - It asks for no rights. If the user may not read the system journal, the viewer says so; the group `systemd-journal` allows it.

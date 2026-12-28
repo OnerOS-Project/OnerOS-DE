@@ -45,7 +45,7 @@ Names use `a-z`, `0-9` and `-`. At least one component must be critical. Any unk
 - **Stop** on SIGTERM, SIGINT or SIGHUP: ordinary components first, then critical ones. Each stage gets SIGTERM and 3 seconds before SIGKILL. A second signal kills at once.
 - **Refresh** on SIGUSR1: every component with `restart` is asked to end and started again at once, and those that were given up get another chance. One that has not ended after a second is killed. Applications and components without `restart` are left alone. During a stop it means nothing.
 - **Idle:** no timers and no wakeups.
-- **Logs:** with `--log-dir`, each component writes to `NAME.log`, readable only by the user; the previous session's file becomes `NAME.log.old`. The session writes its own messages to `oneros-session.log` as well. Components get the directory in `ONEROS_LOG_DIR`, where the [log viewer](APPLICATIONS.md) finds it. Otherwise components share the session's output. Log size is not limited.
+- **Logs:** with `--log-dir`, each component writes to `NAME.log`, readable only by the user; the previous session's file becomes `NAME.log.old`. The session writes its own messages to `oneros-session.log` as well. Our components write local date and time before each message (`oneros_core::note!`). Components get the directory in `ONEROS_LOG_DIR`, where the [log viewer](APPLICATIONS.md) finds it. Otherwise components share the session's output. Log size is not limited.
 
 ## Process groups
 

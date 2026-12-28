@@ -67,8 +67,7 @@ impl Viewer {
 
     /// Widths of the columns for the time and the program.
     fn widths(&self) -> (f32, f32) {
-        let time = if self.has_priorities() { 118.0 } else { 0.0 };
-        (time, if self.size.0 < 900.0 { 110.0 } else { 150.0 })
+        (118.0, if self.size.0 < 900.0 { 110.0 } else { 150.0 })
     }
 
     fn touch(&self, control: Control) -> Touch {

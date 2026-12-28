@@ -278,7 +278,7 @@ impl Apps {
             .map(|app| format!("{}\n", self.list[*app].entry.id))
             .collect();
         if let Err(error) = oneros_core::settings::replace(&path, &text) {
-            eprintln!("oneros-panel: {}: {error}", path.display());
+            oneros_core::note!("oneros-panel: {}: {error}", path.display());
         }
     }
 
@@ -309,7 +309,7 @@ impl Apps {
         let mut words = entry.command.clone();
         if entry.terminal {
             let Some(terminal) = &self.terminal else {
-                eprintln!("oneros-panel: {}: no terminal found", entry.id);
+                oneros_core::note!("oneros-panel: {}: no terminal found", entry.id);
                 return None;
             };
             words.splice(0..0, [terminal.clone(), "-e".to_owned()]);
@@ -329,7 +329,7 @@ impl Apps {
             .process_group(0);
         match command.spawn() {
             Ok(child) => self.running.push(child),
-            Err(error) => eprintln!("oneros-panel: {}: {error}", words[0]),
+            Err(error) => oneros_core::note!("oneros-panel: {}: {error}", words[0]),
         }
     }
 

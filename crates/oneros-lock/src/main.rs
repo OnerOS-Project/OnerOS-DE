@@ -21,10 +21,10 @@ pub const PREVIEW: &str = "oneros";
 /// Keep passwords out of core files and away from debuggers.
 fn harden() {
     if let Err(error) = nix::sys::prctl::set_dumpable(false) {
-        eprintln!("oneros-lock: cannot protect the memory: {error}");
+        oneros_core::note!("oneros-lock: cannot protect the memory: {error}");
     }
     if let Err(error) = setrlimit(Resource::RLIMIT_CORE, 0, 0) {
-        eprintln!("oneros-lock: cannot turn off core files: {error}");
+        oneros_core::note!("oneros-lock: cannot turn off core files: {error}");
     }
 }
 
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-lock: {error}");
+            oneros_core::note!("oneros-lock: {error}");
             ExitCode::FAILURE
         }
     }

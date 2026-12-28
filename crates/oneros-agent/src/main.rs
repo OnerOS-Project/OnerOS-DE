@@ -38,10 +38,10 @@ const FRAME: Frame = Frame {
 /// Keep passwords out of core files and away from debuggers.
 fn harden() {
     if let Err(error) = nix::sys::prctl::set_dumpable(false) {
-        eprintln!("oneros-agent: cannot protect the memory: {error}");
+        oneros_core::note!("oneros-agent: cannot protect the memory: {error}");
     }
     if let Err(error) = setrlimit(Resource::RLIMIT_CORE, 0, 0) {
-        eprintln!("oneros-agent: cannot turn off core files: {error}");
+        oneros_core::note!("oneros-agent: cannot turn off core files: {error}");
     }
 }
 
@@ -102,7 +102,7 @@ fn main() -> ExitCode {
         _ => Err(USAGE.into()),
     };
     result.unwrap_or_else(|error| {
-        eprintln!("oneros-agent: {error}");
+        oneros_core::note!("oneros-agent: {error}");
         ExitCode::from(FAILED)
     })
 }

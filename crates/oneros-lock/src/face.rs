@@ -76,8 +76,8 @@ fn carry_out(deed: Deed) {
     // It may take long, and the clock goes on meanwhile.
     std::thread::spawn(move || match command.status() {
         Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("oneros-lock: {program} {word}: {status}"),
-        Err(error) => eprintln!("oneros-lock: {program}: {error}"),
+        Ok(status) => oneros_core::note!("oneros-lock: {program} {word}: {status}"),
+        Err(error) => oneros_core::note!("oneros-lock: {program}: {error}"),
     });
 }
 
@@ -232,7 +232,7 @@ impl Face {
             match child {
                 Ok(child) => self.program = Some(Program { child, window }),
                 Err(error) => {
-                    eprintln!("oneros-lock: {}: {error}", path.display());
+                    oneros_core::note!("oneros-lock: {}: {error}", path.display());
                     self.conn.destroy_window(window)?;
                 }
             }
@@ -247,7 +247,7 @@ impl Face {
         // It may have ended already.
         program.child.kill().ok();
         if let Err(error) = program.child.wait() {
-            eprintln!("oneros-lock: {error}");
+            oneros_core::note!("oneros-lock: {error}");
         }
         // If the connection is gone, so is the window.
         self.conn.destroy_window(program.window).ok();

@@ -98,7 +98,7 @@ pub fn copy_into(
         Err(error) => {
             // `to` is a folder that we have made. A failed file is gone already.
             if is_folder && let Err(error) = fs::remove_dir_all(&to) {
-                eprintln!("oneros-files: {}: {error}", to.display());
+                oneros_core::note!("oneros-files: {}: {error}", to.display());
             }
             Err(error)
         }

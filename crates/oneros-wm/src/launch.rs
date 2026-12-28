@@ -36,7 +36,7 @@ impl Launcher {
             .process_group(0);
         match command.spawn() {
             Ok(child) => self.running.push(child),
-            Err(error) => eprintln!("oneros-wm: {}: {error}", words[0]),
+            Err(error) => oneros_core::note!("oneros-wm: {}: {error}", words[0]),
         }
     }
 

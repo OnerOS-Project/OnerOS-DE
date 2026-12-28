@@ -94,7 +94,7 @@ impl Shell {
             rate,
         )?;
         if let Err(error) = request.reply() {
-            eprintln!("oneros-panel: cannot turn the screen: {error}");
+            oneros_core::note!("oneros-panel: cannot turn the screen: {error}");
         }
         Ok(())
     }

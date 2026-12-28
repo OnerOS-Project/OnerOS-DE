@@ -102,6 +102,8 @@ fn desktop(directory: &Path) -> Vec<Source> {
             "panel" => "Panel i menu",
             "wallpaper" => "Tapeta",
             "terminal" => "Terminal",
+            "rescue" => "Skrót awaryjny",
+            "agent" => "Hasło administratora",
             other => other,
         };
         let name = name.to_owned();
@@ -151,7 +153,8 @@ pub fn all() -> Vec<Source> {
         None if has_journal => {
             // The kernel keeps 15 characters of a name.
             let names = [
-                "session", "wm", "panel", "wallpape", "lock", "files", "logs",
+                "session", "wm", "panel", "wallpape", "lock", "files", "logs", "tasks", "rescue",
+                "agent",
             ];
             let names = names.map(|name| format!("_COMM=oneros-{name}"));
             let names: Vec<&str> = names.iter().map(String::as_str).collect();

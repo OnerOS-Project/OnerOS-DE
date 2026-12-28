@@ -66,7 +66,7 @@ pub fn load(path: &Path, view: &mut View) -> Vec<PathBuf> {
 
 pub fn save(path: &Path, view: View, pins: &[PathBuf]) {
     if let Err(error) = settings::replace(path, &write(view, pins)) {
-        eprintln!("oneros-files: {}: {error}", path.display());
+        oneros_core::note!("oneros-files: {}: {error}", path.display());
     }
 }
 

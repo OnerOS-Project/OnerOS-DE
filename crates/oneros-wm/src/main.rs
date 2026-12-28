@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     match wm::Wm::new(file).and_then(wm::Wm::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-wm: {error}");
+            oneros_core::note!("oneros-wm: {error}");
             ExitCode::FAILURE
         }
     }

@@ -106,7 +106,7 @@ fn run() -> Result<()> {
 fn main() -> ExitCode {
     // Only an error ends it.
     if let Err(error) = run() {
-        eprintln!("oneros-rescue: {error}");
+        oneros_core::note!("oneros-rescue: {error}");
     }
     ExitCode::FAILURE
 }

@@ -63,13 +63,13 @@ pub fn run(preview: bool) -> ExitCode {
         };
     }
     let Ok(Some(user)) = User::from_uid(Uid::current()) else {
-        eprintln!("oneros-lock: this account has no name");
+        oneros_core::note!("oneros-lock: this account has no name");
         return ExitCode::FAILURE;
     };
     match ask(&user.name, password) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-lock: refused: {error}");
+            oneros_core::note!("oneros-lock: refused: {error}");
             ExitCode::FAILURE
         }
     }

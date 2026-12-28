@@ -36,7 +36,7 @@ const MOST_FAILURES: u32 = 5;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn note(message: impl std::fmt::Display) {
-    eprintln!("oneros-session: sleep: {message}");
+    oneros_core::note!("oneros-session: sleep: {message}");
 }
 
 /// Sleep of the real computer is none of a nested session's business.

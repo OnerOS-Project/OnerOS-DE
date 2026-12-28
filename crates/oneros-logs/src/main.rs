@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     match app::run(&mut viewer::Viewer::new(source::all()), &FRAME) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-logs: {error}");
+            oneros_core::note!("oneros-logs: {error}");
             ExitCode::FAILURE
         }
     }

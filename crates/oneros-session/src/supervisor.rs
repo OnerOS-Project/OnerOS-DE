@@ -160,10 +160,15 @@ impl Supervisor {
 
     fn log(&self, message: impl std::fmt::Display) {
         let elapsed = self.started.elapsed().as_secs_f64();
-        eprintln!("oneros-session [{elapsed:8.3}] {message}");
+        oneros_core::note!("oneros-session [{elapsed:8.3}] {message}");
         if let Some(mut log) = self.own_log.as_ref() {
             // A full disk must not end the session, and has been told above.
-            writeln!(log, "oneros-session: [{elapsed:8.3}] {message}").ok();
+            writeln!(
+                log,
+                "{} oneros-session: [{elapsed:8.3}] {message}",
+                oneros_core::log::now()
+            )
+            .ok();
         }
     }
 
@@ -358,7 +363,7 @@ impl Supervisor {
             {
                 // Only itself: what it started is not to blame.
                 if let Err(error) = child.kill() {
-                    eprintln!("oneros-session: cannot kill: {error}");
+                    oneros_core::note!("oneros-session: cannot kill: {error}");
                 }
                 component.renewed = Some(now + GRACE);
             }
@@ -390,7 +395,7 @@ impl Supervisor {
                     let pid = Pid::from_raw(child.id().cast_signed());
                     // Not the group, or applications without one would close.
                     if let Err(error) = kill(pid, Signal::SIGTERM) {
-                        eprintln!("oneros-session: cannot stop {pid}: {error}");
+                        oneros_core::note!("oneros-session: cannot stop {pid}: {error}");
                     }
                     component.renewed.get_or_insert(Instant::now() + PATIENCE);
                 }
@@ -476,7 +481,7 @@ fn signal_group(child: &Child, signal: Signal) {
     if let Err(e) = killpg(group, signal)
         && e != Errno::ESRCH
     {
-        eprintln!("oneros-session: cannot send {signal} to group {group}: {e}");
+        oneros_core::note!("oneros-session: cannot send {signal} to group {group}: {e}");
     }
 }
 

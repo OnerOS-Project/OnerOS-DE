@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     match app::run(&mut manager::Manager::new(), &FRAME) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-tasks: {error}");
+            oneros_core::note!("oneros-tasks: {error}");
             ExitCode::FAILURE
         }
     }

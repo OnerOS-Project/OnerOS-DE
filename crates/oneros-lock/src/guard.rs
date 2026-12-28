@@ -83,7 +83,7 @@ fn end(mut child: Child) {
     // It may have ended already.
     child.kill().ok();
     if let Err(error) = child.wait() {
-        eprintln!("oneros-lock: {error}");
+        oneros_core::note!("oneros-lock: {error}");
     }
 }
 
@@ -120,7 +120,7 @@ fn report(tell: bool) {
     if tell {
         let mut output = std::io::stdout();
         if let Err(error) = writeln!(output, "locked").and_then(|()| output.flush()) {
-            eprintln!("oneros-lock: cannot tell that the screen is locked: {error}");
+            oneros_core::note!("oneros-lock: cannot tell that the screen is locked: {error}");
         }
     }
 }
@@ -233,13 +233,13 @@ impl Guard {
             if due(&mut self.restart)
                 && let Err(error) = self.start_face()
             {
-                eprintln!("oneros-lock: {error}");
+                oneros_core::note!("oneros-lock: {error}");
                 self.failed();
             }
             if due(&mut self.give_up)
                 && let Some(check) = self.check.take()
             {
-                eprintln!("oneros-lock: the check takes too long");
+                oneros_core::note!("oneros-lock: the check takes too long");
                 end(check.child);
                 self.tell(Input::Refused);
             }
@@ -370,9 +370,9 @@ impl Guard {
         }
         self.failures += 1;
         if self.failures > MOST_FAILURES {
-            eprintln!("oneros-lock: the face keeps failing; the next key starts it again");
+            oneros_core::note!("oneros-lock: the face keeps failing; the next key starts it again");
         } else {
-            eprintln!("oneros-lock: the face ended; starting it again");
+            oneros_core::note!("oneros-lock: the face ended; starting it again");
             self.restart = Some(Instant::now() + PAUSE);
         }
     }
@@ -426,7 +426,7 @@ impl Guard {
                 self.give_up = Some(Instant::now() + LONGEST_CHECK);
             }
             Err(error) => {
-                eprintln!("oneros-lock: cannot check the password: {error}");
+                oneros_core::note!("oneros-lock: cannot check the password: {error}");
                 self.tell(Input::Refused);
             }
         }

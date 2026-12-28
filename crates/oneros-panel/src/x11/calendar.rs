@@ -53,7 +53,7 @@ impl Shell {
         Rc::make_mut(&mut self.agenda)
             .update()
             .unwrap_or_else(|error| {
-                eprintln!("oneros-panel: cannot read the calendar: {error}");
+                oneros_core::note!("oneros-panel: cannot read the calendar: {error}");
                 false
             })
     }

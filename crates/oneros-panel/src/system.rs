@@ -209,8 +209,8 @@ fn aside(program: &'static str, arguments: &[&str]) {
         .stdout(Stdio::null());
     std::thread::spawn(move || match command.status() {
         Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("oneros-panel: {program}: {status}"),
-        Err(error) => eprintln!("oneros-panel: {program}: {error}"),
+        Ok(status) => oneros_core::note!("oneros-panel: {program}: {status}"),
+        Err(error) => oneros_core::note!("oneros-panel: {program}: {error}"),
     });
 }
 
@@ -221,7 +221,7 @@ pub fn power(action: Power) {
         Power::Off => "poweroff",
     };
     if output("systemctl", &[verb]).is_none() {
-        eprintln!("oneros-panel: systemctl {verb} did not succeed in time");
+        oneros_core::note!("oneros-panel: systemctl {verb} did not succeed in time");
     }
 }
 

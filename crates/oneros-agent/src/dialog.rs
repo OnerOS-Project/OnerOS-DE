@@ -128,7 +128,7 @@ impl Dialog {
         match (self.start)(name, &self.request.cookie) {
             Ok(helper) => self.helper = Some(helper),
             Err(error) => {
-                eprintln!("oneros-agent: no helper of polkit: {error}");
+                oneros_core::note!("oneros-agent: no helper of polkit: {error}");
                 self.problem = Some("Brak programu, który sprawdza hasło (polkit).".to_owned());
             }
         }

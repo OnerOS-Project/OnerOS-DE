@@ -42,7 +42,7 @@ mod value {
 }
 
 fn note(message: impl std::fmt::Display) {
-    eprintln!("oneros-agent: {message}");
+    oneros_core::note!("oneros-agent: {message}");
 }
 
 struct Asked {

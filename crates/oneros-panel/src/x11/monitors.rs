@@ -22,7 +22,7 @@ pub(super) struct Question {
 }
 
 fn report(error: impl std::fmt::Display) {
-    eprintln!("oneros-panel: monitors: {error}");
+    oneros_core::note!("oneros-panel: monitors: {error}");
 }
 
 impl Shell {

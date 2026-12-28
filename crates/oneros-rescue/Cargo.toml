@@ -10,5 +10,6 @@ workspace = true
 
 [dependencies]
 nix = { workspace = true, features = ["signal"] }
+oneros-core.workspace = true
 oneros-x11.workspace = true
 x11rb = { workspace = true, features = ["xinput"] }

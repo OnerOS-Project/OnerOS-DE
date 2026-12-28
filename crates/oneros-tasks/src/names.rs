@@ -43,7 +43,9 @@ impl Names {
             &programs::language(),
         ));
         let clients = Clients::new()
-            .inspect_err(|error| eprintln!("oneros-tasks: cannot ask for windows: {error}"))
+            .inspect_err(|error| {
+                oneros_core::note!("oneros-tasks: cannot ask for windows: {error}")
+            })
             .ok();
         Self {
             shelf: Shelf::new(&Appearance::default()),
@@ -93,7 +95,7 @@ impl Names {
         match clients.list() {
             Ok(list) => sort(list, &self.entries),
             Err(error) => {
-                eprintln!("oneros-tasks: cannot ask for windows: {error}");
+                oneros_core::note!("oneros-tasks: cannot ask for windows: {error}");
                 self.clients = None;
                 HashMap::new()
             }

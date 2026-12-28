@@ -256,7 +256,7 @@ impl Agenda {
             ..Self::default()
         };
         if let Err(error) = agenda.update() {
-            eprintln!("oneros-panel: cannot read the calendar: {error}");
+            oneros_core::note!("oneros-panel: cannot read the calendar: {error}");
         }
         agenda
     }

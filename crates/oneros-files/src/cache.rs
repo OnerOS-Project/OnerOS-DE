@@ -72,7 +72,7 @@ pub fn thumbnail(path: &Path, size: Size, cache: Option<&Path>) -> Option<Image>
         && image.size.0.max(image.size.1) > size.pixels()
         && let Err(error) = write(&kept, &image, &uri, &changed)
     {
-        eprintln!("oneros-files: {}: {error}", kept.display());
+        oneros_core::note!("oneros-files: {}: {error}", kept.display());
     }
     Some(image)
 }

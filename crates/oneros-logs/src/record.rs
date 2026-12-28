@@ -93,6 +93,8 @@ pub struct Parser {
     record: Record,
     /// Something of `record` has been read.
     begun: bool,
+    /// The last time that a line told.
+    last: Option<NaiveDateTime>,
 }
 
 /// The data make no sense.
@@ -106,6 +108,7 @@ impl Parser {
             data: Vec::new(),
             record: Record::new(),
             begun: false,
+            last: None,
         }
     }
 
@@ -118,7 +121,12 @@ impl Parser {
             let next = at + length + 1;
             if self.format == Format::Lines {
                 if !line.is_empty() {
-                    records.push(from_line(line));
+                    let mut record = from_line(line);
+                    // Programs of others tell no time. It is not before that of
+                    // the last message that has one.
+                    record.time = record.time.or(self.last);
+                    self.last = record.time;
+                    records.push(record);
                 }
                 at = next;
                 continue;
@@ -185,10 +193,16 @@ fn set(record: &mut Record, name: &[u8], value: &[u8]) {
     }
 }
 
-/// Such as `oneros-wm: cannot …` or `[   12.3] (EE) …`.
+/// Such as `2026-12-28 22:19:03 oneros-wm: cannot …` or `[   12.3] (EE) …`.
 fn from_line(line: &[u8]) -> Record {
     let mut record = Record::new();
     record.message = clean(line);
+    if let Some((time, rest)) = record.message.split_at_checked(20)
+        && let Ok(time) = NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H:%M:%S ")
+    {
+        let rest = rest.to_owned();
+        (record.time, record.message) = (Some(time), rest);
+    }
     // The X server marks errors and warnings.
     if record.message.contains("(EE)") {
         record.level = Level::Error;
@@ -264,5 +278,17 @@ mod tests {
         assert_eq!(read, expected);
         assert_eq!(records[1].level, Level::Error);
         assert_eq!(parser.feed(b" line\n").unwrap()[0].message, "half line");
+    }
+
+    #[test]
+    fn lines_have_times() {
+        let mut parser = Parser::new(Format::Lines);
+        let lines = "old\n2026-12-28 22:19:03 oneros-wm: ready\nGtk-WARNING: x\n";
+        let records = parser.feed(lines.as_bytes()).unwrap();
+        assert_eq!(records[0].time, None);
+        assert_eq!(records[1].source, "oneros-wm");
+        assert_eq!(records[1].message, "ready");
+        assert_eq!(records[1].text(), "2026-12-28 22:19:03 oneros-wm: ready");
+        assert_eq!(records[2].time, records[1].time);
     }
 }

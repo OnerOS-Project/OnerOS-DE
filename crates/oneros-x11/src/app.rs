@@ -532,7 +532,7 @@ impl<A: App> Host<'_, A> {
                     self.input(Input::Pasted(clip))?;
                 }
             }
-            Event::Error(error) => eprintln!("{}: X11 error: {error:?}", self.name),
+            Event::Error(error) => oneros_core::note!("{}: X11 error: {error:?}", self.name),
             _ => {}
         }
         Ok(())

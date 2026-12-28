@@ -537,7 +537,7 @@ impl Calendar {
         match result {
             Ok(()) => "",
             Err(error) => {
-                eprintln!("oneros-panel: cannot write the calendar: {error}");
+                oneros_core::note!("oneros-panel: cannot write the calendar: {error}");
                 UNREADABLE
             }
         }

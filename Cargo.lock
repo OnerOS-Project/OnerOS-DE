@@ -698,6 +698,7 @@ name = "oneros-rescue"
 version = "0.0.0"
 dependencies = [
  "nix 0.32.0",
+ "oneros-core",
  "oneros-x11",
  "x11rb",
 ]

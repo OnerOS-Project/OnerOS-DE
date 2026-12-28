@@ -121,7 +121,7 @@ impl Thumbs {
             match self.start() {
                 Ok(()) => shared.workers += 1,
                 Err(error) => {
-                    eprintln!("oneros-files: no thumbnails: {error}");
+                    oneros_core::note!("oneros-files: no thumbnails: {error}");
                     break;
                 }
             }

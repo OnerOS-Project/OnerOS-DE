@@ -395,7 +395,7 @@ impl Shell {
     fn save_spots(&self) {
         let Some(path) = spots_file() else { return };
         if let Err(error) = oneros_core::settings::replace(&path, &self.icons.spots.text()) {
-            eprintln!("oneros-panel: {}: {error}", path.display());
+            oneros_core::note!("oneros-panel: {}: {error}", path.display());
         }
     }
 

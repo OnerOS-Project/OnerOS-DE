@@ -54,7 +54,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-files: {error}");
+            oneros_core::note!("oneros-files: {error}");
             ExitCode::FAILURE
         }
     }

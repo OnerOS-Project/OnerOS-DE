@@ -107,7 +107,7 @@ impl Screen {
                         wallpaper.least_opacity = least_glass_opacity(brightest);
                     }
                 }
-                Err(error) => eprintln!("oneros-wallpaper: {error}; showing one colour"),
+                Err(error) => oneros_core::note!("oneros-wallpaper: {error}; showing one colour"),
             }
         }
         let background = match wallpaper.picture {
@@ -181,7 +181,7 @@ fn run() -> Result<()> {
     screen.show(&appearance, &directory)?;
     let mut shown = screen.size;
     release_memory();
-    eprintln!("oneros-wallpaper: ready, {}", appearance.wallpaper);
+    oneros_core::note!("oneros-wallpaper: ready, {}", appearance.wallpaper);
     loop {
         let (mut resized, mut chosen) = (false, false);
         // One change of the monitors sends several events.
@@ -223,7 +223,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("oneros-wallpaper: {error}");
+            oneros_core::note!("oneros-wallpaper: {error}");
             ExitCode::FAILURE
         }
     }

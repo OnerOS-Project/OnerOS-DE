@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     let components = match config::load(&options.file) {
         Ok(components) => components,
         Err(e) => {
-            eprintln!("oneros-session: {}: {e}", options.file.display());
+            oneros_core::note!("oneros-session: {}: {e}", options.file.display());
             return ExitCode::from(2);
         }
     };
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("oneros-session: {e}");
+            oneros_core::note!("oneros-session: {e}");
             ExitCode::FAILURE
         }
     }
