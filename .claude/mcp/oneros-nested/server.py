@@ -202,6 +202,8 @@ KEYS = {"return": 0xFF0D, "enter": 0xFF0D, "escape": 0xFF1B, "esc": 0xFF1B, "tab
         "up": 0xFF52, "right": 0xFF53, "down": 0xFF54, "pageup": 0xFF55, "pagedown": 0xFF56,
         "end": 0xFF57, "insert": 0xFF63, "menu": 0xFF67, "print": 0xFF61,
         "shift": 0xFFE1, "ctrl": 0xFFE3, "control": 0xFFE3, "alt": 0xFFE9, "super": 0xFFEB,
+        "volumeup": 0x1008FF13, "volumedown": 0x1008FF11, "mute": 0x1008FF12,
+        "brightnessup": 0x1008FF02, "brightnessdown": 0x1008FF03,
         **{f"f{n}": 0xFFBD + n for n in range(1, 13)}}
 
 

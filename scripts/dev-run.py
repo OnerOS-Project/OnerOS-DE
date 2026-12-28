@@ -147,7 +147,19 @@ def self_test(proc, children, how):
 
     def two_terminals():
         return len(windows("XTerm")) == 2
+    def card():
+        return next((w for w in windows("oneros-panel")
+                     if (w["width"], w["height"]) == (240, 148)), None)
+
+    def card_gone():
+        return card() is None
     shown = wait_for(dock)
+    nested.t_keyboard(keys="volumeup")
+    place = wait_for(card)
+    if (place["x"], place["y"]) != ((1024 - 240) // 2, (768 - 148) // 2):
+        sys.exit(f"FAIL  the volume shows at {place}")
+    wait_for(card_gone)
+    print("PASS  a volume key shows a card in the middle of the screen, which goes by itself")
     launcher = (shown["x"] + 30, shown["y"] + 25)
     nested.t_pointer("click", *launcher)
     wait_for(menu)
