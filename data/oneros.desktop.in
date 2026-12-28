@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OnerOS
+Comment=Lightweight desktop environment
+Comment[pl]=Lekkie środowisko graficzne
+Exec=@BIN@/oneros-start
+TryExec=@BIN@/oneros-start
+DesktopNames=OnerOS

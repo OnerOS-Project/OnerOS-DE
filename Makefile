@@ -10,8 +10,20 @@ TARGET_arm64  := aarch64-unknown-linux-gnu
 TARGET_armhf  := armv7-unknown-linux-gnueabihf
 ARCHES := x86_64 x86 arm64 armhf
 
+# Where `make install` puts things. Packages set DESTDIR as well.
+PREFIX ?= /usr/local
+DESTDIR ?=
+# Not below PREFIX: most login screens look only here.
+XSESSIONS ?= /usr/share/xsessions
+BUILT ?= target/release
+BIN = $(PREFIX)/bin
+SHARE = $(PREFIX)/share/oneros
+PROGRAMS := $(addprefix oneros-,session wm panel wallpaper lock files logs tasks rescue agent)
+FILL = sed -e 's|@BIN@|$(BIN)|g' -e 's|@SHARE@|$(SHARE)|g'
+
 .DEFAULT_GOAL := build
-.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel wallpapers clean \
+.PHONY: help build release run test fmt lint check test-run test-mcp test-prototypes test-panel test-install test-nixos \
+	install uninstall wallpapers clean \
 	$(ARCHES:%=target-%) $(ARCHES:%=build-%) $(ARCHES:%=test-%)
 
 help: ## Show this help
@@ -57,6 +69,28 @@ test-prototypes: build ## Build and check the backend prototypes
 	$(PYTHON) prototypes/check.py x1 prototypes/target/release
 	$(PYTHON) prototypes/check.py w1 prototypes/target/release
 	$(PYTHON) prototypes/check.py p1 prototypes/target/release
+
+install: ## Copy a release build to PREFIX; scripts/install.sh does the rest too
+	install -d "$(DESTDIR)$(BIN)" "$(DESTDIR)$(SHARE)/wallpapers" "$(DESTDIR)$(XSESSIONS)"
+	install -m 755 $(PROGRAMS:%=$(BUILT)/%) "$(DESTDIR)$(BIN)"
+	install -m 644 assets/wallpapers/*.svg assets/wallpapers/*.png "$(DESTDIR)$(SHARE)/wallpapers"
+	$(FILL) data/oneros-start.in > "$(DESTDIR)$(BIN)/oneros-start"
+	chmod 755 "$(DESTDIR)$(BIN)/oneros-start"
+	$(FILL) data/session.conf.in > "$(DESTDIR)$(SHARE)/session.conf"
+	$(FILL) data/oneros.desktop.in > "$(DESTDIR)$(XSESSIONS)/oneros.desktop"
+	chmod 644 "$(DESTDIR)$(SHARE)/session.conf" "$(DESTDIR)$(XSESSIONS)/oneros.desktop"
+
+uninstall: ## Remove what `make install` copied, with the same variables
+	rm -f $(PROGRAMS:%="$(DESTDIR)$(BIN)/%") "$(DESTDIR)$(BIN)/oneros-start"
+	rm -f "$(DESTDIR)$(XSESSIONS)/oneros.desktop" "$(DESTDIR)$(SHARE)/session.conf"
+	rm -f $(patsubst assets/%,"$(DESTDIR)$(SHARE)/%",$(wildcard assets/wallpapers/*.svg assets/wallpapers/*.png))
+	-rmdir "$(DESTDIR)$(SHARE)/wallpapers" "$(DESTDIR)$(SHARE)"
+
+test-install: build ## Test the installer in a temporary directory
+	$(PYTHON) scripts/test-install.py
+
+test-nixos: ## Log in, lock and unlock in a virtual machine; needs KVM
+	nix build --no-link -L "git+file://$(CURDIR)#checks.$(shell uname -m)-linux.login"
 
 wallpapers: ## Render the supplied wallpapers from SVG to PNG
 	for name in lake-sunset aurora misty-forest dunes hills; do for width in 960 1920; do \

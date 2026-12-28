@@ -1,0 +1,28 @@
+#!/bin/sh
+# Starts the session of OnerOS DE. The login screen runs this.
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if [ -S "${XDG_RUNTIME_DIR:-}/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    elif [ -z "${ONEROS_START_BUS:-}" ] && command -v dbus-run-session >/dev/null; then
+        # Once only, should it give us no address either.
+        export ONEROS_START_BUS=1
+        exec dbus-run-session -- "$0"
+    fi
+fi
+
+export XDG_CURRENT_DESKTOP=OnerOS
+# Programs that D-Bus or systemd start need to find the screen.
+if command -v dbus-update-activation-environment >/dev/null; then
+    dbus-update-activation-environment --systemd \
+        DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP 2>/dev/null ||
+        dbus-update-activation-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP
+fi
+
+logs="${XDG_STATE_HOME:-$HOME/.local/state}/oneros/log"
+if mkdir -p "$logs"; then
+    set -- --log-dir "$logs"
+else
+    set --
+fi
+exec @BIN@/oneros-session "$@" @SHARE@/session.conf

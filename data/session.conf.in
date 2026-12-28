@@ -1,0 +1,20 @@
+# The session of OnerOS DE. OnerOS-DE-docs/docs/SESSION.md explains it.
+# An update replaces this file.
+
+[wm]
+exec = @BIN@/oneros-wm
+critical = true
+
+[wallpaper]
+exec = @BIN@/oneros-wallpaper --directory @SHARE@/wallpapers
+
+[panel]
+exec = @BIN@/oneros-panel
+
+# Ctrl+Alt+Shift+End restarts the shell, also when it hangs.
+[rescue]
+exec = @BIN@/oneros-rescue
+
+# Asks for the password of the administrator.
+[agent]
+exec = @BIN@/oneros-agent
