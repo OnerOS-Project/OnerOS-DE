@@ -183,8 +183,13 @@ fn gtk3(accent: Rgb) -> String {
     let base = "/org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css";
     let own = "
 .background, dialog, .dialog-vbox { background-color: @theme_bg_color; }
-menu, .menu, .context-menu { border-radius: 0; padding: 4px; }
-menuitem { border-radius: 6px; padding: 5px 8px; }
+.solid-csd decoration { padding: 0; border: none; border-radius: 0; box-shadow: none; }
+menu, .menu, .context-menu { border-radius: 8px; padding: 5px; }
+menuitem { border-radius: 6px; padding: 6px 9px; }
+button.titlebutton { min-width: 28px; min-height: 28px; margin: 0; padding: 0; border: none; border-radius: 6px; background: none; box-shadow: none; }
+button.titlebutton:hover { background: @borders; }
+popover, popover.background { background: @oneros_title; border: 1px solid @borders; border-radius: 10px; box-shadow: none; }
+tooltip, tooltip.background, tooltip decoration { border-radius: 6px; }
 menuitem:hover, menubar > menuitem:hover { background: @oneros_raised; color: @theme_fg_color; box-shadow: none; }
 notebook > header { background: @oneros_title; border-color: @borders; }
 notebook > stack:not(:only-child) { background: @theme_base_color; }
@@ -197,12 +202,24 @@ fn gtk4(accent: Rgb) -> String {
     let base = "/org/gtk/libgtk/theme/Default/Default-dark.css";
     let own = "
 window { background-color: @theme_bg_color; }
-popover > contents, popover.menu > contents { background: @oneros_raised; border: 1px solid @borders; box-shadow: none; }
+popover > contents, popover.menu > contents { background: @oneros_title; border: 1px solid @borders; border-radius: 10px; box-shadow: none; }
+popover modelbutton { border-radius: 6px; }
 popover modelbutton:hover, popover modelbutton:selected { background: @borders; color: @theme_fg_color; }
 notebook > header { background: @oneros_title; border-color: @borders; }
 ";
-    [&palette(base, accent), WIDGETS, own].concat()
+    [&palette(base, accent), WIDGETS, own, WINDOW_4].concat()
 }
+
+/// Windows of GTK 4 that draw their own title bar. The window manager draws the
+/// line and cuts the corners, so nothing is left to do at the edge.
+const WINDOW_4: &str = "
+window.solid-csd { padding: 0; border: none; border-radius: 0; box-shadow: none; }
+windowcontrols > button { min-width: 28px; min-height: 28px; margin: 0; padding: 0; border: none; border-radius: 6px; background: none; box-shadow: none; }
+windowcontrols > button > image { min-width: 16px; min-height: 16px; padding: 0; background: none; box-shadow: none; }
+windowcontrols > button:hover { background: alpha(currentColor, 0.15); }
+.solid-csd popover { background: none; border: none; }
+.solid-csd popover > contents { border: 1px solid alpha(currentColor, 0.15); border-radius: 10px; box-shadow: none; }
+";
 
 fn palette(base: &str, accent: Rgb) -> String {
     let mut css = format!("{MARK}@import url(\"resource://{base}\");\n");
@@ -235,19 +252,28 @@ fn palette(base: &str, accent: Rgb) -> String {
 const WIDGETS: &str = "
 .background { background-color: @theme_bg_color; color: @theme_fg_color; }
 .view, .view text, textview text, textview > text, iconview, treeview.view, list, listview, columnview { background-color: @theme_base_color; color: @theme_text_color; }
+headerbar { min-height: 38px; padding: 0 5px; }
+.linked:not(.vertical) > button:not(:last-child), .linked:not(.vertical) > entry:not(:last-child), .linked:not(.vertical) > combobox:not(:last-child) > box > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.linked:not(.vertical) > button:not(:first-child), .linked:not(.vertical) > entry:not(:first-child), .linked:not(.vertical) > combobox:not(:first-child) > box > button { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.linked.vertical > button:not(:last-child), .linked.vertical > entry:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.linked.vertical > button:not(:first-child), .linked.vertical > entry:not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+row, flowboxchild { border-radius: 6px; }
+notebook > header > tabs > tab { border-radius: 0; }
+frame > border { border-radius: 8px; }
+scale trough, scale highlight, progressbar trough, progressbar progress, scrollbar slider { border-radius: 99px; }
 .sidebar, stacksidebar { background-color: @theme_bg_color; }
 selection, .view:selected, treeview.view:selected, iconview:selected, row:selected, flowboxchild:selected, textview text selection, entry selection, label selection, calendar:selected {
   background-color: @theme_selected_bg_color; color: @theme_selected_fg_color;
 }
 headerbar, .titlebar:not(.default-decoration) { background: @oneros_title; border-color: @borders; box-shadow: none; }
 headerbar:backdrop { background: @oneros_title; color: @oneros_muted; }
-button:not(.flat):not(.titlebutton) { background: @oneros_raised; border: 1px solid @borders; border-radius: 6px; box-shadow: none; text-shadow: none; color: @theme_fg_color; }
+button:not(.flat):not(.titlebutton) { background: @oneros_raised; border: 1px solid @borders; border-radius: 8px; box-shadow: none; text-shadow: none; color: @theme_fg_color; }
 button:not(.flat):not(.titlebutton):hover { background: @borders; }
 button:not(.titlebutton):active, button:not(.titlebutton):checked { background: @borders; box-shadow: inset 0 -2px @theme_selected_bg_color; }
 button:disabled { color: alpha(@theme_fg_color, 0.4); }
 button.suggested-action:not(:disabled) { background: @theme_selected_bg_color; border-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
 button.suggested-action:hover:not(:disabled) { background: shade(@theme_selected_bg_color, 1.1); }
-entry, spinbutton:not(.vertical) { background: @oneros_raised; border: 1px solid @borders; border-radius: 6px; box-shadow: none; color: @theme_text_color; }
+entry, spinbutton:not(.vertical) { background: @oneros_raised; border: 1px solid @borders; border-radius: 8px; box-shadow: none; color: @theme_text_color; }
 spinbutton:not(.vertical) entry, spinbutton:not(.vertical) > text { background: none; border: none; }
 entry:focus, entry:focus-within, spinbutton:focus, spinbutton:focus-within { border-color: @theme_selected_bg_color; box-shadow: none; outline: none; }
 check, radio { background: @oneros_raised; border: 1px solid @oneros_muted; box-shadow: none; }
@@ -312,7 +338,7 @@ fn adwaita(accent: Rgb) -> String {
         css += &format!("@define-color {}_color {color};\n", name.replace('-', "_"));
         variables += &format!("  --{name}-color: {color};\n");
     }
-    css + ":root {\n" + &variables + "}\n"
+    css + ":root {\n" + &variables + "}\n" + WINDOW_4
 }
 
 /// The accent, lightened until text in it can be read on a dark surface.
@@ -323,12 +349,13 @@ fn readable(accent: Rgb) -> Rgb {
         .unwrap_or(TEXT)
 }
 
-/// `kdeglobals`, from which Qt takes colours, font and style.
+/// `kdeglobals`, from which Qt takes colours, font and style. Breeze has round
+/// controls; where it is not installed, Qt goes on to its built-in Fusion.
 fn kde(accent: Rgb, font: &str) -> String {
     let rgb = |c: Rgb| format!("{},{},{}", c.r, c.g, c.b);
     let mut text = format!(
         "[General]\nfont={font},10,-1,5,50,0,0,0,0,0\nmenuFont={font},10,-1,5,50,0,0,0,0,0\n\
-         AccentColor={}\n\n[KDE]\nwidgetStyle=Fusion\n",
+         AccentColor={}\n\n[Icons]\nTheme=breeze-dark\n\n[KDE]\nwidgetStyle=Breeze\n",
         rgb(accent)
     );
     for (group, back, other, front) in [
