@@ -43,6 +43,8 @@ This file records currently agreed project direction. Update it when a decision 
 | D-035 | Switching windows | Alt+Tab goes through applications, Super+Tab through the windows of one, Ctrl+Alt+Tab or Alt+Super+Tab shows all windows |
 | D-036 | Snapping windows | Super with the arrow keys and dragging to an edge; can be turned off |
 | D-037 | Exchange rates | From the National Bank of Poland (NBP), for now. Not implemented |
+| D-038 | Settings | One window of our own with pages, inside the panel's process; it replaces Personalization |
+| D-039 | Start menu | Categories in one row that scrolls; account and power behind two buttons, with a question |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -207,6 +209,18 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** The planned calculator converts currencies.
 **Decision:** Rates come from the National Bank of Poland (NBP) for now.
 **Consequences:** Not implemented. How often they are fetched is open.
+
+### D-038: One settings window (2026-12-28)
+
+**Context:** Personalization was a surface of its own, and snapping and switching needed settings too.
+**Decision:** One window with pages at the left, modelled on the settings of macOS 26, with a search field. Personalization is part of it.
+**Consequences:** It runs in the panel's process, which saves loading fonts again, but closes with it. Only settings that work are shown.
+
+### D-039: Categories, account and power in the start menu (2026-12-28)
+
+**Context:** With many applications the list alone is long, and log out, lock and power need more than one button.
+**Decision:** One row of categories below the field, which scrolls. Two buttons open lists for account and power. Everything that ends programs or suspends asks first.
+**Consequences:** The action center no longer has these buttons. Lock and switch user stay dimmed until the lock screen exists (D-031).
 
 ## Proposals requiring validation
 

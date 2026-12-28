@@ -1,6 +1,7 @@
 //! The panel, dock and start menu as X11 windows.
 
 mod desktop;
+mod preferences;
 mod windows;
 
 use std::collections::HashMap;
@@ -40,7 +41,7 @@ use crate::leave::Abilities;
 use crate::look::Look;
 use crate::menu::{self, Action, Key, Menu};
 use crate::overview::Overview;
-use crate::personal::{self, Personal};
+use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
 use crate::quick::{self, Quick};
 use crate::search::{self, News, Search};
@@ -65,7 +66,10 @@ const SETTLE: Duration = Duration::from_millis(400);
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
+        UTF8_STRING,
         WM_CHANGE_STATE,
+        WM_DELETE_WINDOW,
+        WM_PROTOCOLS,
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST,
         _NET_CLIENT_LIST_STACKING,
@@ -93,7 +97,6 @@ enum Content {
     Start(Menu),
     Desktop(Context),
     Notice(Notice),
-    Personal(Personal),
     Finder(Finder),
     Quick(Quick),
     Overview(Overview),
@@ -105,7 +108,6 @@ impl Content {
             Self::Start(menu) => menu.picture(),
             Self::Desktop(menu) => menu.picture(),
             Self::Notice(menu) => menu.picture(),
-            Self::Personal(menu) => menu.picture(),
             Self::Finder(menu) => menu.picture(),
             Self::Quick(menu) => menu.picture(),
             Self::Overview(menu) => menu.picture(),
@@ -116,7 +118,6 @@ impl Content {
         match self {
             Self::Start(_) => menu::RADIUS,
             Self::Desktop(_) | Self::Notice(_) => context::RADIUS,
-            Self::Personal(_) => personal::RADIUS,
             Self::Finder(_) => finder::RADIUS,
             Self::Quick(_) => quick::RADIUS,
             Self::Overview(_) => 0.0,
@@ -128,7 +129,6 @@ impl Content {
             Self::Start(menu) => menu.prepare(look, backdrop),
             Self::Desktop(menu) => menu.prepare(look, backdrop),
             Self::Notice(menu) => menu.prepare(look, backdrop),
-            Self::Personal(menu) => menu.prepare(look, backdrop),
             Self::Finder(menu) => menu.prepare(look, backdrop),
             Self::Quick(menu) => menu.prepare(look, backdrop),
             Self::Overview(menu) => menu.prepare(look, backdrop),
@@ -140,9 +140,8 @@ impl Content {
             Self::Start(menu) => menu.draw(fonts, look, apps),
             Self::Desktop(menu) => menu.draw(fonts, look),
             Self::Notice(menu) => menu.draw(fonts, look),
-            Self::Personal(menu) => menu.draw(fonts, look),
             Self::Finder(menu) => menu.draw(fonts, look, apps),
-            Self::Quick(menu) => menu.draw(fonts, look),
+            Self::Quick(menu) => menu.draw(fonts, look, &chrono::Local::now()),
             Self::Overview(menu) => menu.draw(fonts, look),
         }
     }
@@ -152,7 +151,6 @@ impl Content {
             Self::Start(menu) => menu.point(x, y, apps),
             Self::Desktop(menu) => menu.point(x, y),
             Self::Notice(_) => false,
-            Self::Personal(menu) => menu.point(x, y),
             Self::Finder(menu) => menu.point(x, y),
             Self::Quick(menu) => menu.point(x, y),
             Self::Overview(menu) => menu.point(x, y),
@@ -164,7 +162,6 @@ impl Content {
             Self::Start(menu) => menu.click(x, y, apps),
             Self::Desktop(menu) => menu.click(x, y),
             Self::Notice(_) => Some(Action::Close),
-            Self::Personal(menu) => menu.click(x, y),
             Self::Finder(menu) => menu.click(x, y, &apps.list),
             Self::Quick(menu) => menu.click(x, y),
             Self::Overview(menu) => Some(menu.click(x, y)),
@@ -185,7 +182,6 @@ impl Content {
             Self::Start(menu) => menu.key(key, &apps.list),
             Self::Desktop(menu) => menu.key(key),
             Self::Notice(_) => Some(Action::Close),
-            Self::Personal(menu) => menu.key(key),
             Self::Finder(menu) => menu.key(key, &apps.list),
             Self::Quick(menu) => menu.key(key),
             Self::Overview(menu) => menu.key(key),
@@ -212,7 +208,6 @@ impl Content {
     /// The look as chosen in this surface, which stays open to show it.
     fn appearance(&self) -> Option<&Appearance> {
         match self {
-            Self::Personal(menu) => Some(&menu.appearance),
             Self::Quick(menu) => Some(&menu.appearance),
             _ => None,
         }
@@ -315,6 +310,7 @@ struct Shell {
     pictures: HashMap<Window, Rc<Pixmap>>,
     previews: Option<(Window, Previews)>,
     switcher: Option<(Window, Switcher)>,
+    preferences: Option<(Window, Preferences)>,
     /// Last click on the number of the current workspace.
     workspace_click: Option<Timestamp>,
     deadlines: Deadlines,
@@ -520,6 +516,7 @@ impl Shell {
             pictures: HashMap::new(),
             previews: None,
             switcher: None,
+            preferences: None,
             workspace_click: None,
             deadlines: Deadlines::default(),
             search: Search::new()?,
@@ -601,7 +598,10 @@ impl Shell {
             self.popup = Some(popup);
             self.show_menu()?;
         }
-        Ok(())
+        if let Some((_, view)) = &mut self.preferences {
+            view.appearance = self.appearance.clone();
+        }
+        self.show_settings()
     }
 
     fn below(&self, area: Area) -> Result<Option<Backdrop>> {
@@ -694,6 +694,9 @@ impl Shell {
                     width: e.width.into(),
                     height: e.height.into(),
                 };
+                if self.is_settings(e.window) {
+                    return self.expose_settings(area);
+                }
                 let picture = match &self.popup {
                     _ if e.window == self.panel_window => self.view.picture(),
                     _ if e.window == self.dock_window => self.dock.picture(),
@@ -720,6 +723,17 @@ impl Shell {
             Event::ClientMessage(e) if e.type_ == self.atoms._ONEROS_OVERVIEW => {
                 self.open_overview()?;
             }
+            Event::ClientMessage(e)
+                if e.type_ == self.atoms.WM_PROTOCOLS && self.is_settings(e.window) =>
+            {
+                if e.data.as_data32()[0] == self.atoms.WM_DELETE_WINDOW {
+                    self.close_settings()?;
+                }
+            }
+            Event::ConfigureNotify(e) if self.is_settings(e.window) => {
+                let size = (e.width.into(), e.height.into());
+                self.in_settings(|view| view.resize(size).then_some(Action::Redraw))?;
+            }
             Event::ConfigureNotify(e) if e.window == self.root => {
                 let screen = (e.width.into(), e.height.into());
                 if screen != self.screen {
@@ -741,6 +755,29 @@ impl Shell {
                     AtomEnum::WM_CLASS.into(),
                 ]
                 .contains(&e.atom);
+            }
+            // With a menu open, a click here only closes that.
+            Event::ButtonPress(e) if self.is_settings(e.event) && self.popup.is_none() => {
+                self.in_settings(|view| match e.detail {
+                    1 => view.click(e.event_x, e.event_y),
+                    4 | 5 => view.scroll(e.detail == 5),
+                    _ => None,
+                })?;
+            }
+            Event::ButtonRelease(e) if e.detail == 1 && self.is_settings(e.event) => {
+                self.in_settings(Preferences::release)?;
+            }
+            Event::MotionNotify(e) if self.is_settings(e.event) => {
+                let at = Some((e.event_x, e.event_y));
+                self.in_settings(|view| view.point(at).then_some(Action::Redraw))?;
+            }
+            Event::LeaveNotify(e) if self.is_settings(e.event) => {
+                self.in_settings(|view| view.point(None).then_some(Action::Redraw))?;
+            }
+            Event::KeyPress(e) if self.is_settings(e.event) => {
+                if let Some(key) = self.key(e)? {
+                    self.in_settings(|view| view.key(key))?;
+                }
             }
             Event::ButtonPress(e) if e.event == self.panel_window => self.panel_click(e)?,
             Event::ButtonPress(e) if e.event == self.dock_window => {
@@ -1124,6 +1161,9 @@ impl Shell {
     }
 
     fn start(&mut self, app: usize) -> Result<()> {
+        if self.apps.list[app].entry.id == apps::SETTINGS {
+            return self.open_settings(Page::Look);
+        }
         match self.apps.words(&self.apps.list[app].entry) {
             Some(words) => self.launch(words),
             None => Ok(()),
@@ -1420,7 +1460,8 @@ impl Shell {
         let guest = is_nested() || self.session.is_none();
         let state = State::read(guest);
         let look = self.appearance.clone();
-        let Some(quick) = Quick::new(self.scale, state, look, self.session.is_some()) else {
+        let Some(quick) = Quick::new(self.scale, state, look, chrono::Local::now().date_naive())
+        else {
             return Ok(());
         };
         let size = whole(quick.picture());
@@ -1445,6 +1486,28 @@ impl Shell {
                 (Action::SetWifi, _, Some(on)) => system::set_wifi(on),
                 _ => {}
             }
+            if let Some((_, view)) = &mut self.preferences {
+                view.state = quick.state.clone();
+            }
+        }
+        self.show_settings()?;
+        self.show_menu()
+    }
+
+    /// Give the open surface the size it asks for. Its upper edge stays.
+    fn resize_menu(&mut self) -> Result<()> {
+        if let Some(mut popup) = self.popup.take() {
+            let size = whole(popup.menu.picture());
+            popup.area = self.fit(Area {
+                width: size.width,
+                height: size.height,
+                ..popup.area
+            });
+            self.place(popup.window, popup.area)?;
+            self.round(popup.window, popup.area, popup.menu.radius())?;
+            let backdrop = self.below(popup.area)?;
+            popup.menu.prepare(&self.look, backdrop.as_ref());
+            self.popup = Some(popup);
         }
         self.show_menu()
     }
@@ -1473,21 +1536,8 @@ impl Shell {
         self.notify(title, detail, None)
     }
 
-    fn open_personal(&mut self) -> Result<()> {
-        self.close_menu()?;
-        let Some(personal) = Personal::new(self.scale, self.appearance.clone()) else {
-            return Ok(());
-        };
-        let area = self.middle(personal.picture());
-        self.open_popup(Content::Personal(personal), area)
-    }
-
     /// Store what was chosen, tell the other components and draw with it.
-    fn apply_look(&mut self) -> Result<()> {
-        let chosen = self.popup.as_ref().and_then(|p| p.menu.appearance());
-        let Some(appearance) = chosen.cloned() else {
-            return Ok(());
-        };
+    fn apply_look(&mut self, appearance: Appearance) -> Result<()> {
         self.appearance = appearance;
         if let Some(path) = &self.settings {
             match settings::save_appearance(path, &self.appearance) {
@@ -1715,9 +1765,14 @@ impl Shell {
                 self.deadlines.screenshot = Some(Instant::now() + SETTLE);
                 Ok(())
             }
+            Action::Overview => {
+                self.close_menu()?;
+                self.open_overview()
+            }
+            Action::Resize => self.resize_menu(),
             Action::Power(power) => {
                 self.close_menu()?;
-                // Quick actions offer it only outside of a window.
+                // The start menu offers it only outside of a window.
                 if !is_nested() {
                     system::power(power);
                 }
@@ -1728,8 +1783,11 @@ impl Shell {
                 self.start(app)
             }
             Action::Create(kind) => self.create(kind),
-            Action::Personalize => self.open_personal(),
-            Action::ApplyLook => self.apply_look(),
+            Action::Settings(page) => self.open_settings(page),
+            Action::ApplyLook => {
+                let chosen = self.popup.as_ref().and_then(|p| p.menu.appearance());
+                chosen.cloned().map_or(Ok(()), |look| self.apply_look(look))
+            }
             Action::AddToDesktop(app) => self.add_icon(app),
             Action::OpenIcon(index) => self.open_icon(index),
             Action::TrustIcon(index) => self.trust_icon(index),
@@ -1821,7 +1879,8 @@ impl Shell {
         let mut occupied = Vec::new();
         let mut tasks = Vec::new();
         for window in read(self.root, self.atoms._NET_CLIENT_LIST)? {
-            if !self.tasks.iter().any(|task| task.window == window) {
+            // Our own window tells us more already.
+            if !self.tasks.iter().any(|task| task.window == window) && !self.is_settings(window) {
                 let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
                 self.conn
                     .change_window_attributes(window, &watch)?

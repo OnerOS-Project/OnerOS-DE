@@ -11,7 +11,7 @@ Tested on x86_64 in nested X11 sessions only.
 | Session manager | Done for X11 | Readiness for Wayland, a default session file |
 | Window manager | Done for X11 | Tiling, configurable shortcuts |
 | Panel, dock, start menu, search | Works in the layout `oneros-2026` | The other two layouts, more than one monitor, real status icons, screen readers |
-| Wallpaper and personalization | Works | A dialog for own colours and pictures |
+| Wallpaper and settings | Works | A dialog for own colours and pictures |
 | Desktop icons | First version | Moving, renaming, deleting, keyboard |
 | Quick actions | First version | The full action center, Bluetooth, brightness; most of it untried on a real computer |
 | Look of GTK and Qt applications | Works | Qt 5 untried |

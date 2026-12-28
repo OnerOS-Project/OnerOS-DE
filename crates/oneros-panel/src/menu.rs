@@ -10,6 +10,7 @@ use crate::categories::{self, Strip};
 use crate::files::Kind;
 use crate::leave::{Abilities, Group, Leave, Reply};
 use crate::look::{Look, TEXT};
+use crate::preferences::Page;
 use crate::system::Power;
 
 const PADDING: f32 = 6.0;
@@ -40,7 +41,7 @@ pub enum Action {
     Start(usize),
     TogglePin(usize),
     Create(Kind),
-    Personalize,
+    Settings(Page),
     /// Put a link to the application on the desktop.
     AddToDesktop(usize),
     /// Open an icon of the desktop, allow it to start its program, remove it.
@@ -55,7 +56,7 @@ pub enum Action {
     ShowWindow(u32),
     CloseWindow(u32),
     GoToWorkspace(u32),
-    /// Take over what was chosen in Personalization.
+    /// Take over what was chosen about the look.
     ApplyLook,
     LogOut,
     Redraw,
@@ -70,6 +71,10 @@ pub enum Action {
     SetMuted,
     SetWifi,
     Screenshot,
+    /// Show all windows.
+    Overview,
+    /// The surface has another size now.
+    Resize,
     Power(Power),
 }
 

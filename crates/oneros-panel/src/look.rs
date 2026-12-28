@@ -9,6 +9,25 @@ const WHITE: Rgb = Rgb::new(0xff, 0xff, 0xff);
 pub const TEXT: Rgb = WHITE;
 pub const SOFT: Rgb = Rgb::new(0xe0, 0xe0, 0xe0);
 
+/// A part of a surface, in logical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Place {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn has(&self, x: f32, y: f32) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Look {
     pub accent: Rgb,

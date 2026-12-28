@@ -10,12 +10,14 @@ A click on the status icons or the clock opens it, on X11 only:
 
 | Part | Works | Condition |
 |---|---|---|
-| Wi-Fi switch | Through `nmcli` | A wireless device and NetworkManager; otherwise the tile only shows whether there is a connection |
-| Glass, Personalization, screenshot | Yes; the picture goes to the folder for pictures | None |
+| Header | Opens the settings; the line below the title says whether there is a connection, the battery in percent, or the name of the button below the pointer | None |
+| Wi-Fi switch | Through `nmcli` | A wireless device and NetworkManager, not in a session that runs in a window |
+| Glass, snapping, screenshot, all windows, appearance | Yes; the picture goes to the folder for pictures. There are five buttons, so appearance makes room for Wi-Fi | None |
 | Volume and mute | Through `wpctl` (PipeWire) | Its server can be reached |
-| Battery | Percent, read when it opens | There is a battery |
-| Suspend, restart, power off | Through `systemctl`; the last two and logging out ask for a second click | Not in a session that runs in a window |
+| Clock | Time and full date. A click opens a calendar with the weeks from Monday, today in the accent; arrows, wheel or Page Up and Down turn the months, and a click on the name of the month returns to today | None |
 
+- The calendar only shows days. There is no calendar application yet, so there are no events.
+- Suspend, restart, power off and log out are in the start menu ([PANEL-AND-DOCK.md](PANEL-AND-DOCK.md)).
 - The values are read when it opens and do not follow changes from elsewhere.
 - The shell waits for these programs, at most 0.4 s each. Following events over D-Bus would avoid that; see the open points.
 - The volume was only tried with a stand-in for `wpctl`. The Wi-Fi switch, battery, suspend, restart and power off have not been tried on a real computer.

@@ -3,7 +3,7 @@
 use std::os::fd::{AsFd, BorrowedFd};
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
 use nix::errno::Errno;
 use nix::sys::time::TimeSpec;
 use nix::sys::timerfd::{ClockId, Expiration, TimerFd, TimerFlags, TimerSetTimeFlags};
@@ -26,6 +26,41 @@ const MONTHS: [&str; 12] = [
     "listopada",
     "grudnia",
 ];
+
+/// Names on their own, unlike in a date.
+const MONTH_NAMES: [&str; 12] = [
+    "Styczeń",
+    "Luty",
+    "Marzec",
+    "Kwiecień",
+    "Maj",
+    "Czerwiec",
+    "Lipiec",
+    "Sierpień",
+    "Wrzesień",
+    "Październik",
+    "Listopad",
+    "Grudzień",
+];
+const LONG_DAYS: [&str; 7] = [
+    "poniedziałek",
+    "wtorek",
+    "środa",
+    "czwartek",
+    "piątek",
+    "sobota",
+    "niedziela",
+];
+
+pub fn month_name(date: NaiveDate) -> &'static str {
+    MONTH_NAMES[date.month0() as usize]
+}
+
+pub fn long_date(date: NaiveDate) -> String {
+    let day = LONG_DAYS[date.weekday().num_days_from_monday() as usize];
+    let month = MONTHS[date.month0() as usize];
+    format!("{day}, {} {month} {}", date.day(), date.year())
+}
 
 fn text<Tz: TimeZone>(now: &DateTime<Tz>) -> Clock {
     let day = DAYS[now.weekday().num_days_from_monday() as usize];
@@ -88,6 +123,9 @@ mod tests {
             let clock = text(&moment);
             assert_eq!((clock.time.as_str(), clock.date.as_str()), expected);
         }
+        let date = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        assert_eq!(long_date(date), "niedziela, 27 grudnia 2026");
+        assert_eq!(month_name(date), "Grudzień");
     }
 
     #[test]

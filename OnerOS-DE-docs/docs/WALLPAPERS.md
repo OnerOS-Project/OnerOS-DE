@@ -1,6 +1,6 @@
 # Wallpapers
 
-Six wallpapers are in `assets/wallpapers/`. `oneros-wallpaper` shows them on X11; [Personalization](PANEL-AND-DOCK.md) in the desktop menu changes them. Own pictures and colours cannot be chosen there yet.
+Six wallpapers are in `assets/wallpapers/`. `oneros-wallpaper` shows them on X11; the [settings](PANEL-AND-DOCK.md) change them. Own pictures and colours cannot be chosen there yet.
 
 The default is `lake-sunset`, and `graphite` in the Legacy profile (D-021).
 
@@ -19,13 +19,13 @@ They were drawn for this project, not taken from another source, and follow the 
 
 ## Changing the wallpaper
 
-In Settings, under Personalization: a grid of thumbnails with names, the main accent, the style (Opaque or Glass, D-019) with the amount of Glass, the fit and a button to choose an own picture.
+In the settings, on the pages for appearance and wallpaper: a grid of thumbnails with names, the main accent, the style (Opaque or Glass, D-019) with the amount of Glass, the fit and a button to choose an own picture.
 
 - A click applies the choice at once; there is no separate Apply button.
 - The chosen item has an accent border, a check mark and bold text.
 - Tab moves between groups, arrow keys within one.
 - Fit: *Fill* crops the picture, *Fit* shows all of it on a plain background.
-- If a picture cannot be read, the desktop falls back to one colour and says so in Personalization.
+- If a picture cannot be read, the desktop falls back to one colour and says so in the settings.
 
 ## Main accent
 

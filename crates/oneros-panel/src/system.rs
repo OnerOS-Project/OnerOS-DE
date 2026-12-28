@@ -40,8 +40,6 @@ pub struct State {
     pub network: Network,
     /// Percent.
     pub battery: Option<u8>,
-    /// Whether network and power are ours to change.
-    pub own_computer: bool,
 }
 
 impl State {
@@ -57,9 +55,40 @@ impl State {
             volume: output("wpctl", &["get-volume", SINK]).and_then(|text| volume(&text)),
             network,
             battery: battery(Path::new("/sys/class/power_supply")),
-            own_computer,
         }
     }
+}
+
+/// What there is to say about the computer.
+pub fn facts() -> Vec<(&'static str, String)> {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    let kernel = read("/proc/sys/kernel/osrelease");
+    [
+        ("System", value(&read("/etc/os-release"), "PRETTY_NAME")),
+        ("Jądro", Some(format!("Linux {}", kernel.trim()))),
+        ("Procesor", value(&read("/proc/cpuinfo"), "model name")),
+        ("Pamięć", memory(&read("/proc/meminfo"))),
+    ]
+    .into_iter()
+    .filter_map(|(name, text)| Some((name, text?)))
+    .collect()
+}
+
+/// The first value with this name, in lines like `name = "value"` or `name: value`.
+fn value(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once(['=', ':'])?;
+        let value = value.trim().trim_matches('"');
+        (key.trim() == name && !value.is_empty()).then(|| value.to_owned())
+    })
+}
+
+/// `MemTotal:       16316412 kB`
+fn memory(text: &str) -> Option<String> {
+    let total = value(text, "MemTotal")?;
+    let kilobytes: f64 = total.split_whitespace().next()?.parse().ok()?;
+    let gigabytes = format!("{:.1} GB", kilobytes / 1024.0 / 1024.0);
+    Some(gigabytes.replace('.', ","))
 }
 
 pub fn set_volume(percent: u8) {
@@ -166,6 +195,16 @@ mod tests {
         assert_eq!(volume("Volume: 0.45\n"), of(45, false));
         assert_eq!(volume("Volume: 1.30 [MUTED]\n"), of(100, true));
         assert_eq!(volume("Could not connect"), None);
+    }
+
+    #[test]
+    fn describes_the_computer() {
+        let text = "NAME=X\nPRETTY_NAME=\"Coś 1.0\"\n";
+        assert_eq!(value(text, "PRETTY_NAME").as_deref(), Some("Coś 1.0"));
+        assert_eq!(value("a : b c\na: d", "a").as_deref(), Some("b c"));
+        assert_eq!(value(text, "NIC"), None);
+        let memory = memory("MemTotal:       2097152 kB\nMemFree: 1 kB\n");
+        assert_eq!(memory.as_deref(), Some("2,0 GB"));
     }
 
     #[test]

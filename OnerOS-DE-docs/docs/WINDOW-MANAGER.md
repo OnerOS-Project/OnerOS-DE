@@ -63,7 +63,7 @@ The right side mirrors the left. Dragging a window to the left or right edge of 
 
 Frames follow the layout `oneros-2026`: a dark title bar of 32 pixels with a centred title, a line of two pixels around the window and rounded corners. The line has the accent colour on the active window. Maximized windows have only the title bar.
 
-`frames` in `appearance.conf`, or "Ramki okien" in Personalization, chooses one of three sizes. A change applies at once, and the content of the windows keeps its size:
+`frames` in `appearance.conf`, or "Ramka" in the settings, chooses one of three sizes. A change applies at once, and the content of the windows keeps its size:
 
 | `frames` | Title bar | Line |
 |---|---|---|

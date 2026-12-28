@@ -8,6 +8,7 @@ use crate::dock::Item;
 use crate::files::Kind;
 use crate::look::{Look, SOFT, TEXT};
 use crate::menu::{Action, Key};
+use crate::preferences::Page;
 
 const WIDTH: f32 = 250.0;
 const PADDING: f32 = 6.0;
@@ -49,7 +50,11 @@ pub struct Context {
 pub fn desktop(terminal: Option<usize>, can_quit: bool) -> Vec<Vec<Entry>> {
     let terminal =
         terminal.map(|index| Entry::new("Otwórz terminal", Icon::Terminal, Action::Start(index)));
-    let personal = Entry::new("Personalizacja", Icon::Palette, Action::Personalize);
+    let personal = Entry::new(
+        "Personalizacja",
+        Icon::Palette,
+        Action::Settings(Page::Look),
+    );
     let quit = can_quit.then(|| Entry::new("Quit", Icon::Close, Action::LogOut));
     vec![
         vec![
@@ -266,12 +271,16 @@ mod tests {
     fn offers_what_is_possible() {
         let create = [Action::Create(Kind::File), Action::Create(Kind::Folder)];
         let nested = Context::new(1.0, desktop(Some(4), true)).unwrap();
-        let rest = [Action::Start(4), Action::Personalize, Action::LogOut];
+        let rest = [
+            Action::Start(4),
+            Action::Settings(Page::Look),
+            Action::LogOut,
+        ];
         assert_eq!(actions(&nested), [&create[..], &rest].concat());
         let real = Context::new(1.0, desktop(None, false)).unwrap();
         assert_eq!(
             actions(&real),
-            [&create[..], &[Action::Personalize]].concat()
+            [&create[..], &[Action::Settings(Page::Look)]].concat()
         );
     }
 

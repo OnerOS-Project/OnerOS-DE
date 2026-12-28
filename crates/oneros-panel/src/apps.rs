@@ -15,6 +15,8 @@ use crate::pictures::Pictures;
 
 /// Pinned to the start menu at most.
 pub const MAX_PINS: usize = 5;
+/// Our own window with the settings, by this name and class.
+pub const SETTINGS: &str = "oneros-settings";
 const MAX_ENTRY: u64 = 256 * 1024;
 
 pub struct App {
@@ -163,6 +165,15 @@ impl Apps {
                 ..Entry::default()
             });
         }
+        // There is no such program: the shell opens the window itself.
+        found.push(Entry {
+            id: SETTINGS.to_owned(),
+            name: "Ustawienia".to_owned(),
+            comment: "Wygląd, okna i urządzenia".to_owned(),
+            command: vec![SETTINGS.to_owned()],
+            categories: vec!["Settings".to_owned()],
+            ..Entry::default()
+        });
         let mut apps = Self::new(found);
         apps.sources = sources;
         let known = |names: Vec<String>| -> Vec<usize> {

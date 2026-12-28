@@ -1,0 +1,135 @@
+//! The window with the settings. Unlike the other surfaces it is managed by the
+//! window manager.
+
+use oneros_x11::{Area, Result, upload};
+use x11rb::properties::WmSizeHints;
+use x11rb::protocol::xproto::*;
+use x11rb::wrapper::ConnectionExt as _;
+
+use super::{Shell, State, is_nested, system, whole, window};
+use crate::apps::SETTINGS;
+use crate::dock;
+use crate::menu::Action;
+use crate::preferences::{self, Page, Preferences};
+
+/// Height of the largest title bar.
+const TITLE: f32 = 34.0;
+
+impl Shell {
+    pub(super) fn is_settings(&self, window: Window) -> bool {
+        self.preferences.as_ref().is_some_and(|p| p.0 == window)
+    }
+
+    /// Show a page, in the window that is open or in a new one.
+    pub(super) fn open_settings(&mut self, page: Page) -> Result<()> {
+        self.close_menu()?;
+        if let Some((window, view)) = &mut self.preferences {
+            view.show(page);
+            let window = *window;
+            self.show_settings()?;
+            return self.bring(window, x11rb::CURRENT_TIME);
+        }
+        let gaps = 2 * self.pixels(dock::GAP) + self.pixels(TITLE);
+        let height = (self.dock_area.y as u32).saturating_sub(self.view.size().1 + gaps);
+        let width = self.screen.0.saturating_sub(2 * self.pixels(dock::GAP));
+        let size = (
+            self.pixels(preferences::SIZE.0).min(width).max(1),
+            self.pixels(preferences::SIZE.1).min(height).max(1),
+        );
+        let state = State::read(is_nested() || self.session.is_none());
+        let look = self.appearance.clone();
+        let Some(mut view) = Preferences::new(self.scale, size, page, look, state) else {
+            return Ok(());
+        };
+        view.draw(&mut self.fonts);
+
+        let events = EventMask::EXPOSURE
+            | EventMask::BUTTON_PRESS
+            | EventMask::BUTTON_RELEASE
+            | EventMask::POINTER_MOTION
+            | EventMask::LEAVE_WINDOW
+            | EventMask::KEY_PRESS
+            | EventMask::STRUCTURE_NOTIFY
+            | EventMask::PROPERTY_CHANGE;
+        let conn = &self.conn;
+        let window = window(conn, self.root, events, false)?;
+        let area = whole(view.picture());
+        self.place(window, area)?;
+        let class = format!("{SETTINGS}\0{SETTINGS}\0");
+        let (replace, string) = (PropMode::REPLACE, AtomEnum::STRING);
+        conn.change_property8(
+            replace,
+            window,
+            AtomEnum::WM_CLASS,
+            string,
+            class.as_bytes(),
+        )?;
+        let (name, utf8) = (self.atoms._NET_WM_NAME, self.atoms.UTF8_STRING);
+        for (property, kind) in [(name, utf8), (AtomEnum::WM_NAME.into(), string.into())] {
+            conn.change_property8(replace, window, property, kind, b"Ustawienia")?;
+        }
+        let (protocols, close) = (self.atoms.WM_PROTOCOLS, self.atoms.WM_DELETE_WINDOW);
+        conn.change_property32(replace, window, protocols, AtomEnum::ATOM, &[close])?;
+        let least = (
+            self.pixels(preferences::LEAST.0).min(size.0),
+            self.pixels(preferences::LEAST.1).min(size.1),
+        );
+        WmSizeHints {
+            min_size: Some((least.0 as i32, least.1 as i32)),
+            ..WmSizeHints::new()
+        }
+        .set_normal_hints(conn, window)?;
+        conn.map_window(window)?;
+        self.preferences = Some((window, view));
+        Ok(())
+    }
+
+    pub(super) fn close_settings(&mut self) -> Result<()> {
+        if let Some((window, _)) = self.preferences.take() {
+            self.conn.destroy_window(window)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn show_settings(&mut self) -> Result<()> {
+        if let Some((window, view)) = &mut self.preferences {
+            view.draw(&mut self.fonts);
+            let picture = view.picture();
+            upload(&self.conn, *window, self.gc, picture, whole(picture))?;
+        }
+        Ok(())
+    }
+
+    /// Something happened to the settings. `act` tells what the user wants.
+    pub(super) fn in_settings(
+        &mut self,
+        act: impl FnOnce(&mut Preferences) -> Option<Action>,
+    ) -> Result<()> {
+        let Some((_, view)) = &mut self.preferences else {
+            return Ok(());
+        };
+        let Some(action) = act(view) else {
+            return Ok(());
+        };
+        let (volume, wifi) = (view.state.volume, view.state.network.wifi);
+        match (action, volume, wifi) {
+            (Action::ApplyLook, ..) => {
+                let look = view.appearance.clone();
+                // Draws the settings again too.
+                return self.apply_look(look);
+            }
+            (Action::SetVolume, Some(volume), _) => system::set_volume(volume.percent),
+            (Action::SetMuted, Some(volume), _) => system::set_muted(volume.muted),
+            (Action::SetWifi, _, Some(on)) => system::set_wifi(on),
+            _ => {}
+        }
+        self.show_settings()
+    }
+
+    pub(super) fn expose_settings(&self, area: Area) -> Result<()> {
+        match &self.preferences {
+            Some((window, view)) => upload(&self.conn, *window, self.gc, view.picture(), area),
+            None => Ok(()),
+        }
+    }
+}

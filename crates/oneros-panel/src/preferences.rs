@@ -1,0 +1,1217 @@
+//! The settings: pages at the left, their rows at the right. Every choice
+//! applies at once. This is an ordinary window with a frame.
+
+use oneros_core::appearance::{Appearance, Fit, Frames, Style};
+use oneros_core::color::Rgb;
+use oneros_core::entry::fold;
+use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
+
+use crate::look::{Look, Place, SOFT, TEXT};
+use crate::menu::{Action, Key};
+use crate::system::State;
+
+/// Largest size, and the least that window managers should allow.
+pub const SIZE: (f32, f32) = (980.0, 648.0);
+pub const LEAST: (f32, f32) = (640.0, 360.0);
+const GROUND: Rgb = Rgb::new(0x18, 0x18, 0x18);
+const HEAD: f32 = 56.0;
+const EDGE: f32 = 8.0;
+const FIELD: f32 = 34.0;
+const PAGE: f32 = 36.0;
+/// Top of the first page in the list.
+const PAGES: f32 = EDGE + 52.0;
+const ROW: f32 = 46.0;
+/// The small pictures of a choice, and the row that holds them.
+const CARD: (f32, f32) = (96.0, 58.0);
+const CARDS: f32 = 104.0;
+const SLIDER: f32 = 180.0;
+const STEP: u8 = 5;
+const MAX_QUERY: usize = 60;
+const SMALL: TextStyle = TextStyle::normal(12.0);
+
+const ACCENTS: [Rgb; 6] = [
+    Rgb::new(0x47, 0xb8, 0x95),
+    Rgb::new(0x60, 0xa5, 0xfa),
+    Rgb::new(0xa7, 0x8b, 0xfa),
+    Rgb::new(0xf4, 0x72, 0xb6),
+    Rgb::new(0xf8, 0x71, 0x71),
+    Rgb::new(0xf5, 0x9e, 0x0b),
+];
+
+macro_rules! thumbnail {
+    ($name:literal) => {
+        include_bytes!(concat!(
+            "../../../assets/wallpapers/thumbnails/",
+            $name,
+            ".png"
+        ))
+    };
+}
+
+/// Name in the settings, name in the interface, picture.
+const WALLPAPERS: [(&str, &str, &[u8]); 6] = [
+    (
+        "lake-sunset",
+        "Zachód nad jeziorem",
+        thumbnail!("lake-sunset"),
+    ),
+    ("aurora", "Zorza", thumbnail!("aurora")),
+    ("misty-forest", "Mglisty las", thumbnail!("misty-forest")),
+    ("dunes", "Wydmy", thumbnail!("dunes")),
+    ("hills", "Wzgórza", thumbnail!("hills")),
+    ("graphite", "Grafit", &[]),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Look,
+    Wallpaper,
+    Windows,
+    Network,
+    Sound,
+    Keys,
+    About,
+}
+
+impl Page {
+    pub const ALL: [Self; 7] = [
+        Self::Look,
+        Self::Wallpaper,
+        Self::Windows,
+        Self::Network,
+        Self::Sound,
+        Self::Keys,
+        Self::About,
+    ];
+
+    /// Title, further words that find it (without accents), and icon.
+    pub const fn about(self) -> (&'static str, &'static str, Icon) {
+        match self {
+            Self::Look => (
+                "Wygląd",
+                "personalizacja akcent kolor styl glass motyw ramki okien",
+                Icon::Look,
+            ),
+            Self::Wallpaper => ("Tapeta", "tlo obraz pulpit dopasowanie", Icon::Picture),
+            Self::Windows => (
+                "Okna",
+                "przyciaganie krawedzie przelaczanie alt tab obszary",
+                Icon::Windows,
+            ),
+            Self::Network => ("Sieć", "wifi wi-fi internet polaczenie", Icon::Network),
+            Self::Sound => ("Dźwięk", "glosnosc wyciszenie", Icon::Volume),
+            Self::Keys => (
+                "Klawiatura i skróty",
+                "klawisze win super alt",
+                Icon::Keyboard,
+            ),
+            Self::About => (
+                "O systemie",
+                "wersja procesor pamiec ekran rozdzielczosc",
+                Icon::Info,
+            ),
+        }
+    }
+
+    pub fn matches(self, query: &str) -> bool {
+        let (title, words, _) = self.about();
+        fold(title).contains(query) || words.contains(query)
+    }
+}
+
+/// One of several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Style,
+    Frames,
+    Fit,
+    Switcher,
+}
+
+const FRAMES: [Frames; 3] = [Frames::Large, Frames::Small, Frames::None];
+
+impl Choice {
+    fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::Style => &["Zwykły", "Glass"],
+            Self::Frames => &["Duża", "Mała", "Brak"],
+            Self::Fit => &["Wypełnij", "Zmieść"],
+            Self::Switcher => &["Ten obszar", "Wszystkie obszary"],
+        }
+    }
+
+    fn chosen(self, look: &Appearance) -> usize {
+        match self {
+            Self::Style => usize::from(look.style == Style::Glass),
+            Self::Frames => FRAMES.iter().position(|f| *f == look.frames).unwrap_or(0),
+            Self::Fit => usize::from(look.fit == Fit::Fit),
+            Self::Switcher => usize::from(look.switch_everywhere),
+        }
+    }
+
+    fn choose(self, look: &mut Appearance, option: usize) {
+        match self {
+            Self::Style => look.style = [Style::Opaque, Style::Glass][option],
+            Self::Frames => look.frames = FRAMES[option],
+            Self::Fit => look.fit = [Fit::Fill, Fit::Fit][option],
+            Self::Switcher => look.switch_everywhere = option == 1,
+        }
+    }
+
+    /// Width of an option without a picture.
+    fn width(self) -> f32 {
+        if self == Self::Switcher { 132.0 } else { 84.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Switch {
+    Snapping,
+    Muted,
+    Wifi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slider {
+    Glass,
+    Volume,
+}
+
+enum Row {
+    Cards(&'static str, &'static str, Choice),
+    Options(&'static str, &'static str, Choice),
+    Accents,
+    Wallpapers,
+    Switch(&'static str, &'static str, Switch),
+    Slider(&'static str, Slider),
+    Fact(&'static str, String),
+    Keys(&'static str, &'static [&'static str]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    Page(Page),
+    Back,
+    Forward,
+    Accent(usize),
+    Wallpaper(usize),
+    Option(Choice, usize),
+    Switch(Switch),
+    Slider(Slider),
+}
+
+/// Rows with one background, and the title above them.
+struct Group {
+    title: Option<&'static str>,
+    rows: Vec<Row>,
+}
+
+/// Where everything of a page is, with the scrolling taken off.
+struct Layout {
+    titles: Vec<(&'static str, f32)>,
+    groups: Vec<Place>,
+    rows: Vec<(Row, Place)>,
+    controls: Vec<(Control, Place)>,
+    height: f32,
+}
+
+pub struct Preferences {
+    painter: Painter,
+    scale: f32,
+    size: (f32, f32),
+    pub appearance: Appearance,
+    pub state: State,
+    facts: Vec<(&'static str, String)>,
+    query: String,
+    page: Page,
+    back: Vec<Page>,
+    forward: Vec<Page>,
+    scroll: f32,
+    hover: Option<Control>,
+    /// Reached with the keyboard.
+    focus: Option<Control>,
+    holding: Option<Slider>,
+    thumbnails: Vec<Option<Pixmap>>,
+}
+
+impl Preferences {
+    /// `size` is in device pixels.
+    pub fn new(
+        scale: f32,
+        size: (u32, u32),
+        page: Page,
+        appearance: Appearance,
+        state: State,
+    ) -> Option<Self> {
+        let screen = "X11".to_owned();
+        let mut facts = vec![
+            (
+                "Środowisko",
+                format!("OnerOS DE {}", env!("CARGO_PKG_VERSION")),
+            ),
+            ("Serwer ekranu", screen),
+        ];
+        facts.extend(crate::system::facts());
+        let decode = |(_, _, png): &(_, _, &[u8])| Pixmap::decode_png(png).ok();
+        Some(Self {
+            painter: Painter::new(scale, size)?,
+            scale,
+            size: (size.0 as f32 / scale, size.1 as f32 / scale),
+            appearance,
+            state,
+            facts,
+            query: String::new(),
+            page,
+            back: Vec::new(),
+            forward: Vec::new(),
+            scroll: 0.0,
+            hover: None,
+            focus: None,
+            holding: None,
+            thumbnails: WALLPAPERS.iter().map(decode).collect(),
+        })
+    }
+
+    pub fn picture(&self) -> &Pixmap {
+        self.painter.pixmap()
+    }
+
+    /// The window has another size. Returns whether to draw.
+    pub fn resize(&mut self, size: (u32, u32)) -> bool {
+        let picture = self.painter.pixmap();
+        if (picture.width(), picture.height()) == size {
+            return false;
+        }
+        let Some(painter) = Painter::new(self.scale, size) else {
+            return false;
+        };
+        self.painter = painter;
+        self.size = (size.0 as f32 / self.scale, size.1 as f32 / self.scale);
+        self.move_to(self.scroll);
+        true
+    }
+
+    /// Go to a page, which the back button undoes.
+    pub fn show(&mut self, page: Page) {
+        if page != self.page {
+            self.back.push(self.page);
+            self.forward.clear();
+            self.turn_to(page);
+        }
+    }
+
+    fn turn_to(&mut self, page: Page) {
+        self.page = page;
+        self.scroll = 0.0;
+        self.holding = None;
+    }
+
+    /// Pages that match what was typed.
+    fn pages(&self) -> Vec<Page> {
+        let query = fold(self.query.trim());
+        let mut pages = Page::ALL.to_vec();
+        pages.retain(|page| page.matches(&query));
+        pages
+    }
+
+    fn side(&self) -> f32 {
+        if self.size.0 < 900.0 { 196.0 } else { 232.0 }
+    }
+
+    /// Left edge and width of the rows.
+    fn content(&self) -> (f32, f32) {
+        let margin = if self.size.0 < 900.0 { 14.0 } else { 24.0 };
+        let left = EDGE + self.side() + margin;
+        (left, (self.size.0 - left - margin).max(1.0))
+    }
+
+    fn groups(&self) -> Vec<Group> {
+        let group = |title, rows| Group { title, rows };
+        let fact = |name, text: &str| Row::Fact(name, text.to_owned());
+        match self.page {
+            Page::Look => {
+                let hint = "Zwykły działa szybciej na starszych komputerach.";
+                let style = Row::Cards("Styl", hint, Choice::Style);
+                let frames = Row::Cards("Ramka", "", Choice::Frames);
+                let glass = Row::Slider("Ilość Glass", Slider::Glass);
+                vec![
+                    group(None, vec![style, glass]),
+                    group(Some("Motyw"), vec![Row::Accents]),
+                    group(Some("Okna"), vec![frames]),
+                ]
+            }
+            Page::Wallpaper => {
+                let fit = Row::Options("Dopasowanie", "", Choice::Fit);
+                vec![group(None, vec![Row::Wallpapers]), group(None, vec![fit])]
+            }
+            Page::Windows => {
+                let hint = "Do krawędzi i rogów ekranu, także klawiszem Win i strzałkami.";
+                let snap = Row::Switch("Przyciągaj okna", hint, Switch::Snapping);
+                let tab = Row::Options("Alt i Tab pokazuje", "", Choice::Switcher);
+                vec![
+                    group(Some("Przyciąganie"), vec![snap]),
+                    group(Some("Przełączanie"), vec![tab]),
+                ]
+            }
+            Page::Network => {
+                let network = self.state.network;
+                let connected = if network.connected {
+                    "Połączono"
+                } else {
+                    "Brak"
+                };
+                let mut rows = vec![fact("Połączenie", connected)];
+                if network.wifi.is_some() {
+                    rows.push(Row::Switch("Wi-Fi", "", Switch::Wifi));
+                }
+                vec![group(None, rows)]
+            }
+            Page::Sound if self.state.volume.is_none() => {
+                vec![group(
+                    None,
+                    vec![fact("Głośność", "Niedostępna w tej sesji")],
+                )]
+            }
+            Page::Sound => {
+                let volume = Row::Slider("Głośność", Slider::Volume);
+                let muted = Row::Switch("Wyciszenie", "", Switch::Muted);
+                vec![group(None, vec![volume, muted])]
+            }
+            Page::Keys => vec![
+                group(
+                    Some("Okna"),
+                    vec![
+                        Row::Keys("Przełącz aplikację", &["Alt", "Tab"]),
+                        Row::Keys("Przełącz okno aplikacji", &["Win", "Tab"]),
+                        Row::Keys("Wszystkie okna", &["Ctrl", "Alt", "Tab"]),
+                        Row::Keys("Lewa połowa", &["Win", "←"]),
+                        Row::Keys("Prawa połowa", &["Win", "→"]),
+                        Row::Keys("Maksymalizuj", &["Win", "↑"]),
+                        Row::Keys("Przywróć albo minimalizuj", &["Win", "↓"]),
+                        Row::Keys("Pełny ekran", &["Win", "F"]),
+                        Row::Keys("Zamknij", &["Alt", "F4"]),
+                    ],
+                ),
+                group(
+                    Some("Obszary robocze"),
+                    vec![
+                        Row::Keys("Przejdź do obszaru", &["Win", "1–4"]),
+                        Row::Keys("Przenieś okno do obszaru", &["Win", "Shift", "1–4"]),
+                    ],
+                ),
+            ],
+            Page::About => {
+                let facts = self.facts.iter();
+                vec![group(
+                    None,
+                    facts.map(|(name, text)| fact(name, text)).collect(),
+                )]
+            }
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        let (left, width) = self.content();
+        let top = HEAD - self.scroll;
+        let mut y = top + 2.0;
+        let mut layout = Layout {
+            titles: Vec::new(),
+            groups: Vec::new(),
+            rows: Vec::new(),
+            controls: Vec::new(),
+            height: 0.0,
+        };
+        for group in self.groups() {
+            if let Some(title) = group.title {
+                layout.titles.push((title, y + 11.0));
+                y += 28.0;
+            }
+            let start = y;
+            for row in group.rows {
+                let height = match row {
+                    Row::Cards(..) => CARDS,
+                    Row::Wallpapers => 2.0 * (picture(width).1 + 32.0) + 12.0,
+                    _ => ROW,
+                };
+                let place = Place::new(left, y, width, height);
+                row_controls(&row, place, &mut layout.controls);
+                layout.rows.push((row, place));
+                y += height;
+            }
+            let height = y - start;
+            layout.groups.push(Place::new(left, start, width, height));
+            y += 18.0;
+        }
+        layout.height = y - top;
+        layout
+    }
+
+    /// Everything that can be used, in the order of the keyboard.
+    fn controls(&self) -> Vec<(Control, Place)> {
+        let mut list = Vec::new();
+        for (row, page) in self.pages().into_iter().enumerate() {
+            let y = PAGES + row as f32 * PAGE;
+            let place = Place::new(EDGE + 8.0, y, self.side() - 16.0, PAGE - 2.0);
+            list.push((Control::Page(page), place));
+        }
+        let left = self.content().0;
+        for (control, x, some) in [
+            (Control::Back, left, !self.back.is_empty()),
+            (Control::Forward, left + 36.0, !self.forward.is_empty()),
+        ] {
+            if some {
+                list.push((control, Place::new(x, 12.0, 36.0, 32.0)));
+            }
+        }
+        list.extend(self.layout().controls);
+        list.retain(|(control, _)| self.is_usable(*control));
+        list
+    }
+
+    fn is_usable(&self, control: Control) -> bool {
+        control != Control::Slider(Slider::Glass) || self.appearance.style == Style::Glass
+    }
+
+    fn at(&self, x: f32, y: f32) -> Option<(Control, Place)> {
+        self.controls().into_iter().find(|(control, place)| {
+            // Rows that are scrolled away lie below the title.
+            let fixed = matches!(control, Control::Page(_) | Control::Back | Control::Forward);
+            (fixed || y >= HEAD) && place.has(x, y)
+        })
+    }
+
+    fn move_to(&mut self, scroll: f32) -> bool {
+        let last = (self.layout().height - (self.size.1 - HEAD)).max(0.0);
+        let scroll = scroll.clamp(0.0, last);
+        std::mem::replace(&mut self.scroll, scroll) != scroll
+    }
+
+    /// The pointer moved, or left the window. Returns whether to draw.
+    pub fn point(&mut self, at: Option<(i16, i16)>) -> bool {
+        let at = at.map(|(x, y)| (f32::from(x) / self.scale, f32::from(y) / self.scale));
+        if let (Some(slider), Some((x, _))) = (self.holding, at) {
+            return self.slide(slider, x);
+        }
+        let hover = at.and_then(|(x, y)| self.at(x, y)).map(|c| c.0);
+        std::mem::replace(&mut self.hover, hover) != hover
+    }
+
+    fn value(&self, slider: Slider) -> u8 {
+        match slider {
+            Slider::Glass => self.appearance.glass(),
+            Slider::Volume => self.state.volume.map_or(0, |v| v.percent),
+        }
+    }
+
+    fn set(&mut self, slider: Slider, percent: u8) -> bool {
+        let old = self.value(slider);
+        match (slider, &mut self.state.volume) {
+            (Slider::Glass, _) => self.appearance.set_glass(percent),
+            (Slider::Volume, Some(volume)) => volume.percent = percent.min(100),
+            _ => {}
+        }
+        self.value(slider) != old
+    }
+
+    fn slide(&mut self, slider: Slider, x: f32) -> bool {
+        let control = Control::Slider(slider);
+        let Some((_, place)) = self.controls().into_iter().find(|c| c.0 == control) else {
+            return false;
+        };
+        let steps = 100.0 / f32::from(STEP);
+        let share = ((x - place.x) / place.w).clamp(0.0, 1.0);
+        self.set(slider, ((share * steps).round() * f32::from(STEP)) as u8)
+    }
+
+    fn apply(slider: Slider) -> Action {
+        match slider {
+            Slider::Glass => Action::ApplyLook,
+            Slider::Volume => Action::SetVolume,
+        }
+    }
+
+    /// The button was released: use the value chosen last.
+    pub fn release(&mut self) -> Option<Action> {
+        self.holding.take().map(Self::apply)
+    }
+
+    pub fn click(&mut self, x: i16, y: i16) -> Option<Action> {
+        let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
+        self.focus = None;
+        let control = self.at(x, y)?.0;
+        if let Control::Slider(slider) = control {
+            self.holding = Some(slider);
+            self.slide(slider, x);
+            return Some(Action::Redraw);
+        }
+        self.activate(control)
+    }
+
+    fn activate(&mut self, control: Control) -> Option<Action> {
+        let old = self.appearance.clone();
+        match control {
+            Control::Page(page) => {
+                self.show(page);
+                return Some(Action::Redraw);
+            }
+            Control::Back => {
+                let page = self.back.pop()?;
+                self.forward.push(self.page);
+                self.turn_to(page);
+                return Some(Action::Redraw);
+            }
+            Control::Forward => {
+                let page = self.forward.pop()?;
+                self.back.push(self.page);
+                self.turn_to(page);
+                return Some(Action::Redraw);
+            }
+            Control::Accent(at) => self.appearance.choose_accent(ACCENTS[at]),
+            Control::Wallpaper(at) => {
+                WALLPAPERS[at].0.clone_into(&mut self.appearance.wallpaper);
+            }
+            Control::Option(choice, option) => choice.choose(&mut self.appearance, option),
+            Control::Switch(Switch::Snapping) => {
+                self.appearance.snapping = !self.appearance.snapping;
+            }
+            Control::Switch(Switch::Muted) => {
+                let volume = self.state.volume.as_mut()?;
+                volume.muted = !volume.muted;
+                return Some(Action::SetMuted);
+            }
+            Control::Switch(Switch::Wifi) => {
+                let wifi = self.state.network.wifi.as_mut()?;
+                *wifi = !*wifi;
+                return Some(Action::SetWifi);
+            }
+            Control::Slider(_) => return None,
+        }
+        (self.appearance != old).then_some(Action::ApplyLook)
+    }
+
+    pub fn scroll(&mut self, down: bool) -> Option<Action> {
+        self.hover = None;
+        self.move_to(self.scroll + if down { ROW } else { -ROW })
+            .then_some(Action::Redraw)
+    }
+
+    fn type_text(&mut self) -> Action {
+        self.focus = None;
+        let pages = self.pages();
+        if let Some(first) = pages.first()
+            && !pages.contains(&self.page)
+        {
+            // Not a step to go back to.
+            self.turn_to(*first);
+        }
+        Action::Redraw
+    }
+
+    pub fn key(&mut self, key: Key) -> Option<Action> {
+        let list = self.controls();
+        let at = list.iter().position(|(c, _)| Some(*c) == self.focus);
+        let last = list.len().checked_sub(1);
+        let next = match (key, at) {
+            (Key::Left | Key::Right, _) if let Some(Control::Slider(slider)) = self.focus => {
+                let value = self.value(slider);
+                let value = if key == Key::Right {
+                    value.saturating_add(STEP)
+                } else {
+                    value.saturating_sub(STEP)
+                };
+                return self.set(slider, value).then(|| Self::apply(slider));
+            }
+            (Key::Enter | Key::Character(' '), Some(at)) => return self.activate(list[at].0),
+            (Key::Enter, None) => {
+                let page = *self.pages().first()?;
+                return self.activate(Control::Page(page));
+            }
+            (Key::Escape, _) => {
+                self.query.clear();
+                return Some(self.type_text());
+            }
+            (Key::Backspace, _) => {
+                self.query.pop()?;
+                return Some(self.type_text());
+            }
+            (Key::Character(c), _) => {
+                if c.is_control() || self.query.chars().count() >= MAX_QUERY {
+                    return None;
+                }
+                self.query.push(c);
+                return Some(self.type_text());
+            }
+            (Key::PageUp | Key::PageDown, _) => return self.scroll(key == Key::PageDown),
+            (Key::Tab | Key::Right | Key::Down, Some(at)) if Some(at) != last => at + 1,
+            (Key::Tab | Key::Right | Key::Down | Key::Home, _) => 0,
+            (Key::Left | Key::Up, Some(at)) if at > 0 => at - 1,
+            (Key::Left | Key::Up | Key::End, _) => last?,
+        };
+        let (control, place) = *list.get(next)?;
+        self.focus = Some(control);
+        if self.layout().controls.iter().any(|c| c.0 == control) {
+            // Bring it into view, with some space around it.
+            let (above, below) = (place.y - HEAD - 16.0, place.y + place.h + 30.0);
+            if above < 0.0 {
+                self.move_to(self.scroll + above);
+            } else if below > self.size.1 {
+                self.move_to(self.scroll + below - self.size.1);
+            }
+        }
+        Some(Action::Redraw)
+    }
+
+    pub fn draw(&mut self, fonts: &mut Fonts) {
+        // Nothing lies behind an ordinary window, so it is never glass.
+        let look = &Look::new(&self.appearance, None);
+        let (width, height) = self.size;
+        self.painter.fill(0.0, 0.0, width, height, GROUND);
+        let layout = self.layout();
+        let (left, room) = self.content();
+        for (title, middle) in &layout.titles {
+            self.painter.text(fonts, title, left, *middle, STRONG, TEXT);
+        }
+        for Place { x, y, w, h } in &layout.groups {
+            self.painter.rounded(*x, *y, *w, *h, 12.0, look.solid);
+        }
+        for (row, place) in &layout.rows {
+            let first = layout.groups.iter().any(|group| group.y == place.y);
+            if !first {
+                self.painter.fill(place.x, place.y, place.w, 1.0, look.line);
+            }
+            self.draw_row(fonts, look, row, *place);
+        }
+        for (control, place) in &layout.controls {
+            self.draw_control(fonts, look, *control, *place);
+        }
+        let seen = height - HEAD;
+        if layout.height > seen {
+            let length = (seen - 8.0) * seen / layout.height;
+            let share = self.scroll / (layout.height - seen);
+            let top = HEAD + share * (seen - 8.0 - length);
+            self.painter
+                .rounded(width - 8.0, top, 4.0, length, 2.0, look.line);
+        }
+
+        // The title and the list cover what is scrolled away.
+        self.painter.fill(0.0, 0.0, width, HEAD, GROUND);
+        self.painter
+            .rounded(left, 11.0, 74.0, 34.0, 17.0, look.solid);
+        self.painter
+            .outline(left, 11.0, 74.0, 34.0, 17.0, look.line);
+        for (control, icon, x, some) in [
+            (Control::Back, Icon::Back, left, !self.back.is_empty()),
+            (
+                Control::Forward,
+                Icon::Forward,
+                left + 36.0,
+                !self.forward.is_empty(),
+            ),
+        ] {
+            let current = [self.hover, self.focus].contains(&Some(control));
+            let color = match (some, current) {
+                (true, true) => look.accent,
+                (true, false) => TEXT,
+                _ => Rgb::new(0x5c, 0x62, 0x70),
+            };
+            self.painter.icon(icon, x + 11.0, 20.0, 16.0, color);
+        }
+        let title = TextStyle::strong(18.0);
+        let name = self.page.about().0;
+        self.painter
+            .text_within(fonts, name, left + 88.0, 28.0, title, TEXT, room - 88.0);
+        self.draw_side(fonts, look);
+    }
+
+    fn draw_side(&mut self, fonts: &mut Fonts, look: &Look) {
+        let (side, height) = (self.side(), self.size.1 - 2.0 * EDGE);
+        let pages = self.pages();
+        let painter = &mut self.painter;
+        painter.fill(0.0, HEAD, EDGE + side, self.size.1, GROUND);
+        painter.rounded(EDGE, EDGE, side, height, 12.0, look.solid);
+        painter.outline(EDGE, EDGE, side, height, 12.0, look.line);
+
+        let (x, middle) = (EDGE + 10.0, EDGE + 10.0 + FIELD / 2.0);
+        painter.rounded(x, EDGE + 10.0, side - 20.0, FIELD, 6.0, look.highlight);
+        painter.icon(Icon::Search, x + 12.0, middle - 7.0, 14.0, look.muted);
+        let (x, room) = (x + 32.0, side - 56.0);
+        if self.query.is_empty() {
+            let hint = "Szukaj w ustawieniach";
+            painter.text_within(fonts, hint, x, middle, NORMAL, look.muted, room);
+        } else {
+            let end = painter.text_within(fonts, &self.query, x, middle, NORMAL, TEXT, room);
+            painter.fill(x + end + 1.0, middle - 8.0, 1.0, 16.0, TEXT);
+        }
+        if pages.is_empty() {
+            let middle = PAGES + PAGE / 2.0;
+            painter.text(
+                fonts,
+                "Brak wyników",
+                EDGE + 18.0,
+                middle,
+                NORMAL,
+                look.muted,
+            );
+        }
+        for (row, page) in pages.into_iter().enumerate() {
+            let (name, _, icon) = page.about();
+            let y = PAGES + row as f32 * PAGE;
+            let (x, w, h) = (EDGE + 8.0, side - 16.0, PAGE - 2.0);
+            let chosen = page == self.page;
+            let is = |control: Option<Control>| control == Some(Control::Page(page));
+            let (tile, color) = if chosen {
+                painter.rounded(x, y, w, h, 8.0, look.accent);
+                let tile = Ink {
+                    color: TEXT,
+                    alpha: 0.3,
+                };
+                (tile, look.accent.foreground())
+            } else {
+                if is(self.hover) {
+                    painter.rounded(x, y, w, h, 8.0, look.highlight);
+                }
+                let raised = is(self.hover);
+                (if raised { look.line } else { look.highlight }, TEXT)
+            };
+            if is(self.focus) {
+                painter.outline(x, y, w, h, 8.0, TEXT);
+            }
+            let middle = y + h / 2.0;
+            painter.rounded(x + 7.0, middle - 13.0, 26.0, 26.0, 7.0, tile);
+            painter.icon(icon, x + 13.0, middle - 7.0, 14.0, color);
+            painter.text_within(fonts, name, x + 44.0, middle, NORMAL, color, w - 52.0);
+        }
+    }
+
+    fn draw_row(&mut self, fonts: &mut Fonts, look: &Look, row: &Row, place: Place) {
+        let Place { x, y, w, h } = place;
+        let (left, right, middle) = (x + 14.0, x + w - 14.0, y + h / 2.0);
+        let (name, hint) = match row {
+            Row::Cards(name, hint, _) | Row::Options(name, hint, _) => (*name, *hint),
+            Row::Switch(name, hint, _) => (*name, *hint),
+            Row::Slider(name, _) | Row::Fact(name, _) | Row::Keys(name, _) => (*name, ""),
+            Row::Accents => ("Kolor akcentu", ""),
+            Row::Wallpapers => return,
+        };
+        let painter = &mut self.painter;
+        let used = match row {
+            Row::Cards(_, _, choice) => choice.options().len() as f32 * (CARD.0 + 14.0),
+            Row::Options(_, _, choice) => choice.options().len() as f32 * choice.width(),
+            Row::Fact(..) => w * 0.62,
+            Row::Slider(..) => SLIDER + 50.0,
+            _ => 50.0,
+        };
+        let room = (w - 40.0 - used).max(60.0);
+        let faint =
+            matches!(row, Row::Slider(_, Slider::Glass)) && self.appearance.style != Style::Glass;
+        let color = if faint { look.muted } else { TEXT };
+        if hint.is_empty() {
+            painter.text_within(fonts, name, left, middle, NORMAL, color, room);
+        } else {
+            painter.text_within(fonts, name, left, middle - 8.0, NORMAL, color, room);
+            painter.text_within(fonts, hint, left, middle + 9.0, SMALL, look.muted, room);
+        }
+        match row {
+            Row::Fact(_, text) => {
+                let wide = fonts.width(text, NORMAL, self.scale).min(used);
+                let x = right - wide;
+                painter.text_within(fonts, text, x, middle, NORMAL, look.muted, used);
+            }
+            Row::Keys(_, keys) => {
+                let mut end = right;
+                for key in keys.iter().rev() {
+                    let wide = (fonts.width(key, SMALL, self.scale) + 16.0).max(28.0);
+                    let (x, y) = (end - wide, middle - 13.0);
+                    painter.rounded(x, y, wide, 26.0, 6.0, look.highlight);
+                    painter.outline(x, y, wide, 26.0, 6.0, look.line);
+                    painter.centered(fonts, key, x + wide / 2.0, middle, SMALL, TEXT);
+                    end = x - 5.0;
+                }
+            }
+            Row::Slider(_, slider) => {
+                let value = self.value(*slider);
+                let text = format!("{value}%");
+                let center = right - 18.0;
+                self.painter
+                    .centered(fonts, &text, center, middle, NORMAL, look.muted);
+                if faint {
+                    let (x, w) = (right - SLIDER - 46.0, SLIDER);
+                    self.painter
+                        .rounded(x, middle - 3.0, w, 6.0, 3.0, look.highlight);
+                }
+            }
+            Row::Options(..) => {
+                let wide = used + 6.0;
+                painter.rounded(right - wide, middle - 17.0, wide, 34.0, 9.0, GROUND);
+            }
+            _ => {}
+        }
+    }
+
+    fn draw_control(&mut self, fonts: &mut Fonts, look: &Look, control: Control, place: Place) {
+        if !self.is_usable(control) {
+            return;
+        }
+        let Place { x, y, w, h } = place;
+        let (center, middle) = (x + w / 2.0, y + h / 2.0);
+        let hover = self.hover == Some(control);
+        let focus = self.focus == Some(control);
+        let dark = look.accent.foreground();
+        match control {
+            Control::Accent(at) => {
+                let accent = ACCENTS[at];
+                let chosen = accent == self.appearance.chosen_accent();
+                let painter = &mut self.painter;
+                painter.rounded(center - 12.0, middle - 12.0, 24.0, 24.0, 12.0, accent);
+                if chosen || hover || focus {
+                    let ring = if chosen || focus {
+                        TEXT.into()
+                    } else {
+                        look.line
+                    };
+                    painter.outline(x, y, w, h, 16.0, ring);
+                    painter.outline(x + 0.5, y + 0.5, w - 1.0, h - 1.0, 15.5, ring);
+                }
+                if chosen {
+                    let dark = accent.foreground();
+                    painter.icon(Icon::Check, center - 7.0, middle - 7.0, 14.0, dark);
+                }
+            }
+            Control::Wallpaper(at) => {
+                let (name, label, _) = WALLPAPERS[at];
+                let chosen = self.appearance.wallpaper == name;
+                let height = h - 24.0;
+                self.draw_picture(at, Place::new(x, y, w, height));
+                self.frame(look, Place::new(x, y, w, height), chosen, hover || focus);
+                let style = if chosen {
+                    TextStyle::strong(12.0)
+                } else {
+                    SMALL
+                };
+                let middle = y + height + 14.0;
+                self.painter
+                    .centered(fonts, label, center, middle, style, TEXT);
+            }
+            Control::Option(choice @ (Choice::Style | Choice::Frames), at) => {
+                let chosen = choice.chosen(&self.appearance) == at;
+                let card = Place::new(x, y, w, CARD.1);
+                self.draw_card(look, choice, at, card);
+                self.frame(look, card, chosen, hover || focus);
+                let style = if chosen {
+                    TextStyle::strong(12.0)
+                } else {
+                    SMALL
+                };
+                let (label, middle) = (choice.options()[at], y + CARD.1 + 14.0);
+                self.painter
+                    .centered(fonts, label, center, middle, style, TEXT);
+            }
+            Control::Option(choice, at) => {
+                let chosen = choice.chosen(&self.appearance) == at;
+                let painter = &mut self.painter;
+                if chosen {
+                    painter.rounded(x, y, w, h, 7.0, look.accent);
+                } else if hover {
+                    painter.rounded(x, y, w, h, 7.0, look.highlight);
+                }
+                if focus {
+                    painter.outline(x, y, w, h, 7.0, TEXT);
+                }
+                let (color, style) = if chosen {
+                    (dark, STRONG)
+                } else {
+                    (TEXT, NORMAL)
+                };
+                painter.centered(fonts, choice.options()[at], center, middle, style, color);
+            }
+            Control::Switch(switch) => {
+                let on = match switch {
+                    Switch::Snapping => self.appearance.snapping,
+                    Switch::Muted => self.state.volume.is_some_and(|v| v.muted),
+                    Switch::Wifi => self.state.network.wifi == Some(true),
+                };
+                let back = if on { look.accent.into() } else { look.line };
+                let painter = &mut self.painter;
+                painter.rounded(x, y, w, h, h / 2.0, back);
+                let knob = if on { x + w - 21.0 } else { x + 3.0 };
+                painter.rounded(knob, y + 3.0, 18.0, 18.0, 9.0, TEXT);
+                if focus || hover {
+                    let ring = if focus { TEXT.into() } else { look.line };
+                    painter.outline(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 15.0, ring);
+                }
+            }
+            Control::Slider(slider) => {
+                let used = w * f32::from(self.value(slider)) / 100.0;
+                let painter = &mut self.painter;
+                painter.rounded(x, middle - 3.0, w, 6.0, 3.0, look.line);
+                if used >= 6.0 {
+                    painter.rounded(x, middle - 3.0, used, 6.0, 3.0, look.accent);
+                }
+                painter.rounded(x + used - 8.0, middle - 8.0, 16.0, 16.0, 8.0, TEXT);
+                if focus || self.holding == Some(slider) {
+                    let (x, y) = (x + used - 11.0, middle - 11.0);
+                    painter.outline(x, y, 22.0, 22.0, 11.0, look.accent);
+                }
+            }
+            Control::Page(_) | Control::Back | Control::Forward => {}
+        }
+    }
+
+    /// The line around a picture that can be chosen.
+    fn frame(&mut self, look: &Look, place: Place, chosen: bool, current: bool) {
+        let Place { x, y, w, h } = place;
+        let ink: Ink = match (chosen, current) {
+            (true, _) => look.accent.into(),
+            (_, true) => SOFT.into(),
+            _ => return,
+        };
+        for wide in [3.0, 4.0] {
+            let (w, h) = (w + 2.0 * wide, h + 2.0 * wide);
+            self.painter
+                .outline(x - wide, y - wide, w, h, 7.0 + wide, ink);
+        }
+    }
+
+    fn draw_picture(&mut self, at: usize, place: Place) {
+        let Place { x, y, w, h } = place;
+        match &self.thumbnails[at] {
+            Some(picture) => self.painter.thumbnail(x, y, w, h, 7.0, picture),
+            None => self
+                .painter
+                .rounded(x, y, w, h, 7.0, Rgb::new(0x24, 0x26, 0x2c)),
+        }
+    }
+
+    /// The desktop in small, as this option makes it.
+    fn draw_card(&mut self, look: &Look, choice: Choice, option: usize, card: Place) {
+        let name = &self.appearance.wallpaper;
+        let known = WALLPAPERS.iter().position(|w| w.0 == name);
+        self.draw_picture(known.unwrap_or(0), card);
+        let Place { x, y, w, .. } = card;
+        let (left, top, wide, high) = (x + 21.0, y + 16.0, w - 42.0, 32.0);
+        let glass = choice == Choice::Style && option == 1;
+        let ink = |color| Ink {
+            color,
+            alpha: if glass { 0.55 } else { 1.0 },
+        };
+        let painter = &mut self.painter;
+        painter.fill(x + 6.0, y, w - 12.0, 7.0, ink(Rgb::new(0x15, 0x17, 0x1c)));
+        let border: Option<(f32, Ink)> = match (choice, option) {
+            (Choice::Frames, 0) => Some((3.0, look.accent.into())),
+            (Choice::Frames, 1) => Some((1.0, look.accent.into())),
+            (Choice::Frames, _) => None,
+            _ => Some((1.0, if glass { SOFT.into() } else { look.line })),
+        };
+        painter.rounded(left, top, wide, high, 5.0, ink(look.solid));
+        if let Some((width, ink)) = border {
+            let mut inset = 0.0;
+            while inset < width {
+                let (w, h) = (wide - 2.0 * inset, high - 2.0 * inset);
+                painter.outline(left + inset, top + inset, w, h, 5.0 - inset, ink);
+                inset += 1.0;
+            }
+        }
+    }
+}
+
+/// Size of a wallpaper among rows of this width.
+fn picture(width: f32) -> (f32, f32) {
+    let wide = (width - 28.0 - 2.0 * 14.0) / 3.0;
+    (wide, (wide * 0.5).round())
+}
+
+/// What can be used in a row.
+fn row_controls(row: &Row, place: Place, controls: &mut Vec<(Control, Place)>) {
+    let Place { x, y, w, h } = place;
+    let (right, middle) = (x + w - 14.0, y + h / 2.0);
+    match row {
+        Row::Cards(_, _, choice) => {
+            let count = choice.options().len();
+            for option in 0..count {
+                let before = (count - option) as f32 * (CARD.0 + 14.0) - 14.0;
+                let place = Place::new(right - 4.0 - before, y + 12.0, CARD.0, h - 20.0);
+                controls.push((Control::Option(*choice, option), place));
+            }
+        }
+        Row::Options(_, _, choice) => {
+            let (count, wide) = (choice.options().len(), choice.width());
+            for option in 0..count {
+                let x = right - 3.0 - (count - option) as f32 * wide;
+                let place = Place::new(x, middle - 14.0, wide, 28.0);
+                controls.push((Control::Option(*choice, option), place));
+            }
+        }
+        Row::Accents => {
+            for at in 0..ACCENTS.len() {
+                let x = right - (ACCENTS.len() - at) as f32 * 38.0 + 6.0;
+                let place = Place::new(x, middle - 16.0, 32.0, 32.0);
+                controls.push((Control::Accent(at), place));
+            }
+        }
+        Row::Wallpapers => {
+            let (wide, high) = picture(w);
+            for at in 0..WALLPAPERS.len() {
+                let x = x + 14.0 + (at % 3) as f32 * (wide + 14.0);
+                let y = y + 14.0 + (at / 3) as f32 * (high + 32.0);
+                let place = Place::new(x, y, wide, high + 24.0);
+                controls.push((Control::Wallpaper(at), place));
+            }
+        }
+        Row::Switch(_, _, switch) => {
+            let place = Place::new(right - 44.0, middle - 12.0, 44.0, 24.0);
+            controls.push((Control::Switch(*switch), place));
+        }
+        Row::Slider(_, slider) => {
+            let x = right - SLIDER - 46.0;
+            let place = Place::new(x, middle - 14.0, SLIDER, 28.0);
+            controls.push((Control::Slider(*slider), place));
+        }
+        Row::Fact(..) | Row::Keys(..) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::{Network, Volume};
+
+    fn preferences(size: (u32, u32), page: Page) -> Preferences {
+        let state = State {
+            volume: Some(Volume {
+                percent: 40,
+                muted: false,
+            }),
+            network: Network {
+                connected: true,
+                wifi: Some(true),
+            },
+            ..State::default()
+        };
+        Preferences::new(1.0, size, page, Appearance::default(), state).unwrap()
+    }
+
+    fn click(preferences: &mut Preferences, wanted: Control) -> Option<Action> {
+        let list = preferences.controls();
+        let (_, p) = list.into_iter().find(|c| c.0 == wanted).unwrap();
+        preferences.click((p.x + p.w / 2.0) as i16, (p.y + p.h / 2.0) as i16)
+    }
+
+    #[test]
+    fn every_choice_changes_the_settings_once() {
+        let mut window = preferences((980, 648), Page::Look);
+        for (page, control) in [
+            (Page::Look, Control::Accent(3)),
+            (Page::Look, Control::Option(Choice::Style, 1)),
+            (Page::Look, Control::Option(Choice::Frames, 2)),
+            (Page::Wallpaper, Control::Wallpaper(4)),
+            (Page::Wallpaper, Control::Option(Choice::Fit, 1)),
+            (Page::Windows, Control::Option(Choice::Switcher, 1)),
+        ] {
+            click(&mut window, Control::Page(page));
+            let first = click(&mut window, control);
+            assert_eq!(first, Some(Action::ApplyLook), "{control:?}");
+            assert_eq!(click(&mut window, control), None, "{control:?}");
+        }
+        let snapping = Control::Switch(Switch::Snapping);
+        assert_eq!(click(&mut window, snapping), Some(Action::ApplyLook));
+        let look = &window.appearance;
+        assert_eq!((look.style, look.frames), (Style::Glass, Frames::None));
+        assert_eq!((look.wallpaper.as_str(), look.fit), ("hills", Fit::Fit));
+        assert_eq!(look.chosen_accent(), ACCENTS[3]);
+        assert!(look.switch_everywhere && !look.snapping);
+    }
+
+    #[test]
+    fn everything_fits_and_can_be_drawn() {
+        for size in [(980, 648), (784, 462), (640, 360), (200, 90)] {
+            let mut window = preferences(size, Page::Look);
+            window.appearance.style = Style::Glass;
+            for page in Page::ALL {
+                window.show(page);
+                window.draw(&mut Fonts::default());
+                while window.scroll(true).is_some() {}
+                window.draw(&mut Fonts::default());
+                if size.0 < 640 {
+                    continue;
+                }
+                let (left, width) = window.content();
+                for (control, p) in window.layout().controls {
+                    let fits = p.x >= left && p.x + p.w <= left + width;
+                    assert!(fits, "{control:?} at {size:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_keyboard_reaches_everything_and_brings_it_into_view() {
+        for page in Page::ALL {
+            let mut window = preferences((640, 360), page);
+            for _ in 0..window.controls().len() {
+                assert_eq!(window.key(Key::Tab), Some(Action::Redraw));
+                let focus = window.focus.unwrap();
+                let list = window.controls();
+                let (_, p) = list.iter().find(|c| c.0 == focus).unwrap();
+                assert!(p.y >= 0.0 && p.y + p.h <= 360.0, "{focus:?}");
+            }
+            let last = window.controls().last().unwrap().0;
+            assert_eq!(window.focus, Some(last));
+        }
+    }
+
+    #[test]
+    fn typing_finds_pages_and_back_returns() {
+        let mut window = preferences((980, 648), Page::Look);
+        for c in "głoś".chars() {
+            window.key(Key::Character(c));
+        }
+        assert_eq!(
+            (window.pages(), window.page),
+            (vec![Page::Sound], Page::Sound)
+        );
+        assert_eq!(window.key(Key::Enter), Some(Action::Redraw));
+        window.key(Key::Escape);
+        assert_eq!(window.pages().len(), Page::ALL.len());
+        assert_eq!(
+            click(&mut window, Control::Page(Page::Keys)),
+            Some(Action::Redraw)
+        );
+        click(&mut window, Control::Back);
+        assert_eq!(window.page, Page::Sound);
+        click(&mut window, Control::Forward);
+        assert_eq!(window.page, Page::Keys);
+        window.query = "qqq".to_owned();
+        assert_eq!(window.key(Key::Enter), None);
+        window.draw(&mut Fonts::default());
+    }
+
+    #[test]
+    fn sliders_follow_the_pointer_and_the_keys() {
+        let mut window = preferences((980, 648), Page::Sound);
+        let volume = Control::Slider(Slider::Volume);
+        assert_eq!(click(&mut window, volume), Some(Action::Redraw));
+        assert_eq!(window.state.volume.unwrap().percent, 50);
+        assert!(window.point(Some((2000, -5))));
+        assert_eq!(window.release(), Some(Action::SetVolume));
+        assert_eq!(window.state.volume.unwrap().percent, 100);
+        assert_eq!(window.release(), None);
+        window.focus = Some(volume);
+        assert_eq!(window.key(Key::Right), None);
+        assert_eq!(window.key(Key::Left), Some(Action::SetVolume));
+        assert_eq!(window.state.volume.unwrap().percent, 95);
+        // Glass has an amount only where there is glass.
+        window.show(Page::Look);
+        let glass = Control::Slider(Slider::Glass);
+        assert!(!window.controls().iter().any(|c| c.0 == glass));
+    }
+
+    #[test]
+    fn names_and_pictures_are_valid() {
+        let window = preferences((980, 648), Page::Look);
+        let missing: Vec<_> = window.thumbnails.iter().map(Option::is_none).collect();
+        assert_eq!(missing, [false, false, false, false, false, true]);
+        for (name, ..) in WALLPAPERS {
+            assert!(Appearance::parse(&format!("wallpaper = {name}")).is_ok());
+        }
+    }
+}

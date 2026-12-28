@@ -9,17 +9,22 @@ use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps};
 use crate::files;
-use crate::look::{Look, SOFT, TEXT};
+use crate::look::{Look, Place, TEXT};
 use crate::menu::{Action, Key};
+use crate::preferences::Page;
 use crate::search::Found;
 
 const PADDING: f32 = 14.0;
 pub const RADIUS: f32 = 12.0;
 const FIELD: f32 = 40.0;
-const TAB: (f32, f32) = (112.0, 28.0);
+/// Height of the scopes, and of the row that holds them.
+const TAB: f32 = 28.0;
+const HEAD: f32 = 42.0;
 const ROW: f32 = 36.0;
 const FOOT: f32 = 34.0;
-const BUTTON: (f32, f32) = (96.0, 32.0);
+const BUTTON: (f32, f32) = (96.0, 36.0);
+const TILE: f32 = 88.0;
+const LINE: f32 = 15.0;
 const SMALL: TextStyle = TextStyle::normal(11.0);
 /// What each key does, shown before the first letter.
 const KEYS: [(&str, &str); 4] = [
@@ -40,24 +45,33 @@ enum Scope {
     Settings,
 }
 
-const SCOPES: [(Scope, &str); 4] = [
-    (Scope::All, "Wszystko"),
-    (Scope::Apps, "Aplikacje"),
-    (Scope::Files, "Pliki"),
-    (Scope::Settings, "Ustawienia"),
+/// Name and width.
+const SCOPES: [(Scope, &str, f32); 4] = [
+    (Scope::All, "Wszystko", 86.0),
+    (Scope::Apps, "Aplikacje", 88.0),
+    (Scope::Files, "Pliki", 58.0),
+    (Scope::Settings, "Ustawienia", 96.0),
 ];
 
 /// Name, further words that find it, icon and action.
-const SETTINGS: [(&str, &str, Icon, Action); 2] = [
+type Setting = (&'static str, &'static str, Icon, Action);
+
+const fn page(page: Page) -> Setting {
+    let (name, words, icon) = page.about();
+    (name, words, icon, Action::Settings(page))
+}
+
+const SETTINGS: [Setting; 8] = [
+    page(Page::Look),
+    page(Page::Wallpaper),
+    page(Page::Windows),
+    page(Page::Network),
+    page(Page::Sound),
+    page(Page::Keys),
+    page(Page::About),
     (
-        "Personalizacja",
-        "akcent kolor tapeta styl glass motyw wyglad",
-        Icon::Palette,
-        Action::Personalize,
-    ),
-    (
-        "Szybkie akcje",
-        "glosnosc dzwiek siec wifi zrzut ekranu wylacz wyloguj bateria",
+        "Centrum akcji",
+        "szybkie akcje zrzut ekranu kalendarz bateria",
         Icon::Settings,
         Action::OpenQuick,
     ),
@@ -122,10 +136,10 @@ pub struct Finder {
 impl Finder {
     /// `available` is the logical space below the panel.
     pub fn new(scale: f32, available: (f32, f32), apps: &Apps, own_field: bool) -> Option<Self> {
-        let width = available.0.min(680.0);
+        let width = available.0.min(712.0);
         let list = list_top(own_field);
-        let space = available.1.min(360.0 + list) - list - FOOT;
-        let height = list + (space / ROW).floor().max(1.0) * ROW + FOOT;
+        let space = available.1.min(412.0 + list - HEAD) - list - 8.0 - FOOT;
+        let height = list + (space / ROW).floor().max(1.0) * ROW + 8.0 + FOOT;
         let pixels = |v: f32| (v * scale).round().max(0.0) as u32;
         let mut finder = Self {
             painter: Painter::new(scale, (pixels(width), pixels(height)))?,
@@ -181,8 +195,18 @@ impl Finder {
         list_top(self.own_field)
     }
 
-    fn tabs(&self) -> f32 {
-        self.list() - TAB.1 - 10.0
+    /// Top of the row with the scopes.
+    fn head(&self) -> f32 {
+        self.list() - 8.0 - HEAD
+    }
+
+    fn tabs(&self) -> impl Iterator<Item = Place> + use<> {
+        let y = self.head() + (HEAD - TAB) / 2.0;
+        SCOPES.into_iter().scan(PADDING, move |x, (_, _, width)| {
+            let place = Place::new(*x, y, width, TAB);
+            *x += width + 4.0;
+            Some(place)
+        })
     }
 
     /// Whether the text is long enough to look for files.
@@ -263,38 +287,51 @@ impl Finder {
     }
 
     fn rows(&self) -> usize {
-        ((self.size.1 - self.list() - FOOT) / ROW).round() as usize
+        ((self.size.1 - self.list() - 8.0 - FOOT) / ROW).round() as usize
     }
 
-    /// Right edge of the list. The preview needs some room.
+    /// Right edge of the list, where a line is.
     fn split(&self) -> f32 {
-        (self.size.0 * 0.52).round()
+        (self.size.0 * 0.43).round()
     }
 
-    fn open_button(&self) -> (f32, f32) {
-        let bottom = self.size.1 - FOOT - 8.0;
-        (self.size.0 - PADDING - BUTTON.0, bottom - BUTTON.1)
+    /// Top of the preview, the lines of text in it, and the button.
+    fn arrange(&self, preview: &Preview) -> (f32, usize, Place) {
+        let room = self.size.1 - self.list() - 8.0 - FOOT;
+        let facts = 20.0 * preview.facts.len() as f32;
+        let fixed = TILE + 32.0 + facts + 14.0 + BUTTON.1;
+        let free = ((room - fixed - 26.0) / LINE).max(0.0) as usize;
+        let lines = free.min(preview.text.len());
+        let text = if lines > 0 {
+            lines as f32 * LINE + 24.0
+        } else {
+            0.0
+        };
+        let top = self.list() + ((room - fixed - text) / 2.0).max(0.0).floor();
+        let center = f32::midpoint(self.split(), self.size.0);
+        let y = (top + fixed + text - BUTTON.1).min(self.size.1 - FOOT - BUTTON.1 - 4.0);
+        let button = Place::new(center - BUTTON.0 / 2.0, y, BUTTON.0, BUTTON.1);
+        (top, lines, button)
     }
 
     fn spot(&self, x: i16, y: i16) -> Option<Spot> {
         let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
-        let within = |at: f32, from: f32, length: f32| (from..from + length).contains(&at);
-        if within(y, self.tabs(), TAB.1) && x >= PADDING {
-            let tab = ((x - PADDING) / (TAB.0 + 6.0)) as usize;
-            return (tab < SCOPES.len()).then_some(Spot::Tab(tab));
+        if let Some(tab) = self.tabs().position(|place| place.has(x, y)) {
+            return Some(Spot::Tab(tab));
         }
-        let (left, top) = self.open_button();
-        if within(x, left, BUTTON.0) && within(y, top, BUTTON.1) && self.preview.is_some() {
+        let button = self.preview.as_ref().map(|p| self.arrange(p).2);
+        if button.is_some_and(|place| place.has(x, y)) {
             return Some(Spot::Open);
         }
         let list = self.list();
         if self.is_empty() {
             let at = ((y - list - ROW) / ROW).floor();
-            let inside = within(x, PADDING, self.size.0 - 2.0 * PADDING);
+            let inside = (PADDING..self.size.0 - PADDING).contains(&x);
             let found = inside && at >= 0.0 && (at as usize) < self.shown_examples();
             return found.then_some(Spot::Example(at as usize));
         }
-        if within(x, PADDING, self.split() - PADDING) && within(y, list, self.rows() as f32 * ROW) {
+        let rows = Place::new(8.0, list, self.split() - 16.0, self.rows() as f32 * ROW);
+        if rows.has(x, y) {
             let row = self.first + ((y - list) / ROW) as usize;
             return (row < self.count(self.scope)).then_some(Spot::Row(row));
         }
@@ -399,10 +436,10 @@ impl Finder {
         // Files keep their number only while the search goes on.
         let place = |finder: &Self| match item {
             Item::File(at) => files::short(&finder.files[at].path),
-            Item::App(_) => "Aplikacje".to_owned(),
-            Item::Setting(_) => "Ustawienia".to_owned(),
+            Item::App(at) => format!("Aplikacje/{}", apps[at].entry.name),
+            Item::Setting(at) => format!("Ustawienia/{}", SETTINGS[at].0),
         };
-        let place = place(self);
+        let place = place(self).replace('/', "  ›  ");
         let known = self.preview.as_ref();
         if known.is_some_and(|preview| preview.item == item && preview.place == place) {
             return;
@@ -443,8 +480,9 @@ impl Finder {
     pub fn prepare(&mut self, look: &Look, backdrop: Option<&Backdrop>) {
         look.floating(&mut self.painter, self.size, RADIUS, look.sheet, backdrop);
         let (width, height) = self.size;
-        self.painter
-            .fill(1.0, height - FOOT, width - 2.0, 1.0, look.line);
+        for line in [self.list() - 9.0, height - FOOT] {
+            self.painter.fill(1.0, line, width - 2.0, 1.0, look.line);
+        }
         self.painter.keep_as_base();
     }
 
@@ -454,48 +492,41 @@ impl Finder {
         if self.own_field {
             self.draw_field(fonts, look);
         }
-        let (tabs, list, empty) = (self.tabs(), self.list(), self.is_empty());
-        for (index, (scope, label)) in SCOPES.into_iter().enumerate() {
-            let x = PADDING + index as f32 * (TAB.0 + 6.0);
+        let (list, empty) = (self.list(), self.is_empty());
+        let middle = self.head() + HEAD / 2.0;
+        for (index, place) in self.tabs().enumerate() {
+            let (scope, label, _) = SCOPES[index];
+            let Place { x, y, w, h } = place;
             let chosen = scope == self.scope;
-            let text = if empty {
-                label.to_owned()
-            } else {
-                format!("{label} {}", self.count(scope))
-            };
-            let (color, text_color) = if chosen {
-                (look.accent.into(), look.accent.foreground())
-            } else if self.hover == Some(Spot::Tab(index)) {
-                (look.highlight, TEXT)
-            } else {
-                (look.field, SOFT)
-            };
             let painter = &mut self.painter;
-            painter.rounded(x, tabs, TAB.0, TAB.1, TAB.1 / 2.0, color);
-            let (center, middle) = (x + TAB.0 / 2.0, tabs + TAB.1 / 2.0);
-            painter.centered(fonts, &text, center, middle, NORMAL, text_color);
+            if chosen {
+                painter.rounded(x, y, w, h, 6.0, look.highlight);
+            } else if self.hover == Some(Spot::Tab(index)) {
+                painter.outline(x, y, w, h, 6.0, look.line);
+            }
+            let style = if chosen { STRONG } else { NORMAL };
+            painter.centered(fonts, label, x + w / 2.0, middle, style, TEXT);
         }
         if empty {
             return self.draw_examples(fonts, look);
         }
         let count = self.count(self.scope);
         let split = self.split();
-        self.painter.fill(
-            split + 8.0,
-            list,
-            1.0,
-            height - FOOT - list - 8.0,
-            look.line,
-        );
+        let results = format!("Wyniki: {count}");
+        let x = width - PADDING - fonts.width(&results, NORMAL, self.scale);
+        self.painter
+            .text(fonts, &results, x, middle, NORMAL, look.muted);
+        let line = height - FOOT - list + 8.0;
+        self.painter.fill(split, list - 8.0, 1.0, line, look.line);
         if count == 0 {
             let text = match (self.scope, self.searching, self.wants_files()) {
                 (Scope::Files, _, false) => "Wpisz co najmniej 2 znaki",
                 (_, true, _) => "Szukam…",
                 _ => "Brak wyników",
             };
-            let center = f32::midpoint(PADDING, split);
+            let middle = list + ROW / 2.0;
             self.painter
-                .centered(fonts, text, center, list + ROW / 2.0, NORMAL, look.muted);
+                .centered(fonts, text, split / 2.0, middle, NORMAL, look.muted);
         }
         for row in self.first..count.min(self.first + self.rows()) {
             self.draw_row(fonts, look, apps, row);
@@ -506,13 +537,10 @@ impl Finder {
             let share = self.first as f32 / (count - self.rows()) as f32;
             let top = list + share * (track - length);
             self.painter
-                .rounded(split + 1.0, top, 4.0, length, 2.0, look.line);
+                .rounded(split - 6.0, top, 4.0, length, 2.0, look.line);
         }
         self.draw_preview(fonts, look);
-        let place = match &self.preview {
-            Some(preview) => preview.place.as_str(),
-            None => "",
-        };
+        let place = self.preview.as_ref().map_or("", |p| p.place.as_str());
         let middle = height - FOOT / 2.0;
         let room = width - 2.0 * PADDING - 90.0;
         self.painter
@@ -557,7 +585,7 @@ impl Finder {
                 let width = width - 2.0 * PADDING;
                 painter.rounded(PADDING, top, width, ROW, 8.0, look.highlight);
             }
-            painter.icon(*icon, PADDING + 12.0, middle - 9.0, 18.0, SOFT);
+            painter.icon(*icon, PADDING + 12.0, middle - 9.0, 18.0, TEXT);
             let (x, second) = (PADDING + 42.0, PADDING + 150.0);
             painter.text_within(fonts, text, x, middle, STRONG, TEXT, second - x - 8.0);
             let room = width - PADDING - second;
@@ -572,121 +600,90 @@ impl Finder {
 
     fn draw_row(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps, row: usize) {
         let Some(item) = self.item(row) else { return };
-        let (name, icon, detail) = match item {
-            Item::App(at) => (
-                apps.list[at].entry.name.clone(),
-                apps.list[at].icon,
-                String::new(),
-            ),
-            Item::Setting(at) => (
-                SETTINGS[at].0.to_owned(),
-                Some(SETTINGS[at].2),
-                String::new(),
-            ),
+        let (name, icon) = match item {
+            Item::App(at) => (apps.list[at].entry.name.clone(), apps.list[at].icon),
+            Item::Setting(at) => (SETTINGS[at].0.to_owned(), Some(SETTINGS[at].2)),
             Item::File(at) => {
                 let found = &self.files[at];
-                let folder = found.path.parent().map(files::short).unwrap_or_default();
                 let icon = kind(&found.path, found.folder).0;
-                (self::name(&found.path), Some(icon), folder)
+                (self::name(&found.path), Some(icon))
             }
         };
         let top = self.list() + (row - self.first) as f32 * ROW;
         let middle = top + ROW / 2.0;
-        let width = self.split() - PADDING - 4.0;
+        let (left, width) = (8.0, self.split() - 16.0);
         let painter = &mut self.painter;
+        let mut color = TEXT;
         if row == self.selected {
-            painter.rounded(PADDING, top, width, ROW, 8.0, look.highlight);
-            painter.rounded(PADDING, top + 9.0, 3.0, ROW - 18.0, 1.5, look.accent);
+            painter.rounded(left, top, width, ROW, 6.0, look.accent);
+            color = look.accent.foreground();
         } else if self.hover == Some(Spot::Row(row)) {
-            painter.outline(PADDING, top, width, ROW, 8.0, look.line);
+            painter.rounded(left, top, width, ROW, 6.0, look.highlight);
         }
-        let center = PADDING + 22.0;
+        let center = left + 20.0;
         if let Some(icon) = icon {
-            painter.icon(icon, center - 9.0, middle - 9.0, 18.0, SOFT);
+            painter.icon(icon, center - 9.0, middle - 9.0, 18.0, color);
         } else {
-            let letter = name
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
-            painter.centered(fonts, &letter, center, middle, STRONG, SOFT);
+            let letter = name.chars().next().unwrap_or('?').to_uppercase();
+            let letter = letter.to_string();
+            painter.centered(fonts, &letter, center, middle, STRONG, color);
         }
-        let (x, room) = (PADDING + 42.0, width - 50.0);
-        if detail.is_empty() {
-            painter.text_within(fonts, &name, x, middle, NORMAL, TEXT, room);
-        } else {
-            painter.text_within(fonts, &name, x, middle - 7.0, NORMAL, TEXT, room);
-            painter.text_within(fonts, &detail, x, middle + 8.0, SMALL, look.muted, room);
-        }
+        let (x, room) = (left + 40.0, width - 48.0);
+        painter.text_within(fonts, &name, x, middle, NORMAL, color, room);
     }
 
     fn draw_preview(&mut self, fonts: &mut Fonts, look: &Look) {
         let Some(preview) = &self.preview else { return };
-        let left = self.split() + 24.0;
-        let room = self.size.0 - PADDING - left;
-        let (button_x, button_y) = self.open_button();
-        let mut y = self.list() + 4.0;
+        let (top, lines, button) = self.arrange(preview);
+        let left = self.split() + 20.0;
+        let room = self.size.0 - 20.0 - left;
+        let center = left + room / 2.0;
+        let scale = self.scale;
         let painter = &mut self.painter;
+        let mut centered = |painter: &mut Painter, text: &str, middle, style, color| {
+            let x = center - fonts.width(text, style, scale).min(room) / 2.0;
+            painter.text_within(fonts, text, x, middle, style, color, room);
+        };
+        let tile = center - TILE / 2.0;
+        painter.rounded(tile, top, TILE, TILE, 12.0, look.highlight);
+        let middle = top + TILE / 2.0;
         if let Some(icon) = preview.icon {
-            painter.icon(icon, left, y, 48.0, look.accent);
+            painter.icon(icon, center - 24.0, middle - 24.0, 48.0, look.accent);
         } else {
             let letter = preview.name.chars().next().unwrap_or('?').to_uppercase();
-            let style = TextStyle::strong(36.0);
-            painter.centered(
-                fonts,
-                &letter.to_string(),
-                left + 24.0,
-                y + 24.0,
-                style,
-                look.accent,
-            );
+            let style = TextStyle::strong(40.0);
+            centered(painter, &letter.to_string(), middle, style, look.accent);
         }
-        y += 68.0;
-        painter.text_within(
-            fonts,
-            &preview.name,
-            left,
-            y,
-            TextStyle::strong(15.0),
-            TEXT,
-            room,
-        );
+        let mut y = top + TILE + 22.0;
+        centered(painter, &preview.name, y, TextStyle::strong(18.0), TEXT);
+        y += 4.0;
         for fact in &preview.facts {
             y += 20.0;
-            painter.text_within(fonts, fact, left, y, NORMAL, look.muted, room);
+            centered(painter, fact, y, NORMAL, look.muted);
         }
-        y += 14.0;
-        let lines = ((button_y - 10.0 - y - 12.0) / 15.0).max(0.0) as usize;
-        let lines = lines.min(preview.text.len());
         if lines > 0 {
-            let height = lines as f32 * 15.0 + 12.0;
-            painter.rounded(left, y, room, height, 6.0, look.field);
+            y += 18.0;
+            let height = lines as f32 * LINE + 12.0;
+            painter.rounded(left, y, room, height, 6.0, look.highlight);
             for (index, line) in preview.text[..lines].iter().enumerate() {
-                let middle = y + 13.5 + index as f32 * 15.0;
-                painter.text_within(fonts, line, left + 8.0, middle, SMALL, SOFT, room - 16.0);
+                let middle = y + 13.5 + index as f32 * LINE;
+                painter.text_within(fonts, line, left + 8.0, middle, SMALL, TEXT, room - 16.0);
             }
         }
-        let (center, middle) = (button_x + BUTTON.0 / 2.0, button_y + BUTTON.1 / 2.0);
-        painter.rounded(button_x, button_y, BUTTON.0, BUTTON.1, 8.0, look.accent);
-        painter.centered(
-            fonts,
-            "Otwórz",
-            center,
-            middle,
-            STRONG,
-            look.accent.foreground(),
-        );
+        let Place { x, y, w, h } = button;
+        painter.rounded(x, y, w, h, 8.0, look.accent);
+        let dark = look.accent.foreground();
+        painter.centered(fonts, "Otwórz", center, y + h / 2.0, STRONG, dark);
         if self.hover == Some(Spot::Open) {
-            painter.outline(button_x, button_y, BUTTON.0, BUTTON.1, 8.0, TEXT);
+            painter.outline(x, y, w, h, 8.0, TEXT);
         }
     }
 }
 
 /// Top of the list of results.
 fn list_top(own_field: bool) -> f32 {
-    let field = if own_field { FIELD + 10.0 } else { 0.0 };
-    PADDING + field + TAB.1 + 10.0
+    let field = if own_field { PADDING + FIELD } else { 0.0 };
+    field + HEAD + 8.0
 }
 
 /// Texts that find something: the first is the beginning of an application.
@@ -823,9 +820,12 @@ mod tests {
         };
         finder.add(vec![found], &apps.list);
         // The settings are found by their further words.
-        let counts = SCOPES.map(|(scope, _)| finder.count(scope));
+        let counts = SCOPES.map(|(scope, ..)| finder.count(scope));
         assert_eq!(counts, [4, 2, 1, 1]);
-        assert_eq!(finder.chosen(), Some(Chosen::Setting(Action::Personalize)));
+        assert_eq!(
+            finder.chosen(),
+            Some(Chosen::Setting(Action::Settings(Page::Look)))
+        );
         finder.key(Key::Down, &apps.list);
         let Some(Chosen::App(app)) = finder.chosen() else {
             panic!()
@@ -844,13 +844,12 @@ mod tests {
 
     #[test]
     fn a_second_click_opens() {
-        let apps = sample(&[("ka", ""), ("kb", "")]);
+        let apps = sample(&[("kza", ""), ("kzb", "")]);
         let mut finder = Finder::new(1.0, (800.0, 556.0), &apps, true).unwrap();
-        // Personalization, by its further words, and both applications.
-        typed(&mut finder, &apps, "k");
+        typed(&mut finder, &apps, "kz");
         let list = finder.list();
         let row = |n: f32| (60, (list + (n + 0.5) * ROW) as i16);
-        let (x, y) = row(2.0);
+        let (x, y) = row(1.0);
         assert_eq!(finder.click(x, y, &apps.list), Some(Action::Redraw));
         assert!(matches!(finder.chosen(), Some(Chosen::App(_))));
         assert_eq!(finder.click(x, y, &apps.list), Some(Action::OpenFound));

@@ -59,7 +59,7 @@ Opens above the dock from the four dots, 420 wide: a field that filters the appl
 
 - **Categories:** All, Internet, Office, Graphics, Multimedia, Games, Tools and System, but only those that have an application. The row scrolls with the wheel or the arrows at its ends; the left and right keys and Tab go through it. A second click on the chosen one returns to All. An application can be in several. If the text only matches in other categories, a row offers the whole list.
 
-- **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; Personalization can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
+- **Quick launch:** the left end of the bottom bar holds up to five applications, as 15 px icons in one colour; each button is 40 by 44. White is the default; the settings can switch them to the accent. A pin beside each application in the list adds or removes it. With five pinned, the other pins are dimmed and their tooltip says why.
 - **Account and power:** two buttons at the right end open a small list above them: lock, switch user, log out, and suspend, restart, power off. Everything but locking asks first, with a larger icon, the number of open windows, Cancel and the name of the action. The rest of the menu is dimmed meanwhile. Esc, a click beside it or on the same button goes back.
 - The first match is highlighted. Letters without accents also find accented ones: "siec" finds "Sieć".
 - The field is for applications only and says so ("Znajdź aplikacje"). While it holds a text, a last row, "Szukaj wszędzie", takes that text to the search.
@@ -69,13 +69,13 @@ Opens above the dock from the four dots, 420 wide: a field that filters the appl
 Opens below the search field, arranged like a file manager's search (D-033):
 
 - The field in the panel is the only one. While the search is open it has an accent border, a cursor and a cross, and its hint names the scope. The window has a field of its own only where the panel has no room for text, as in the layouts `dock` and `taskbar`.
-- At the top the scopes All, Applications, Files and Settings with the number of results.
+- At the top the scopes All, Applications, Files and Settings, and at the right the number of results in the chosen one.
 - Before the first letter there are no results but three examples to click, and at the bottom what the keys do. The window keeps its size, so nothing jumps while typing.
-- Results on the left; on the right a preview of the selected one with its kind, date and an Open button.
-- At the bottom, the path to the selected item.
+- Results on the left, the selected one in the accent colour; on the right, in the middle, its icon, name, kind, date, the first lines of a text file and an Open button.
+- At the bottom, the path to the selected item, such as Applications › Files.
 - Arrow keys select, Tab changes the scope, Enter opens. Esc, the cross or a click elsewhere closes the search and clears the field. Up and down wrap around.
 
-It is 680 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
+It is 712 wide and fits an 800 by 600 screen. Start menu, search and action center replace each other; only one is open at a time.
 
 There is no index, which would cost memory and disk activity. A thread looks at the names in the home directory while someone is searching, from two characters on, and ends with the search. It skips hidden folders, does not follow links, and stops after 200 results or 300,000 names. Whether to add an index is open.
 
@@ -109,7 +109,7 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 
 **Applications** come from `.desktop` files and get a line icon by category, or their first letter. The window manager starts them ([WINDOW-MANAGER.md](WINDOW-MANAGER.md)), never through a shell. Pins are kept in `~/.config/oneros/pins.conf`, one name per line. Names and descriptions use the system language; the shell itself speaks only Polish so far.
 
-**Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place.
+**Desktop menu:** a right click on the desktop offers New file, New folder, Open terminal and Personalization, which opens the settings at their first page, and in a nested session (`ONEROS_NESTED` is set) Quit, which ends it at once. New files go to the desktop folder of `user-dirs.dirs`, or `~/Desktop`, and never replace anything. A short notice names the place.
 
 **Desktop icons:** the desktop shows the files of that folder in columns from the top left: programs, folders, then other files. A double click opens them, files and folders through `xdg-open`. The folder is watched, so changes appear after a moment without polling; if the folder itself is missing at start, it is noticed once the shell creates something in it, or after a restart.
 
@@ -119,7 +119,20 @@ A right click opens a menu: new window, pin or unpin, and close all windows. Pin
 - Each icon is a small window of the type desktop. The server keeps its picture, so an exposed icon needs no work from the panel. Icons that do not fit on the screen are not shown.
 - Not there yet: moving icons, selecting several, renaming, deleting, and the keyboard.
 
-**Personalization** offers the accent, the size of the window frames, the style, the amount of Glass, the fit and the supplied wallpapers. A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
+**Settings** are an ordinary window with a frame (D-038), so they appear in the dock and take part in switching and snapping. They open from the start menu, the search, the menu of the desktop and the action center. The pages are at the left below a field that finds them, also by further words; typing always goes there. Back and forward go through the pages that were open.
+
+| Page | Contents |
+|---|---|
+| Appearance | Style, amount of Glass, accent, window frames |
+| Wallpaper | The supplied wallpapers, fit |
+| Windows | Snapping, what Alt+Tab shows |
+| Network, sound | State; Wi-Fi switch, volume and mute where they can be changed |
+| Keyboard | List of the shortcuts, which cannot be changed yet |
+| About | Version, system, processor, memory |
+
+Only settings that work are shown, so there are fewer pages than in the design. The window belongs to the panel's process, which has the fonts and settings loaded already; if the panel crashes, it closes. It is never Glass.
+
+A choice applies at once: the panel writes `appearance.conf`, keeping comments, and sends the client message `_ONEROS_APPEARANCE_CHANGED` to the root window. The window manager and wallpaper then read the file again; other programs may listen too. An own colour or picture still has to be entered in the file.
 
 **Log out** sends SIGTERM to the session manager, which the panel knows by `ONEROS_SESSION_PID` and only trusts if it is its own parent. Without a session, and for power in a nested one, the entry is dimmed and says why.
 
