@@ -89,6 +89,9 @@
         {
           default = pkgs.mkShell {
             packages = tools pkgs;
+            # Widget style for Qt 6 applications in `make run`. Not set as
+            # QT_PLUGIN_PATH, which would affect every program in this shell.
+            ONEROS_QT_PLUGINS = "${pkgs.kdePackages.breeze}/lib/qt-6/plugins";
             # The same fonts for everyone, whatever the host has installed.
             FONTCONFIG_FILE = pkgs.makeFontsConf {
               fontDirectories = with pkgs; [
