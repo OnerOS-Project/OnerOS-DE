@@ -11,7 +11,9 @@ use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use oneros_core::appearance::Appearance;
+use oneros_core::color::Rgb;
 use oneros_core::settings;
+use oneros_core::toolkit;
 use oneros_draw::{Fonts, Pixmap};
 use oneros_x11::{
     Area, Backdrop, Wallpaper, WallpaperAtoms, download, read32, round_corners, upload,
@@ -35,11 +37,14 @@ use crate::menu::{self, Action, Key, Menu};
 use crate::personal::{self, Personal};
 use crate::previews::{self, Hit, Preview, Previews};
 use crate::view::{Span, View, Workspaces};
+use crate::xsettings::Settings;
 
 /// `WM_CHANGE_STATE` value that asks to minimize.
 const ICONIC: u32 = 3;
 /// Says that a request comes from a panel, not from an application.
 const FROM_PAGER: u32 = 2;
+/// Pointer movement, in logical pixels, that turns a click into a drag.
+const DRAG_THRESHOLD: f32 = 6.0;
 /// How long the pointer rests on the dock before pictures of windows appear,
 /// and how long it may be away before they go.
 const HOVER: Duration = Duration::from_millis(300);
@@ -149,6 +154,22 @@ struct Popup {
     menu: Content,
 }
 
+/// A press on an item of the dock, which becomes a click or a drag.
+struct Press {
+    target: Target,
+    app: Option<usize>,
+    x: i16,
+    /// Where the item is held, from its left edge.
+    grip: f32,
+    moving: bool,
+}
+
+/// What applications were last told.
+struct Toolkits {
+    settings: Option<Settings>,
+    accent: Option<Rgb>,
+}
+
 /// Things to do later. Each happens once, so nothing runs while idle.
 #[derive(Default)]
 struct Deadlines {
@@ -200,6 +221,9 @@ struct Shell {
     dock_window: Window,
     dock_area: Area,
     popup: Option<Popup>,
+    press: Option<Press>,
+    /// For GTK applications.
+    toolkits: Option<Toolkits>,
     capture: Option<Capture>,
     pictures: HashMap<Window, Rc<Pixmap>>,
     previews: Option<(Window, Previews)>,
@@ -297,6 +321,7 @@ impl Shell {
     fn new(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Result<Self> {
         let appearance = settings::appearance("oneros-panel", settings.as_deref());
         let (conn, screen) = x11rb::connect(None)?;
+        let number = screen;
         let screen = &conn.setup().roots[screen];
         if screen.root_depth != 24 {
             return Err("only 24-bit screens are supported".into());
@@ -322,7 +347,10 @@ impl Shell {
         }
 
         let clicks = EventMask::EXPOSURE | EventMask::BUTTON_PRESS;
-        let hover = EventMask::POINTER_MOTION | EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW;
+        let hover = EventMask::POINTER_MOTION
+            | EventMask::BUTTON_RELEASE
+            | EventMask::ENTER_WINDOW
+            | EventMask::LEAVE_WINDOW;
         let panel_window = window(&conn, root, clicks, false)?;
         let dock_window = window(&conn, root, clicks | hover, false)?;
         for window in [panel_window, dock_window] {
@@ -334,6 +362,15 @@ impl Shell {
         let aux = CreateGCAux::new().graphics_exposures(0);
         conn.create_gc(gc, panel_window, &aux)?;
 
+        // Only a session makes applications look for these.
+        let toolkits = if session.is_some() {
+            Some(Toolkits {
+                settings: Settings::new(&conn, number, root)?,
+                accent: None,
+            })
+        } else {
+            None
+        };
         let capture = Capture::new(&conn, root, visual, scale)?;
         let look = Look::new(&appearance, None);
         let view = View::new(size.0, scale, look).ok_or("invalid screen size")?;
@@ -359,6 +396,8 @@ impl Shell {
             dock,
             dock_window,
             popup: None,
+            press: None,
+            toolkits,
             capture,
             pictures: HashMap::new(),
             previews: None,
@@ -374,7 +413,29 @@ impl Shell {
     // Drawing
 
     /// Take over the screen size and wallpaper, and draw everything.
+    /// Give applications the look, if it is new.
+    fn update_toolkits(&mut self) -> Result<()> {
+        let accent = self.appearance.accent();
+        let Some(toolkits) = &mut self.toolkits else {
+            return Ok(());
+        };
+        if toolkits.accent == Some(accent) {
+            return Ok(());
+        }
+        toolkits.accent = Some(accent);
+        let font = self.fonts.family();
+        if let Err(error) = toolkit::write(accent, font) {
+            eprintln!("oneros-panel: cannot write the look of applications: {error}");
+            return Ok(());
+        }
+        if let Some(settings) = &mut toolkits.settings {
+            settings.publish(&self.conn, accent, font)?;
+        }
+        Ok(())
+    }
+
     fn refresh(&mut self) -> Result<()> {
+        self.update_toolkits()?;
         self.hide_previews()?;
         // Personalization stays, to show what it changes.
         let personal = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Personal(_)));
@@ -465,6 +526,7 @@ impl Shell {
         }
         dock.hover = self.dock.hover;
         dock.menu_open = self.dock.menu_open;
+        dock.dragged = self.dock.dragged;
         let size = whole(dock.picture());
         let gap = self.pixels(dock::GAP);
         let area = Area {
@@ -552,11 +614,26 @@ impl Shell {
             }
             Event::ButtonPress(e) if e.event == self.panel_window => self.panel_click(e)?,
             Event::ButtonPress(e) if e.event == self.dock_window => {
-                let target = self.dock.target(e.event_x);
-                self.dock_click(target, e.detail, e.time)?;
+                match self.dock.target(e.event_x) {
+                    // Decided on release: it may become a drag.
+                    Some(target @ Target::Item(index)) if e.detail == 1 => {
+                        self.press = Some(Press {
+                            target,
+                            app: self.dock.items()[index].app,
+                            x: e.event_x,
+                            grip: self.dock.grip(index, e.event_x),
+                            moving: false,
+                        });
+                    }
+                    target => self.dock_click(target, e.detail, e.time)?,
+                }
             }
+            Event::ButtonRelease(e) if e.detail == 1 => self.release(e)?,
             Event::ButtonPress(e) if self.is_preview(e.event) => self.preview_click(e)?,
             Event::ButtonPress(e) => self.menu_click(e)?,
+            Event::MotionNotify(e) if e.event == self.dock_window && self.press.is_some() => {
+                self.drag_item(e.event_x)?;
+            }
             Event::MotionNotify(e) if e.event == self.dock_window => {
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
@@ -580,11 +657,18 @@ impl Shell {
                 self.point_previews(None)?;
             }
             Event::MotionNotify(e) => {
-                if let Some(popup) = &mut self.popup
-                    && popup.window == e.event
-                    && popup.menu.point(e.event_x, e.event_y, &self.apps)
-                {
-                    self.show_menu()?;
+                if let Some(popup) = &mut self.popup {
+                    // A held scroll bar follows the pointer everywhere.
+                    let scrolling =
+                        matches!(&popup.menu, Content::Start(menu) if menu.is_scrolling());
+                    let (x, y) = (
+                        e.root_x - popup.area.x as i16,
+                        e.root_y - popup.area.y as i16,
+                    );
+                    if (popup.window == e.event || scrolling) && popup.menu.point(x, y, &self.apps)
+                    {
+                        self.show_menu()?;
+                    }
                 }
             }
             Event::KeyPress(e) => {
@@ -800,6 +884,53 @@ impl Shell {
         Ok(())
     }
 
+    /// The first button was released.
+    fn release(&mut self, e: &ButtonReleaseEvent) -> Result<()> {
+        if let Some(press) = self.press.take() {
+            if !press.moving {
+                return self.dock_click(Some(press.target), e.detail, e.time);
+            }
+            self.dock.dragged = None;
+            self.apps.save_docked();
+            return self.show_dock();
+        }
+        if let Some(Popup {
+            menu: Content::Start(menu),
+            ..
+        }) = &mut self.popup
+            && menu.release()
+        {
+            self.show_menu()?;
+        }
+        Ok(())
+    }
+
+    /// Move the pressed application in the dock. The others make room at once.
+    fn drag_item(&mut self, x: i16) -> Result<()> {
+        let far = DRAG_THRESHOLD * self.scale;
+        let Some(press) = &mut self.press else {
+            return Ok(());
+        };
+        let distance = (f32::from(x) - f32::from(press.x)).abs();
+        // Programs without an entry have no place of their own.
+        let Some(app) = press.app else { return Ok(()) };
+        if !press.moving && distance < far {
+            return Ok(());
+        }
+        let grip = press.grip;
+        if !std::mem::replace(&mut press.moving, true) {
+            self.close_menu()?;
+            self.hide_previews()?;
+            self.dock.hover = None;
+        }
+        let position = self.dock.drag(app, x, grip);
+        if self.apps.move_docked(app, position) {
+            self.update_dock(true)
+        } else {
+            self.show_dock()
+        }
+    }
+
     fn dock_click(&mut self, target: Option<Target>, button: u8, time: Timestamp) -> Result<()> {
         let was_open = self.popup.is_some();
         self.close_menu()?;
@@ -982,6 +1113,7 @@ impl Shell {
 
         let events = EventMask::EXPOSURE
             | EventMask::BUTTON_PRESS
+            | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
             | EventMask::KEY_PRESS;
         // With both grabs, typing goes to the menu and a click elsewhere closes it.
@@ -1048,7 +1180,8 @@ impl Shell {
 
     fn grab(&self) -> Result<bool> {
         let (now, free) = (x11rb::CURRENT_TIME, GrabMode::ASYNC);
-        let events = EventMask::BUTTON_PRESS | EventMask::POINTER_MOTION;
+        let events =
+            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
         let none = x11rb::NONE;
         let conn = &self.conn;
         let keyboard = conn.grab_keyboard(false, self.root, now, free, free)?;

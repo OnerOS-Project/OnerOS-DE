@@ -107,6 +107,8 @@ pub struct Dock {
     items: Vec<Item>,
     pub hover: Option<Target>,
     pub menu_open: bool,
+    /// Application that is being dragged, and its left edge.
+    pub dragged: Option<(usize, f32)>,
 }
 
 impl Dock {
@@ -129,6 +131,7 @@ impl Dock {
             items,
             hover: None,
             menu_open: false,
+            dragged: None,
         })
     }
 
@@ -156,6 +159,21 @@ impl Dock {
     /// Middle of an item in device pixels.
     pub fn middle(&self, index: usize) -> i32 {
         ((self.left(index) + self.button / 2.0) * self.scale) as i32
+    }
+
+    /// Left edge of an item in logical pixels, and the pointer relative to it.
+    pub fn grip(&self, index: usize, x: i16) -> f32 {
+        f32::from(x) / self.scale - self.left(index)
+    }
+
+    /// Drag an application so that its left edge lies here. Returns the position
+    /// among the items that it is over.
+    pub fn drag(&mut self, app: usize, x: i16, grip: f32) -> usize {
+        let last = self.items.len().saturating_sub(1);
+        let left = (f32::from(x) / self.scale - grip).clamp(self.left(0), self.left(last));
+        self.dragged = Some((app, left));
+        let step = self.button + 2.0;
+        (((left - self.left(0)) / step).round() as usize).min(last)
     }
 
     /// What is at this device pixel.
@@ -200,11 +218,21 @@ impl Dock {
         }
 
         let size = if button < 44.0 { 18.0 } else { 20.0 };
-        for index in 0..self.items.len() {
-            let x = self.left(index);
+        // The dragged item comes last, above the others.
+        let held = self.dragged.and_then(|(app, left)| {
+            let held = |item: &Item| item.app == Some(app);
+            Some((self.items.iter().position(held)?, left))
+        });
+        let others = (0..self.items.len()).filter(|index| held.is_none_or(|h| h.0 != *index));
+        let order: Vec<_> = others
+            .map(|index| (index, self.left(index)))
+            .chain(held)
+            .collect();
+        for (index, x) in order {
             let item = &self.items[index];
             let active = item.active();
-            if active || self.hover == Some(Target::Item(index)) {
+            let dragged = held.is_some_and(|h| h.0 == index);
+            if active || dragged || self.hover == Some(Target::Item(index)) {
                 self.painter
                     .rounded(x, top, button, button, 8.0, look.highlight);
             }

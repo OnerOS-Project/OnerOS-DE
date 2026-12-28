@@ -259,6 +259,26 @@ impl Apps {
             Some(at) => drop(self.docked.remove(at)),
             None => self.docked.push(index),
         }
+        self.save_docked();
+    }
+
+    /// Move an application within the dock, where `position` counts the docked
+    /// ones. One that only runs is docked when it is moved between them.
+    /// Returns whether anything changed; [`Self::save_docked`] keeps it.
+    pub fn move_docked(&mut self, app: usize, position: usize) -> bool {
+        let old = self.docked.iter().position(|docked| *docked == app);
+        if old.is_none() && position >= self.docked.len() {
+            return false;
+        }
+        if let Some(old) = old {
+            self.docked.remove(old);
+        }
+        let new = position.min(self.docked.len());
+        self.docked.insert(new, app);
+        old != Some(new)
+    }
+
+    pub fn save_docked(&self) {
         self.save(DOCK, &self.docked);
     }
 
@@ -381,5 +401,18 @@ pub mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let names: Vec<_> = found.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Mine"]);
+    }
+
+    #[test]
+    fn docked_applications_can_be_moved() {
+        let mut apps = sample(&[("a", ""), ("b", ""), ("c", ""), ("d", "")]);
+        apps.docked = vec![0, 1, 2];
+        assert!(apps.move_docked(0, 2));
+        assert_eq!(apps.docked, [1, 2, 0]);
+        assert!(!apps.move_docked(0, 9), "already last");
+        // One that only runs stays at the end or gets docked.
+        assert!(!apps.move_docked(3, 3));
+        assert!(apps.move_docked(3, 1));
+        assert_eq!(apps.docked, [1, 3, 2, 0]);
     }
 }

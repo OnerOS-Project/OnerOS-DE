@@ -127,6 +127,9 @@ impl Supervisor {
             self.reap()?;
             self.handle_deadlines();
         }
+        if let Err(error) = oneros_core::toolkit::withdraw() {
+            self.log(format!("cannot remove the look of applications: {error}"));
+        }
         self.log("session ended");
         Ok(self.success)
     }
@@ -159,6 +162,8 @@ impl Supervisor {
         command
             .args(&spec.args)
             // Lets the shell ask us to log out.
+            // Lets applications find the look that the shell generates.
+            .envs(oneros_core::toolkit::environment())
             .env("ONEROS_SESSION_PID", std::process::id().to_string())
             .stdin(Stdio::null())
             .process_group(0);

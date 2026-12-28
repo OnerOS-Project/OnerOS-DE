@@ -14,6 +14,8 @@ const ROW: f32 = 44.0;
 const BAR: f32 = 56.0;
 const BUTTON: (f32, f32) = (40.0, 44.0);
 pub const RADIUS: f32 = 12.0;
+/// Width of the scroll bar, and the least length of its handle.
+const SCROLLBAR: (f32, f32) = (4.0, 28.0);
 const MAX_QUERY: usize = 100;
 const SMALL_TEXT: TextStyle = TextStyle::normal(11.0);
 
@@ -59,6 +61,7 @@ enum Spot {
     Row(usize),
     Pin(usize),
     Quick(usize),
+    Scrollbar,
     LogOut,
     Confirm,
     Cancel,
@@ -76,6 +79,8 @@ pub struct Menu {
     /// First visible position.
     first: usize,
     hover: Option<Spot>,
+    /// Where the pointer holds the handle of the scroll bar, from its top.
+    holding: Option<f32>,
     can_log_out: bool,
     confirming: bool,
 }
@@ -98,6 +103,7 @@ impl Menu {
             selected: 0,
             first: 0,
             hover: None,
+            holding: None,
             can_log_out,
             confirming: false,
         })
@@ -122,6 +128,12 @@ impl Menu {
 
     fn spot(&self, x: i16, y: i16, pins: usize) -> Option<Spot> {
         let (x, y) = (f32::from(x) / self.scale, f32::from(y) / self.scale);
+        if x >= self.width - PADDING
+            && (LIST..self.height - BAR).contains(&y)
+            && self.handle().is_some()
+        {
+            return Some(Spot::Scrollbar);
+        }
         if !(PADDING..self.width - PADDING).contains(&x) {
             return None;
         }
@@ -159,8 +171,52 @@ impl Menu {
         self.height - BAR + (BAR - BUTTON.1) / 2.0
     }
 
+    /// Top and length of the scroll bar's handle, if there is more to see.
+    fn handle(&self) -> Option<(f32, f32)> {
+        let (rows, count) = (self.rows(), self.matches.len());
+        if count <= rows {
+            return None;
+        }
+        let track = rows as f32 * ROW;
+        let length = (track * rows as f32 / count as f32).max(SCROLLBAR.1);
+        let share = self.first as f32 / (count - rows) as f32;
+        Some((LIST + share * (track - length), length))
+    }
+
+    /// Scroll so that the handle begins here. Returns whether to draw.
+    fn move_handle(&mut self, top: f32) -> bool {
+        let Some((_, length)) = self.handle() else {
+            return false;
+        };
+        let last = self.matches.len() - self.rows();
+        let share = (top - LIST) / (self.rows() as f32 * ROW - length);
+        self.show_from((share.clamp(0.0, 1.0) * last as f32).round() as usize)
+    }
+
+    fn show_from(&mut self, first: usize) -> bool {
+        if first == self.first {
+            return false;
+        }
+        self.first = first;
+        self.selected = self.selected.clamp(first, first + self.rows() - 1);
+        true
+    }
+
+    /// Whether the pointer holds the scroll bar, also outside the menu.
+    pub fn is_scrolling(&self) -> bool {
+        self.holding.is_some()
+    }
+
+    /// The button was released. Returns whether to draw.
+    pub fn release(&mut self) -> bool {
+        self.holding.take().is_some()
+    }
+
     /// The pointer moved. Returns whether to draw.
     pub fn point(&mut self, x: i16, y: i16, apps: &Apps) -> bool {
+        if let Some(held) = self.holding {
+            return self.move_handle(f32::from(y) / self.scale - held);
+        }
         let spot = self.spot(x, y, apps.pins.len());
         if spot == self.hover {
             return false;
@@ -177,6 +233,15 @@ impl Menu {
             Spot::Row(row) => Some(Action::Start(self.matches[row])),
             Spot::Pin(row) => Some(Action::TogglePin(self.matches[row])),
             Spot::Quick(quick) => Some(Action::Start(apps.pins[quick])),
+            Spot::Scrollbar => {
+                let (top, length) = self.handle()?;
+                let at = f32::from(y) / self.scale;
+                // Next to the handle, its middle jumps to the pointer.
+                let held = Some(at - top).filter(|held| (0.0..length).contains(held));
+                self.holding = Some(held.unwrap_or(length / 2.0));
+                self.move_handle(at - held.unwrap_or(length / 2.0));
+                Some(Action::Redraw)
+            }
             Spot::Confirm => Some(Action::LogOut),
             spot @ (Spot::LogOut | Spot::Cancel) => {
                 self.confirming = spot == Spot::LogOut;
@@ -193,13 +258,8 @@ impl Menu {
         } else {
             self.first.saturating_sub(3)
         };
-        if first == self.first {
-            return None;
-        }
-        self.first = first;
         self.hover = None;
-        self.selected = self.selected.clamp(first, first + self.rows() - 1);
-        Some(Action::Redraw)
+        self.show_from(first).then_some(Action::Redraw)
     }
 
     pub fn key(&mut self, key: Key, apps: &[App]) -> Option<Action> {
@@ -277,6 +337,13 @@ impl Menu {
         }
         for row in self.first..self.matches.len().min(self.first + self.rows()) {
             self.draw_row(fonts, look, apps, row);
+        }
+        if let Some((top, length)) = self.handle() {
+            let active = self.holding.is_some() || self.hover == Some(Spot::Scrollbar);
+            let color = if active { look.muted.into() } else { look.line };
+            let left = self.width - (PADDING + SCROLLBAR.0) / 2.0;
+            self.painter
+                .rounded(left, top, SCROLLBAR.0, length, SCROLLBAR.0 / 2.0, color);
         }
         self.draw_bar(fonts, look, apps);
     }
@@ -537,5 +604,32 @@ mod tests {
             assert!(menu.rows() >= 1);
             assert!(menu.picture().pixels().iter().all(|p| p.is_opaque()));
         }
+    }
+
+    #[test]
+    fn the_scroll_bar_can_be_dragged() {
+        let apps = sample(&NAMES);
+        let mut menu = menu(&apps);
+        let (top, length) = menu.handle().unwrap();
+        assert_eq!(top, LIST);
+        let x = (menu.width - 3.0) as i16;
+        let y = (top + length / 2.0) as i16;
+        assert_eq!(menu.click(x, y, &apps), Some(Action::Redraw));
+        assert!(menu.is_scrolling() && menu.first == 0);
+        // Down to the end, and beyond it.
+        assert!(menu.point(x, 2000, &apps));
+        assert_eq!(menu.first, NAMES.len() - menu.rows());
+        let (top, length) = menu.handle().unwrap();
+        assert!((top + length - (menu.height - BAR)).abs() < 0.1);
+        assert!(menu.point(-500, -500, &apps) && menu.first == 0);
+        assert!(menu.release() && !menu.is_scrolling());
+        // A click beside the handle goes there.
+        menu.click(x, (menu.height - BAR - 2.0) as i16, &apps);
+        assert_eq!(menu.first, NAMES.len() - menu.rows());
+        menu.release();
+        // Without more to see there is no scroll bar.
+        menu.key(Key::Character('b'), &apps.list);
+        assert_eq!(menu.handle(), None);
+        assert_eq!(menu.click(x, y, &apps), None);
     }
 }

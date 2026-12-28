@@ -9,13 +9,17 @@ const MAX_BYTES: u64 = 64 * 1024;
 
 /// The directory of our settings.
 pub fn directory() -> Option<PathBuf> {
+    Some(base_directory("XDG_CONFIG_HOME", ".config")?.join("oneros"))
+}
+
+/// A directory of the XDG specification: the variable, or this place at home.
+pub(crate) fn base_directory(variable: &str, default: &str) -> Option<PathBuf> {
     let set = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
-    let config = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
-    Some(config.join("oneros"))
+    set(variable).or_else(|| Some(set("HOME")?.join(default)))
 }
 
 /// The file with the look, unless the user names another.

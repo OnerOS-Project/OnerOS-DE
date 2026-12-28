@@ -16,6 +16,7 @@ mod personal;
 mod previews;
 mod view;
 mod x11;
+mod xsettings;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -87,13 +87,13 @@ How files are found is open. A permanent index costs memory and disk activity, s
 | | Works | Missing |
 |---|---|---|
 | Panel | Workspaces with click and wheel, clock; the search field opens the start menu | Network, volume and battery are only drawn; search, action center |
-| Dock | Start and switch to applications, minimize, windows without an own entry, pinning, pictures of windows | Tooltips, changing the order by dragging, keyboard use, show desktop |
-| Start menu | Typing, arrow keys, wheel, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
+| Dock | Start and switch to applications, minimize, windows without an own entry, pinning, changing the order by dragging, pictures of windows | Tooltips, keyboard use, show desktop |
+| Start menu | Typing, arrow keys, wheel, scroll bar, quick launch with up to five pins, log out with a question | Lock and power off, pinning by keyboard, accent-coloured quick launch |
 | All | Opaque and Glass, accent, scale, change of resolution | Other layouts, more than one monitor, Wayland |
 
 **Dock:** a click starts the application, switches to its window, or goes on to its next window; a click on the active window, if it is the only one, minimizes it. The middle button always opens a new window.
 
-A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
+A right click opens a menu: new window, pin or unpin, and close all windows. Pinned applications are kept in `~/.config/oneros/dock.conf`, one name per line, in the order of the dock. Dragging an icon changes the order; a running program that is dragged between pinned ones gets pinned. Without this file the dock shows the first installed file manager, browser, mail program and text editor, and `xterm`. Programs without a `.desktop` file cannot be pinned.
 
 **Pictures of windows:** resting the pointer on a running application for 0.3 s shows a small picture of each window. A click switches to the window; the cross or the middle button closes it. Without a compositing manager covered windows cannot be read, so the panel takes a picture of the active window shortly after it comes to the front and when the pointer reaches the dock. A window in the background therefore shows how it last looked in front, and one that never was there shows only its icon. Each picture takes at most 100 kB at scale 1 and is dropped with its window.
 
