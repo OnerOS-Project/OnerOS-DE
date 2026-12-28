@@ -40,6 +40,7 @@ use crate::finder::{self, Chosen, Finder};
 use crate::leave::Abilities;
 use crate::look::Look;
 use crate::menu::{self, Action, Key, Menu};
+use crate::offer::{self, Offer};
 use crate::overview::Overview;
 use crate::preferences::{Page, Preferences};
 use crate::previews::{self, Hit, Preview, Previews};
@@ -61,7 +62,7 @@ const DOUBLE_CLICK_MS: u32 = 400;
 /// How long the pointer rests on the dock before pictures of windows appear,
 /// and how long it may be away before they go.
 const HOVER: Duration = Duration::from_millis(300);
-/// Time for a window to draw itself after it came to the front.
+/// Time for windows to draw themselves, and for changes in a folder to end.
 const SETTLE: Duration = Duration::from_millis(400);
 
 x11rb::atom_manager! {
@@ -89,6 +90,8 @@ x11rb::atom_manager! {
         _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_LAUNCH,
         _ONEROS_OVERVIEW,
+        _ONEROS_SNAP,
+        _ONEROS_SNAP_OFFER,
         _ONEROS_SWITCHER,
     }
 }
@@ -100,6 +103,7 @@ enum Content {
     Finder(Finder),
     Quick(Quick),
     Overview(Overview),
+    Offer(Offer),
 }
 
 impl Content {
@@ -111,6 +115,7 @@ impl Content {
             Self::Finder(menu) => menu.picture(),
             Self::Quick(menu) => menu.picture(),
             Self::Overview(menu) => menu.picture(),
+            Self::Offer(menu) => menu.picture(),
         }
     }
 
@@ -121,6 +126,7 @@ impl Content {
             Self::Finder(_) => finder::RADIUS,
             Self::Quick(_) => quick::RADIUS,
             Self::Overview(_) => 0.0,
+            Self::Offer(_) => offer::RADIUS,
         }
     }
 
@@ -132,6 +138,7 @@ impl Content {
             Self::Finder(menu) => menu.prepare(look, backdrop),
             Self::Quick(menu) => menu.prepare(look, backdrop),
             Self::Overview(menu) => menu.prepare(look, backdrop),
+            Self::Offer(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -143,6 +150,7 @@ impl Content {
             Self::Finder(menu) => menu.draw(fonts, look, apps),
             Self::Quick(menu) => menu.draw(fonts, look, &chrono::Local::now()),
             Self::Overview(menu) => menu.draw(fonts, look),
+            Self::Offer(menu) => menu.draw(fonts, look),
         }
     }
 
@@ -154,6 +162,7 @@ impl Content {
             Self::Finder(menu) => menu.point(x, y),
             Self::Quick(menu) => menu.point(x, y),
             Self::Overview(menu) => menu.point(x, y),
+            Self::Offer(menu) => menu.point(x, y),
         }
     }
 
@@ -165,6 +174,7 @@ impl Content {
             Self::Finder(menu) => menu.click(x, y, &apps.list),
             Self::Quick(menu) => menu.click(x, y),
             Self::Overview(menu) => Some(menu.click(x, y)),
+            Self::Offer(menu) => Some(menu.click(x, y)),
         }
     }
 
@@ -185,6 +195,7 @@ impl Content {
             Self::Finder(menu) => menu.key(key, &apps.list),
             Self::Quick(menu) => menu.key(key),
             Self::Overview(menu) => menu.key(key),
+            Self::Offer(menu) => menu.key(key),
         }
     }
 
@@ -239,8 +250,6 @@ struct Toolkits {
 /// Things to do later. Each happens once, so nothing runs while idle.
 #[derive(Default)]
 struct Deadlines {
-    /// Take a picture of the active window.
-    capture: Option<Instant>,
     /// Show the windows of the item below the pointer.
     show: Option<Instant>,
     /// Hide them.
@@ -256,7 +265,6 @@ struct Deadlines {
 impl Deadlines {
     fn timeout(&self) -> PollTimeout {
         let next = [
-            self.capture,
             self.show,
             self.hide,
             self.screenshot,
@@ -323,6 +331,7 @@ struct Shell {
 struct Changes {
     windows: bool,
     switcher: bool,
+    offer: bool,
     wallpaper: bool,
 }
 
@@ -357,7 +366,10 @@ pub fn run(scale: f32, settings: Option<PathBuf>, session: Option<Pid>) -> Resul
         if changes.switcher {
             shell.read_switcher()?;
         }
-        if changes.windows || changes.wallpaper || changes.switcher {
+        if changes.offer {
+            shell.read_offer()?;
+        }
+        if changes.windows || changes.wallpaper || changes.switcher || changes.offer {
             // Replies read here may have brought events along with them.
             continue;
         }
@@ -733,6 +745,7 @@ impl Shell {
             Event::ConfigureNotify(e) if self.is_settings(e.window) => {
                 let size = (e.width.into(), e.height.into());
                 self.in_settings(|view| view.resize(size).then_some(Action::Redraw))?;
+                self.resized(e.window, (e.width, e.height))?;
             }
             Event::ConfigureNotify(e) if e.window == self.root => {
                 let screen = (e.width.into(), e.height.into());
@@ -741,10 +754,13 @@ impl Shell {
                     changes.wallpaper = true;
                 }
             }
+            Event::ConfigureNotify(e) => self.resized(e.window, (e.width, e.height))?,
             Event::PropertyNotify(e) => {
                 changes.wallpaper |=
                     e.window == self.root && e.atom == self.wallpaper_atoms._ONEROS_WALLPAPER;
                 changes.switcher |= e.atom == self.atoms._ONEROS_SWITCHER;
+                changes.offer |=
+                    e.atom == self.atoms._ONEROS_SNAP_OFFER && e.state == Property::NEW_VALUE;
                 changes.windows |= [
                     self.atoms._NET_ACTIVE_WINDOW,
                     self.atoms._NET_CLIENT_LIST,
@@ -807,10 +823,6 @@ impl Shell {
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
             Event::EnterNotify(e) if e.event == self.dock_window => {
-                // The last moment at which the active window is surely in front.
-                if e.mode == NotifyMode::NORMAL {
-                    self.take_picture()?;
-                }
                 self.hover_dock(self.dock.target(e.event_x))?;
             }
             Event::LeaveNotify(e) if e.event == self.dock_window => self.hover_dock(None)?,
@@ -883,9 +895,6 @@ impl Shell {
     // Pictures of windows
 
     fn on_time(&mut self) -> Result<()> {
-        if due(&mut self.deadlines.capture) {
-            self.take_picture()?;
-        }
         if due(&mut self.deadlines.screenshot) {
             self.screenshot()?;
         }
@@ -906,17 +915,28 @@ impl Shell {
         Ok(())
     }
 
-    /// Keep a picture of the active window, unless something of ours covers it.
-    fn take_picture(&mut self) -> Result<()> {
-        if self.popup.is_none()
-            && self.previews.is_none()
-            && let Some(capture) = &self.capture
-            && let Some(task) = self.tasks.iter().find(|task| task.active)
-            && let Some(picture) = capture.take(&self.conn, task.window)?
-        {
-            self.pictures.insert(task.window, Rc::new(picture));
+    /// Take new pictures of those of these windows that are shown. The others
+    /// keep the one from the moment they were hidden.
+    fn take_pictures(&mut self, tasks: &[Task]) -> Result<()> {
+        let Some(capture) = &self.capture else {
+            return Ok(());
+        };
+        for task in tasks {
+            // Under another window manager only the window in front is whole.
+            if (capture.is_kept(task.window) || task.active)
+                && let Some(picture) = capture.take(&self.conn, task.window)?
+            {
+                self.pictures.insert(task.window, Rc::new(picture));
+            }
         }
         Ok(())
+    }
+
+    fn resized(&mut self, window: Window, size: (u16, u16)) -> Result<()> {
+        match &mut self.capture {
+            Some(capture) => capture.resized(&self.conn, window, size),
+            None => Ok(()),
+        }
     }
 
     fn is_preview(&self, window: Window) -> bool {
@@ -931,8 +951,10 @@ impl Shell {
         let Some(item) = self.dock.items().get(index) else {
             return Ok(());
         };
+        let (tasks, face) = (item.tasks.clone(), item.face.clone());
+        self.take_pictures(&tasks)?;
         let mut windows = Vec::new();
-        for task in &item.tasks {
+        for task in &tasks {
             windows.push(Preview {
                 window: task.window,
                 title: self.title(task.window)?,
@@ -941,7 +963,7 @@ impl Shell {
             });
         }
         let room = self.screen.0 as f32 / self.scale;
-        let Some(mut view) = Previews::new(self.scale, room, item.face.clone(), windows) else {
+        let Some(mut view) = Previews::new(self.scale, room, face, windows) else {
             return Ok(());
         };
         let area = self.above_item(index, view.picture());
@@ -1810,6 +1832,7 @@ impl Shell {
                 self.close_menu()?;
                 self.bring(window, x11rb::CURRENT_TIME)
             }
+            Action::Fill(window) => self.fill_half(window),
             Action::CloseWindow(window) => self.ask_to_close(window, x11rb::CURRENT_TIME),
             Action::GoToWorkspace(index) => {
                 self.close_menu()?;
@@ -1881,7 +1904,8 @@ impl Shell {
         for window in read(self.root, self.atoms._NET_CLIENT_LIST)? {
             // Our own window tells us more already.
             if !self.tasks.iter().any(|task| task.window == window) && !self.is_settings(window) {
-                let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+                let events = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
+                let watch = ChangeWindowAttributesAux::new().event_mask(events);
                 self.conn
                     .change_window_attributes(window, &watch)?
                     .ignore_error();
@@ -1906,14 +1930,16 @@ impl Shell {
             current: current.unwrap_or(0),
             occupied,
         };
+        if let Some(capture) = &mut self.capture {
+            let windows: Vec<Window> = tasks.iter().map(|task| task.window).collect();
+            for (window, picture) in capture.follow(&self.conn, &windows)? {
+                self.pictures.insert(window, Rc::new(picture));
+            }
+        }
         if let Some(span) = self.view.set_workspaces(&mut self.fonts, workspaces) {
             self.show_panel(span)?;
         }
         if tasks != self.tasks {
-            let front = |tasks: &[Task]| tasks.iter().find(|t| t.active).map(|t| t.window);
-            if front(&tasks) != front(&self.tasks) {
-                self.deadlines.capture = Some(Instant::now() + SETTLE);
-            }
             self.tasks = tasks;
             self.update_dock(false)?;
             self.update_previews()?;

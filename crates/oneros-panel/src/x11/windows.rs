@@ -7,6 +7,7 @@ use x11rb::protocol::xproto::*;
 
 use super::{Content, FROM_PAGER, Popup, Shell, whole};
 use crate::dock;
+use crate::offer::Offer;
 use crate::overview::Overview;
 use crate::switcher::{self, Switcher};
 use crate::windows::Shown;
@@ -16,7 +17,10 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_millis(120);
 
 impl Shell {
     /// What is known about these windows. Those that are gone are left out.
-    fn shown(&self, windows: &[Window]) -> Result<Vec<Shown>> {
+    fn shown(&mut self, windows: &[Window]) -> Result<Vec<Shown>> {
+        let wanted = |task: &&dock::Task| windows.contains(&task.window);
+        let tasks: Vec<_> = self.tasks.iter().filter(wanted).cloned().collect();
+        self.take_pictures(&tasks)?;
         let items = dock::items(&self.apps.list, &[], &self.tasks);
         let mut shown = Vec::new();
         for window in windows {
@@ -138,7 +142,7 @@ impl Shell {
     }
 
     /// All windows, the one used last first.
-    fn all_shown(&self) -> Result<Vec<Shown>> {
+    fn all_shown(&mut self) -> Result<Vec<Shown>> {
         let order = self.atoms._NET_CLIENT_LIST_STACKING;
         let mut windows = read32(&self.conn, self.root, order)?;
         windows.reverse();
@@ -146,11 +150,7 @@ impl Shell {
     }
 
     pub(super) fn open_overview(&mut self) -> Result<()> {
-        // The last chance for a new picture: the overview covers everything.
-        if self.popup.is_none() {
-            self.hide_previews()?;
-            self.take_picture()?;
-        }
+        self.hide_previews()?;
         self.close_menu()?;
         let top = self.view.size().1;
         let area = Area {
@@ -170,6 +170,45 @@ impl Shell {
             Some(view) => self.open_popup(Content::Overview(view), area),
             None => Ok(()),
         }
+    }
+
+    /// The window manager offers a half of the screen.
+    pub(super) fn read_offer(&mut self) -> Result<()> {
+        let property = self.atoms._ONEROS_SNAP_OFFER;
+        let values = read32(&self.conn, self.root, property)?;
+        self.conn.delete_property(self.root, property)?;
+        let [zone, x, y, width, height, windows @ ..] = &values[..] else {
+            return Ok(());
+        };
+        let area = Area {
+            x: x.cast_signed(),
+            y: y.cast_signed(),
+            width: (*width).min(self.screen.0),
+            height: (*height).min(self.screen.1),
+        };
+        let windows = self.shown(windows)?;
+        let size = (area.width, area.height);
+        self.close_menu()?;
+        match Offer::new(self.scale, size, *zone, windows) {
+            Some(view) => self.open_popup(Content::Offer(view), area),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn fill_half(&mut self, window: Window) -> Result<()> {
+        let Some(Popup {
+            area,
+            menu: Content::Offer(offer),
+            ..
+        }) = &self.popup
+        else {
+            return Ok(());
+        };
+        // The point tells which monitor is meant.
+        let place = [offer.zone, area.x.cast_unsigned(), area.y.cast_unsigned()];
+        self.close_menu()?;
+        let data = [place[0], place[1], place[2], 0, 0];
+        self.ask(window, self.atoms._ONEROS_SNAP, data)
     }
 
     /// Windows came or went while the overview is open.

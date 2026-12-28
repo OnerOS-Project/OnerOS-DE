@@ -1,19 +1,18 @@
 //! All windows of a workspace side by side, with the workspaces above them.
 
 use oneros_core::color::Rgb;
-use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, TextStyle};
+use oneros_draw::{Fonts, Icon, Ink, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::look::{Look, SOFT, TEXT};
 use crate::menu::{Action, Key};
-use crate::windows::{self, SHAPE, Shown};
+use crate::windows::{self, CAPTION, SHAPE, Shown};
 
-const VEIL: Ink = Ink {
+pub const VEIL: Ink = Ink {
     color: Rgb::new(0x0c, 0x0e, 0x12),
     alpha: 0.72,
 };
 const LARGEST: f32 = 290.0;
-const CAPTION: f32 = 32.0;
 const CLOSE: f32 = 28.0;
 const LABEL: f32 = 24.0;
 
@@ -39,7 +38,7 @@ pub struct Overview {
 }
 
 /// Columns, and width of a tile, for so many windows in this space.
-fn grid(count: usize, (width, height): (f32, f32), gap: f32) -> (usize, f32) {
+pub fn grid(count: usize, (width, height): (f32, f32), gap: f32) -> (usize, f32) {
     let tile = |columns: usize| {
         let rows = count.div_ceil(columns) as f32;
         let across = (width + gap) / columns as f32 - gap;
@@ -234,23 +233,7 @@ impl Overview {
         let here = self.windows.iter().filter(|w| w.workspace == self.look);
         for ((at, shown), (x, y, w)) in here.enumerate().zip(tiles) {
             let chosen = at == self.selected;
-            let h = w * SHAPE;
-            windows::draw_picture(painter, fonts, look, shown, (x, y), w);
-            let line = if chosen {
-                look.accent.into()
-            } else {
-                look.line
-            };
-            painter.outline(x, y, w, h, 6.0, line);
-            painter.outline(x - 1.0, y - 1.0, w + 2.0, h + 2.0, 7.0, line);
-            let middle = y + h + 18.0;
-            let used = fonts.width(&shown.title, NORMAL, self.scale).min(w - 28.0);
-            let left = x + (w - used - 24.0) / 2.0;
-            let icon = (left + 8.0, middle);
-            shown.face.draw(painter, fonts, icon, 16.0, look.accent);
-            let color = if chosen { TEXT } else { SOFT };
-            let (from, title) = (left + 24.0, &shown.title);
-            painter.text_within(fonts, title, from, middle, NORMAL, color, w - 28.0);
+            windows::draw_tile(painter, fonts, look, shown, (x, y, w), chosen);
             if chosen {
                 let (left, top) = (x + w - CLOSE - 6.0, y + 6.0);
                 let hovered = self.hover == Some(Spot::Close(at));

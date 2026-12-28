@@ -15,5 +15,5 @@ oneros-core.workspace = true
 oneros-draw.workspace = true
 oneros-x11.workspace = true
 resvg = { version = "0.51", default-features = false }
-x11rb = { workspace = true, features = ["render"] }
+x11rb = { workspace = true, features = ["composite", "render"] }
 xkeysym = "0.2"

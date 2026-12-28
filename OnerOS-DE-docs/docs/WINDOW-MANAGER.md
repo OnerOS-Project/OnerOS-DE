@@ -55,7 +55,13 @@ A window can fill a half or a quarter of its monitor, 8 pixels away from the edg
 | Lower left | | lower right | left half | minimized |
 | Maximized | left half | right half | free | free |
 
-The right side mirrors the left. Dragging a window to the left or right edge of the monitor chooses the half there, or a quarter near the corners, and dragging it to the top maximizes. A line in the accent colour shows the place before the button is released. It is not a filled area, because that needs a compositing manager (D-016).
+The right side mirrors the left. Dragging a window to the left or right edge of the monitor chooses the half there, or a quarter near the corners, and dragging it to the top maximizes. A translucent area in the accent colour shows the place before the button is released. X11 has no translucent windows without a compositing manager, so `oneros-wm` puts a picture of the windows and wallpaper there together, with RENDER on the server. It is made once for each place: what changes behind it meanwhile does not show.
+
+Once a window fills a half and the other one is free, the panel shows there which windows could fill it. After an arrow key it waits until Super is up, so that another arrow still works. For this the root window gets the property `_ONEROS_SNAP_OFFER` (32-bit numbers): the half (1 left, 2 right), its x, y, width and height, then the windows. The reader deletes it. The answer is the client message `_ONEROS_SNAP` for the chosen window with the part of the screen, as in `_ONEROS_FLOATING`, and a point on the monitor.
+
+## Pictures of windows
+
+`oneros-wm` lets the server keep the whole content of each frame (Composite, automatic redirection), except of fullscreen windows. The server still shows the windows itself, so this is no compositing manager. Others can then read windows that are covered (D-040). It costs memory in the server: four bytes for each pixel of every window that is shown.
 
 `snapping = off` in `appearance.conf` turns both off. Super+Up and Super+Down then maximize and minimize. Windows of a fixed size do not snap. After a crash the next window manager finds snapped windows in the fifth number of `_ONEROS_FLOATING`.
 
@@ -114,7 +120,7 @@ Measured on x86_64 under Xvfb, release build with one terminal: 3.9 MB (PSS) and
 ## Known gaps
 
 - Frames do not follow the scale of the shell.
-- No tiling, and no window is suggested for the other half after snapping. Shortcuts cannot be changed.
+- No tiling. A window is offered for a free half, not for quarters. Shortcuts cannot be changed.
 - Any new window takes the focus, even while the user is typing.
 - When the whole machine is overloaded, a very fast drag can stop short. Seen in 0.3 % of runs with 27 test sessions at once; the cause is unknown.
 - An application that hangs cannot be closed by force.

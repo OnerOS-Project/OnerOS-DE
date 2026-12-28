@@ -1,14 +1,20 @@
 //! Small pictures of windows.
 //!
-//! Without a compositing manager the server only knows the visible content of a
-//! window. Pictures are therefore taken of the active window, which is on top,
-//! and kept. The server scales them down, so that little data is transferred.
+//! Our window manager lets the server keep the whole content of every window, so
+//! a picture can be taken of windows that others cover. The server scales it, so
+//! that little data is transferred. Hidden windows have no content; the last one
+//! is therefore held by a name until a picture was taken of it.
+
+use std::collections::HashMap;
 
 use oneros_draw::Pixmap;
 use oneros_x11::{Area, Result, download};
 use x11rb::connection::{Connection as _, RequestConnection as _};
+use x11rb::protocol::composite::{self, ConnectionExt as _};
 use x11rb::protocol::render::{self, ConnectionExt as _, *};
-use x11rb::protocol::xproto::{ConnectionExt as _, SubwindowMode, Visualid, Window};
+use x11rb::protocol::xproto::{
+    ConnectionExt as _, Drawable, MapState, SubwindowMode, Visualid, Window,
+};
 use x11rb::rust_connection::RustConnection;
 
 /// Largest size of a picture in logical pixels, for the overview.
@@ -19,6 +25,17 @@ pub struct Capture {
     target: Pictformat,
     root: Window,
     limit: (f32, f32),
+    composite: bool,
+    kept: HashMap<Window, Kept>,
+}
+
+/// The content of the frame around a window.
+struct Kept {
+    pixmap: u32,
+    format: Pictformat,
+    /// Where the window is in it.
+    at: (i16, i16),
+    size: (u16, u16),
 }
 
 /// Size of a window of `size` scaled down into `limit`.
@@ -52,12 +69,129 @@ impl Capture {
             .map(|visual| (visual.visual, visual.format))
             .collect();
         let target = formats.iter().find(|(v, _)| *v == visual).map(|f| f.1);
+        let composite = conn
+            .extension_information(composite::X11_EXTENSION_NAME)?
+            .is_some()
+            && conn.composite_query_version(0, 4)?.reply().is_ok();
         Ok(target.map(|target| Self {
             formats,
             target,
             root,
             limit: (SIZE.0 * scale, SIZE.1 * scale),
+            composite,
+            kept: HashMap::new(),
         }))
+    }
+
+    fn format(&self, visual: Visualid) -> Option<Pictformat> {
+        self.formats.iter().find(|f| f.0 == visual).map(|f| f.1)
+    }
+
+    /// Hold on to the content of a window that is shown now. If that fails,
+    /// because it was hidden meanwhile, what was held before stays.
+    fn keep(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+        if !self.composite {
+            return Ok(());
+        }
+        let mut frame = window;
+        loop {
+            match conn.query_tree(frame)?.reply() {
+                Ok(tree) if tree.parent == self.root => break,
+                Ok(tree) if tree.parent != x11rb::NONE => frame = tree.parent,
+                _ => return Ok(()),
+            }
+        }
+        let (inside, attributes) = (
+            conn.get_geometry(window)?,
+            conn.get_window_attributes(frame)?,
+        );
+        let (Ok(inside), Ok(attributes)) = (inside.reply(), attributes.reply()) else {
+            return Ok(());
+        };
+        let Some(format) = self.format(attributes.visual) else {
+            return Ok(());
+        };
+        let pixmap = conn.generate_id()?;
+        // Fails for windows whose content the server does not keep.
+        if conn
+            .composite_name_window_pixmap(frame, pixmap)?
+            .check()
+            .is_ok()
+        {
+            let kept = Kept {
+                pixmap,
+                format,
+                at: if frame == window {
+                    (0, 0)
+                } else {
+                    (inside.x, inside.y)
+                },
+                size: (inside.width, inside.height),
+            };
+            if let Some(old) = self.kept.insert(window, kept) {
+                conn.free_pixmap(old.pixmap)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, conn: &RustConnection, window: Window) -> Result<()> {
+        if let Some(kept) = self.kept.remove(&window) {
+            conn.free_pixmap(kept.pixmap)?;
+        }
+        Ok(())
+    }
+
+    /// The window has this size now, so its content is kept elsewhere.
+    pub fn resized(
+        &mut self,
+        conn: &RustConnection,
+        window: Window,
+        size: (u16, u16),
+    ) -> Result<()> {
+        match self.kept.get(&window) {
+            Some(kept) if kept.size != size => self.keep(conn, window),
+            _ => Ok(()),
+        }
+    }
+
+    /// Look which of these windows are shown. Returns pictures of those that
+    /// have just been hidden.
+    pub fn follow(
+        &mut self,
+        conn: &RustConnection,
+        windows: &[Window],
+    ) -> Result<Vec<(Window, Pixmap)>> {
+        let gone: Vec<Window> = self.kept.keys().copied().collect();
+        for window in gone.into_iter().filter(|w| !windows.contains(w)) {
+            self.release(conn, window)?;
+        }
+        let mut requests = Vec::new();
+        for window in windows {
+            requests.push((*window, conn.get_window_attributes(*window)?));
+        }
+        let mut pictures = Vec::new();
+        for (window, request) in requests {
+            let shown = request
+                .reply()
+                .is_ok_and(|reply| reply.map_state == MapState::VIEWABLE);
+            match self.kept.get(&window) {
+                None if shown => self.keep(conn, window)?,
+                Some(kept) if !shown => {
+                    let picture =
+                        self.shrink(conn, kept.pixmap, kept.format, kept.at, kept.size)?;
+                    pictures.extend(picture.map(|picture| (window, picture)));
+                    self.release(conn, window)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(pictures)
+    }
+
+    /// Whether [`Self::take`] gets the whole window, even if others cover it.
+    pub fn is_kept(&self, window: Window) -> bool {
+        self.kept.contains_key(&window)
     }
 
     /// `None` if the window is gone or not shown.
@@ -69,25 +203,40 @@ impl Capture {
         let (Ok(attributes), Ok(geometry)) = (attributes.reply(), geometry.reply()) else {
             return Ok(None);
         };
-        let format = self.formats.iter().find(|f| f.0 == attributes.visual);
-        let viewable = attributes.map_state == x11rb::protocol::xproto::MapState::VIEWABLE;
-        let (Some((_, format)), true) = (format, viewable) else {
-            return Ok(None);
-        };
+        match self.format(attributes.visual) {
+            Some(format) if attributes.map_state == MapState::VIEWABLE => {
+                let size = (geometry.width, geometry.height);
+                self.shrink(conn, window, format, (0, 0), size)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// A small picture of a part of something on the server.
+    fn shrink(
+        &self,
+        conn: &RustConnection,
+        from: Drawable,
+        format: Pictformat,
+        at: (i16, i16),
+        size: (u16, u16),
+    ) -> Result<Option<Pixmap>> {
         // Twice the size, halved below: smoother than one large step.
-        let (width, height) = scaled((geometry.width, geometry.height), self.limit);
+        let (width, height) = scaled(size, self.limit);
         let (across, down) = (
-            (width * 2).min(geometry.width.into()),
-            (height * 2).min(geometry.height.into()),
+            (width * 2).min(size.0.into()),
+            (height * 2).min(size.1.into()),
         );
 
         let source = conn.generate_id()?;
         let aux = CreatePictureAux::new().subwindowmode(SubwindowMode::INCLUDE_INFERIORS);
-        conn.render_create_picture(source, window, *format, &aux)?;
+        conn.render_create_picture(source, from, format, &aux)?;
         let ratio = |from: u16, to: u32| (f64::from(from) / f64::from(to) * 65536.0) as i32;
         let transform = Transform {
-            matrix11: ratio(geometry.width, across),
-            matrix22: ratio(geometry.height, down),
+            matrix11: ratio(size.0, across),
+            matrix22: ratio(size.1, down),
+            matrix13: i32::from(at.0) << 16,
+            matrix23: i32::from(at.1) << 16,
             matrix33: 65536,
             ..Transform::default()
         };

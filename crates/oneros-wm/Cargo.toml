@@ -16,7 +16,7 @@ nix = { workspace = true, features = ["poll"] }
 
 [dependencies.x11rb]
 workspace = true
-features = ["composite", "damage", "randr", "shape"]
+features = ["composite", "damage", "randr", "render", "shape"]
 
 [dev-dependencies.x11rb]
 workspace = true

@@ -17,6 +17,7 @@ mod finder;
 mod leave;
 mod look;
 mod menu;
+mod offer;
 mod overview;
 mod pictures;
 mod preferences;

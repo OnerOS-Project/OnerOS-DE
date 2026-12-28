@@ -45,6 +45,7 @@ This file records currently agreed project direction. Update it when a decision 
 | D-037 | Exchange rates | From the National Bank of Poland (NBP), for now. Not implemented |
 | D-038 | Settings | One window of our own with pages, inside the panel's process; it replaces Personalization |
 | D-039 | Start menu | Categories in one row that scrolls; account and power behind two buttons, with a question |
+| D-040 | Content of windows | The server keeps it for all windows but fullscreen ones; no compositing manager |
 
 ### D-015: Default accent color (2026-12-27)
 
@@ -202,7 +203,7 @@ This file records currently agreed project direction. Update it when a decision 
 
 **Context:** Two windows side by side are common, also for those who do not want tiling.
 **Decision:** Super with the arrow keys, or dragging a window to an edge of the screen, puts it on a half or a quarter. This can be turned off in the settings.
-**Consequences:** Super+Up and Super+Down keep maximizing and minimizing. Floating windows stay the default. The place is shown as a line, because a translucent area needs a compositing manager.
+**Consequences:** Super+Up and Super+Down keep maximizing and minimizing. Floating windows stay the default. The place is shown as a translucent area (D-040), and a window is offered for a free half.
 
 ### D-037: Exchange rates (2026-12-28)
 
@@ -221,6 +222,12 @@ This file records currently agreed project direction. Update it when a decision 
 **Context:** With many applications the list alone is long, and log out, lock and power need more than one button.
 **Decision:** One row of categories below the field, which scrolls. Two buttons open lists for account and power. Everything that ends programs or suspends asks first.
 **Consequences:** The action center no longer has these buttons. Lock and switch user stay dimmed until the lock screen exists (D-031).
+
+### D-040: The server keeps the content of windows (2026-12-28)
+
+**Context:** Pictures of covered windows were old or missing, and a dragged window had only an outline to show its place.
+**Decision:** `oneros-wm` redirects frames with Composite in automatic mode. The server keeps their content and shows it itself, so D-016 stands.
+**Consequences:** Pictures are current without polling. The server needs memory for every shown window, about 4 MB for one that fills 1280 by 800. Fullscreen windows are left out, so that games and films draw directly. The effect on speed with hardware acceleration has not been measured.
 
 ## Proposals requiring validation
 

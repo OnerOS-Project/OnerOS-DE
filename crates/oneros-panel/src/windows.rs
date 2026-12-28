@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use oneros_draw::{Fonts, Painter, Pixmap};
+use oneros_draw::{Fonts, NORMAL, Painter, Pixmap};
 
 use crate::face::Face;
-use crate::look::{Look, SOFT};
+use crate::look::{Look, SOFT, TEXT};
 
 /// Proportions of the space for a picture: height for each width.
 pub const SHAPE: f32 = 0.625;
@@ -21,7 +21,7 @@ pub struct Shown {
     pub count: usize,
     /// Left, top, width and height as shares of the screen.
     pub place: [f32; 4],
-    /// Missing if the window was never seen in front.
+    /// Missing if the window was never shown.
     pub picture: Option<Rc<Pixmap>>,
 }
 
@@ -62,6 +62,39 @@ pub fn draw_picture(
         let center = (x + width / 2.0, y + height / 2.0);
         shown.face.draw(painter, fonts, center, size, SOFT);
     }
+}
+
+/// Space below a picture for the title.
+pub const CAPTION: f32 = 32.0;
+
+/// Draw a window to choose from: its picture, and its icon and title below.
+pub fn draw_tile(
+    painter: &mut Painter,
+    fonts: &mut Fonts,
+    look: &Look,
+    shown: &Shown,
+    (x, y, w): (f32, f32, f32),
+    chosen: bool,
+) {
+    let h = w * SHAPE;
+    draw_picture(painter, fonts, look, shown, (x, y), w);
+    let line = if chosen {
+        look.accent.into()
+    } else {
+        look.line
+    };
+    painter.outline(x, y, w, h, 6.0, line);
+    painter.outline(x - 1.0, y - 1.0, w + 2.0, h + 2.0, 7.0, line);
+    let middle = y + h + 18.0;
+    let used = fonts
+        .width(&shown.title, NORMAL, painter.scale())
+        .min(w - 28.0);
+    let left = x + (w - used - 24.0) / 2.0;
+    let icon = (left + 8.0, middle);
+    shown.face.draw(painter, fonts, icon, 16.0, look.accent);
+    let color = if chosen { TEXT } else { SOFT };
+    let (from, title) = (left + 24.0, &shown.title);
+    painter.text_within(fonts, title, from, middle, NORMAL, color, w - 28.0);
 }
 
 #[cfg(test)]

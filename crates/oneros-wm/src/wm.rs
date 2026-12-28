@@ -25,9 +25,9 @@ use crate::cutout::Cutouts;
 use crate::frame::{self, Around, Decoration, Look, Painter, Part};
 use crate::keys::{Action, Keys, Step};
 use crate::launch::Launcher;
-use crate::outline::Outline;
 use crate::popups::{self, Popups};
 use crate::props::{Atoms, Props};
+use crate::scene::Scene;
 
 const WORKSPACES: usize = 4;
 const DOUBLE_CLICK_MS: u32 = 400;
@@ -77,6 +77,8 @@ struct Client {
     expected_unmaps: u32,
     /// The application asked for a geometry and must be told the outcome.
     answer: bool,
+    /// Whether the server keeps the whole content, for pictures of it.
+    kept: bool,
     /// Colours at the corners, as last seen.
     around: Around,
 }
@@ -141,8 +143,11 @@ pub struct Wm {
     switching: Option<Switch>,
     switch_everywhere: bool,
     snapping: bool,
+    /// A window that was just snapped with the keyboard. Once the key is up, the
+    /// other half is offered.
+    offering: Option<Window>,
     /// Shows where a dragged window would go.
-    outline: Outline,
+    scene: Scene,
 
     focused: Option<Window>,
     stacking: Vec<Window>,
@@ -232,7 +237,8 @@ impl Wm {
         keys.grab(&conn, root)?;
         let cutouts = Cutouts::new(&conn, screen)?;
         let mut wm = Self {
-            outline: Outline::new(&conn, root)?,
+            scene: Scene::new(&conn, &conn.setup().roots[screen])?,
+            offering: None,
             switch_everywhere: look.switch_everywhere,
             snapping: look.snapping,
             conn,
@@ -511,8 +517,7 @@ impl Wm {
             // Counted from one; zero means none.
             snapped: restored
                 .get(4)
-                .and_then(|zone| Zone::ALL.get((*zone as usize).checked_sub(1)?))
-                .copied(),
+                .and_then(|number| Zone::ALL.into_iter().find(|z| z.number() == *number)),
             application: props.application(window)?,
             ..desktop::Window::new(
                 window,
@@ -628,6 +633,7 @@ impl Wm {
             written: Written::new(),
             expected_unmaps: 0,
             answer: true,
+            kept: false,
             around: Around::default(),
         });
         self.desktop.add(model);
@@ -718,6 +724,9 @@ impl Wm {
             window,
             &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
+        if background {
+            self.scene.keep(&self.conn, window, true)?;
+        }
         let struts = self.props().struts(window)?;
         self.fixtures.push(Fixture {
             window,
@@ -876,6 +885,8 @@ impl Wm {
                 let held = |kind| self.keys.holds(kind, e.detail);
                 if self.switching.is_some_and(held) {
                     self.end_switching(true)?;
+                } else if self.offering.is_some() && held(Switch::Windows) {
+                    self.finish_offering()?;
                 }
             }
             Event::MappingNotify(e) if e.request != Mapping::POINTER => {
@@ -1063,6 +1074,14 @@ impl Wm {
                 self.end_switching(false)?;
             }
             self.desktop.activate(window);
+        } else if kind == self.atoms._ONEROS_SNAP {
+            let zone = Zone::ALL.into_iter().find(|zone| zone.number() == data[0]);
+            let floating = self.desktop.window(window).map(|w| w.floating);
+            if let (Some(zone), Some(floating)) = (zone, floating) {
+                let at = (data[1].cast_signed(), data[2].cast_signed());
+                self.fill(window, Place::Zone(zone), floating, at);
+                self.desktop.activate(window);
+            }
         } else if kind == self.atoms._NET_CLOSE_WINDOW {
             self.close(window)?;
         } else if kind == self.atoms._NET_WM_DESKTOP {
@@ -1169,7 +1188,7 @@ impl Wm {
         let fullscreen = model.fullscreen;
         match action {
             Action::Close => self.close(window)?,
-            Action::Snap(direction) => self.snap(window, direction),
+            Action::Snap(direction) => self.snap(window, direction)?,
             Action::ToggleFullscreen => self.set_fullscreen(window, !fullscreen),
             Action::SendToWorkspace(index) => self.desktop.send_to_workspace(window, index),
             Action::Switch { .. } | Action::Overview | Action::Workspace(_) => {}
@@ -1178,9 +1197,9 @@ impl Wm {
     }
 
     /// Move a window with an arrow key.
-    fn snap(&mut self, window: Window, direction: Direction) {
+    fn snap(&mut self, window: Window, direction: Direction) -> Result<()> {
         let Some(model) = self.desktop.window(window) else {
-            return;
+            return Ok(());
         };
         let (maximized, fullscreen) = (model.maximized, model.fullscreen);
         let resizable = self.client(window).is_some_and(|c| c.limits.resizable());
@@ -1195,6 +1214,59 @@ impl Wm {
             Direction::Up => self.set_maximized(window, !maximized),
             Direction::Left | Direction::Right => {}
         }
+        if self.desktop.free_half(window).is_none() {
+            self.offering = None;
+            self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
+        } else if self.offering.replace(window).is_none() && !self.hold(Switch::Windows)? {
+            self.finish_offering()?;
+        }
+        Ok(())
+    }
+
+    /// The key is up, so the choice does not get in the way of another arrow.
+    fn finish_offering(&mut self) -> Result<()> {
+        self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
+        match self.offering.take() {
+            Some(window) => self.offer_half(window),
+            None => Ok(()),
+        }
+    }
+
+    /// Ask the panel to show what could fill the other half of the screen.
+    fn offer_half(&mut self, window: Window) -> Result<()> {
+        let Some((zone, area)) = self.desktop.free_half(window) else {
+            return Ok(());
+        };
+        let resizable = |id: &Window| {
+            let client = self.clients.iter().find(|c| c.window == *id);
+            client.is_some_and(|c| c.limits.resizable())
+        };
+        let mut windows = self.desktop.could_fill(window);
+        windows.retain(resizable);
+        if windows.is_empty() {
+            return Ok(());
+        }
+        let place = [area.x, area.y, area.width, area.height].map(i32::cast_unsigned);
+        let mut values = vec![zone.number()];
+        values.extend(place);
+        values.extend(windows);
+        // The panel deletes it, so that the same offer can be made again.
+        let (offer, kind) = (self.atoms._ONEROS_SNAP_OFFER, AtomEnum::CARDINAL);
+        self.props().write32(self.root, offer, kind, &values)
+    }
+
+    /// Put a window into a part of the monitor that holds this point.
+    fn fill(&mut self, window: Window, place: Place, floating: Rect, at: (i32, i32)) {
+        let monitor = self.desktop.monitor(Rect::new(at.0, at.1, 1, 1));
+        // From there it returns to where it was, unless that is another monitor.
+        let floating = if self.desktop.monitor(floating) == monitor {
+            floating
+        } else {
+            let work = monitor.work;
+            Rect::new(work.x, work.y, floating.width, floating.height).fit_into(work)
+        };
+        self.desktop.set_floating(window, sane(floating));
+        self.desktop.move_to(window, place);
     }
 
     /// Ask the panel to show all windows. It needs the keyboard, which belongs
@@ -1215,6 +1287,14 @@ impl Wm {
             return Ok(());
         }
         self.switching = Some(kind);
+        if !self.hold(kind)? {
+            self.end_switching(true)?;
+        }
+        Ok(())
+    }
+
+    /// Take the keyboard while the key for this is held. Returns whether it is.
+    fn hold(&mut self, kind: Switch) -> Result<bool> {
         // Not the time of the key press: a second quick Tab grabs the keyboard
         // for its shortcut later than that, and the server would refuse ours.
         let now = x11rb::CURRENT_TIME;
@@ -1227,10 +1307,7 @@ impl Wm {
         let held = (0..=u8::MAX)
             .filter(|&code| keymap[usize::from(code / 8)] & (1 << (code % 8)) != 0)
             .any(|code| self.keys.holds(kind, code));
-        if grab.status != GrabStatus::SUCCESS || !held {
-            self.end_switching(true)?;
-        }
-        Ok(())
+        Ok(grab.status == GrabStatus::SUCCESS && held)
     }
 
     fn end_switching(&mut self, accept: bool) -> Result<()> {
@@ -1325,8 +1402,11 @@ impl Wm {
             if drag.button == 0 || drag.button == e.detail {
                 // The server may have left out the last movements.
                 self.drag_to((e.root_x.into(), e.root_y.into()));
-                self.drop_window((e.root_x.into(), e.root_y.into()));
+                let dropped = self.drop_window((e.root_x.into(), e.root_y.into()));
                 self.end_drag()?;
+                if let Some(window) = dropped {
+                    self.offer_half(window)?;
+                }
             }
             return Ok(());
         }
@@ -1529,8 +1609,8 @@ impl Wm {
         self.desktop.set_floating(window, sane(rect));
     }
 
-    /// Let the dragged window take the place that was shown.
-    fn drop_window(&mut self, pointer: (i32, i32)) {
+    /// Let the dragged window take the place that was shown, if there is one.
+    fn drop_window(&mut self, pointer: (i32, i32)) -> Option<Window> {
         let Some(Drag {
             window,
             start,
@@ -1538,22 +1618,14 @@ impl Wm {
             ..
         }) = self.drag
         else {
-            return;
+            return None;
         };
-        let monitor = self.desktop.monitor(Rect::new(pointer.0, pointer.1, 1, 1));
-        // From there it returns to where it was, unless that is another monitor.
-        let floating = if self.desktop.monitor(start) == monitor {
-            start
-        } else {
-            let work = monitor.work;
-            Rect::new(work.x, work.y, start.width, start.height).fit_into(work)
-        };
-        self.desktop.set_floating(window, sane(floating));
-        self.desktop.move_to(window, place);
+        self.fill(window, place, start, pointer);
+        Some(window)
     }
 
     /// Show where the dragged window would go.
-    fn sync_outline(&mut self) -> Result<()> {
+    fn sync_preview(&mut self) -> Result<()> {
         let target = self.drag.as_ref().and_then(|drag| {
             let at = Rect::new(drag.at.0, drag.at.1, 1, 1);
             let work = self.desktop.monitor(at).work;
@@ -1563,9 +1635,44 @@ impl Wm {
                 _ => None,
             }
         });
+        if !self.scene.is_new(target) {
+            return Ok(());
+        }
         // What it covered shows at the corners again.
-        self.moved |= self.outline.show(&self.conn, target, self.painter.accent)?;
-        Ok(())
+        self.moved = true;
+        let (Some(area), Some(drag)) = (target, &self.drag) else {
+            return self.scene.hide(&self.conn);
+        };
+        // Icons on the desktop, then windows, both from the bottom.
+        let icons = self.fixtures.iter().filter(|f| f.background);
+        let icons = icons.map(|f| Ok((f.window, self.conn.get_geometry(f.window)?)));
+        let icons: Vec<_> = icons.collect::<Result<_>>()?;
+        let mut windows = Vec::new();
+        for (window, geometry) in icons {
+            if let Ok(g) = geometry.reply() {
+                let at = Rect::new(g.x.into(), g.y.into(), g.width.into(), g.height.into());
+                windows.push((window, at));
+            }
+        }
+        let mut dragged = None;
+        for window in &self.stacking {
+            match self.clients.iter().find(|c| c.frame == *window) {
+                Some(client) if client.window == drag.window => dragged = Some(client.frame),
+                Some(client) if client.visible == Some(true) => {
+                    windows.push((client.frame, client.rect));
+                }
+                _ => {}
+            }
+        }
+        let Some(dragged) = dragged else {
+            return Ok(());
+        };
+        let wallpaper = self
+            .props()
+            .read32(self.root, self.atoms._XROOTPMAP_ID, 1)?;
+        let (wallpaper, accent) = (wallpaper.first().copied(), self.painter.accent);
+        self.scene
+            .show(&self.conn, area, accent, wallpaper, &windows, dragged)
     }
 
     fn write_extents(&self, window: Window, extents: Extents) -> Result<()> {
@@ -1584,7 +1691,7 @@ impl Wm {
             self.sync_client(index)?;
         }
         self.sync_stacking()?;
-        self.sync_outline()?;
+        self.sync_preview()?;
         // Hide only after the windows below have been shown, to avoid flicker.
         for client in &mut self.clients {
             let highlighted = self.desktop.highlighted() == Some(client.window);
@@ -1622,6 +1729,11 @@ impl Wm {
         let highlighted = self.desktop.highlighted() == Some(window);
         let visible = highlighted || self.desktop.visible(window);
         let client = &mut self.clients[index];
+        // Games and films, which gain nothing from it, get the screen directly.
+        if client.kept == model.fullscreen {
+            client.kept = !model.fullscreen;
+            self.scene.keep(&self.conn, client.frame, client.kept)?;
+        }
         let extents = if model.fullscreen {
             Decoration::None.extents(self.painter.frames, false)
         } else {
@@ -1766,8 +1878,7 @@ impl Wm {
         if self.drag.is_none() {
             // For the next window manager, should this one crash.
             let r = model.floating;
-            let is = |zone: &Zone| Some(*zone) == model.snapped;
-            let zone = Zone::ALL.iter().position(is).map_or(0, |at| at as i32 + 1);
+            let zone = model.snapped.map_or(0, |zone| zone.number().cast_signed());
             let values = [r.x, r.y, r.width, r.height, zone].map(i32::cast_unsigned);
             publish(
                 &props,

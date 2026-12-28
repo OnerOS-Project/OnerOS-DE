@@ -331,6 +331,36 @@ impl<I: Copy + Eq> Desktop<I> {
         }
     }
 
+    /// The half beside a window that fills the other one, and where it is,
+    /// unless a window is there already.
+    pub fn free_half(&self, id: I) -> Option<(Zone, Rect)> {
+        let window = self.window(id)?;
+        let free = window.snapped?.opposite()?;
+        let monitor = self.monitor(window.floating);
+        let taken = |other: &Window<I>| {
+            self.visible(other.id)
+                && !other.maximized
+                && other.snapped.is_some_and(|z| z.is_left() == free.is_left())
+                && self.monitor(other.floating) == monitor
+        };
+        let offered = self.visible(id) && !self.windows.iter().any(taken);
+        offered.then(|| (free, free.area(monitor.work)))
+    }
+
+    /// Windows that could fill the half beside this one, the one used last
+    /// first. Dialogs stay with their windows.
+    pub fn could_fill(&self, beside: I) -> Vec<I> {
+        let fits = |w: &&Window<I>| {
+            w.id != beside && w.workspace == self.workspace && w.parent.is_none() && !w.fullscreen
+        };
+        self.windows
+            .iter()
+            .rev()
+            .filter(fits)
+            .map(|w| w.id)
+            .collect()
+    }
+
     pub fn move_to(&mut self, id: I, place: Place) {
         if place == Place::Minimized {
             return self.minimize(id);
@@ -732,6 +762,26 @@ mod tests {
         assert_eq!(d.highlighted(), Some(2));
         d.end_switching(true);
         assert_eq!((d.workspace(), d.active()), (1, Some(2)));
+    }
+
+    #[test]
+    fn the_free_half_is_offered_once() {
+        let mut d = desktop(3);
+        assert_eq!(d.free_half(1), None);
+        d.move_to(1, Place::Zone(Zone::Left));
+        let right = (Zone::Right, Zone::Right.area(WORK));
+        assert_eq!(d.free_half(1), Some(right));
+        assert_eq!(d.could_fill(1), [3, 2]);
+        d.set_parent(3, Some(2));
+        assert_eq!(d.could_fill(1), [2]);
+        // Also a quarter takes the half.
+        d.move_to(2, Place::Zone(Zone::TopRight));
+        assert_eq!(d.free_half(1), None);
+        d.minimize(2);
+        assert_eq!(d.free_half(1), Some(right));
+        assert_eq!(d.could_fill(1), [2]);
+        d.move_to(1, Place::Maximized);
+        assert_eq!(d.free_half(1), None);
     }
 
     #[test]

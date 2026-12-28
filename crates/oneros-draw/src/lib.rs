@@ -177,6 +177,10 @@ impl Painter {
         })
     }
 
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// The finished picture.
     pub fn pixmap(&self) -> &Pixmap {
         &self.pixmap

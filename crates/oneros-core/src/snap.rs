@@ -43,6 +43,24 @@ impl Zone {
         Self::BottomRight,
     ];
 
+    /// Counted from one, for properties and messages.
+    pub fn number(self) -> u32 {
+        self as u32 + 1
+    }
+
+    /// The other side of the screen, for halves.
+    pub fn opposite(self) -> Option<Self> {
+        match self {
+            Self::Left => Some(Self::Right),
+            Self::Right => Some(Self::Left),
+            _ => None,
+        }
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::Left | Self::TopLeft | Self::BottomLeft)
+    }
+
     /// The part of the free space `work` that belongs to this zone.
     pub fn area(self, work: Rect) -> Rect {
         // Half of what the three gaps leave over.
