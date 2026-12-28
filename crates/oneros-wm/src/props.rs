@@ -55,6 +55,7 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE_SPLASH,
         _NET_WM_WINDOW_TYPE_TOOLTIP,
         _NET_WORKAREA,
+        _ONEROS_ADJUST,
         _ONEROS_APPEARANCE_CHANGED,
         _XROOTPMAP_ID,
         _ONEROS_BAR_AREA,

@@ -1276,6 +1276,10 @@ impl Wm {
             Action::Overview => return self.ask_panel(self.atoms._ONEROS_OVERVIEW),
             Action::Finder => return self.ask_panel(self.atoms._ONEROS_FINDER),
             Action::Project => return self.ask_panel(self.atoms._ONEROS_PROJECT),
+            Action::Adjust(adjust) => {
+                // The keyboard stays ours while the key is down, so that it repeats.
+                return self.tell_panel(self.atoms._ONEROS_ADJUST, adjust.number());
+            }
             Action::Desktop => {
                 self.desktop.toggle_desktop();
                 return Ok(());
@@ -1323,6 +1327,7 @@ impl Wm {
             | Action::MinimizeAll
             | Action::RestoreAll
             | Action::LockScreen
+            | Action::Adjust(_)
             | Action::Beside { .. }
             | Action::Workspace(_) => {}
         }
@@ -1406,7 +1411,11 @@ impl Wm {
     /// to us as long as the keys of the shortcut are down.
     fn ask_panel(&self, kind: Atom) -> Result<()> {
         self.conn.ungrab_keyboard(x11rb::CURRENT_TIME)?;
-        let message = ClientMessageEvent::new(32, self.root, kind, [0; 5]);
+        self.tell_panel(kind, 0)
+    }
+
+    fn tell_panel(&self, kind: Atom, number: u32) -> Result<()> {
+        let message = ClientMessageEvent::new(32, self.root, kind, [number, 0, 0, 0, 0]);
         self.conn
             .send_event(false, self.root, EventMask::STRUCTURE_NOTIFY, message)?;
         Ok(())

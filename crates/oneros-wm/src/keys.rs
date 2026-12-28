@@ -1,5 +1,6 @@
 //! Keyboard shortcuts.
 
+use oneros_core::adjust::{self, Adjust};
 use oneros_core::desktop::Switch;
 use oneros_core::snap::Direction;
 use x11rb::connection::Connection;
@@ -48,6 +49,8 @@ pub enum Action {
     RestoreAll,
     LockScreen,
     Close,
+    /// Volume and lights. The panel does it.
+    Adjust(Adjust),
     /// To a part of the screen, over all of it, or out of sight.
     Snap(Direction),
     ToggleFullscreen,
@@ -111,6 +114,9 @@ fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
         for (modifiers, carry) in [(SUPER, false), (SUPER | ModMask::SHIFT, true)] {
             list.push((modifiers, key, Action::Beside { forward, carry }));
         }
+    }
+    for (key, adjust) in adjust::KEYS {
+        list.push((ModMask::from(0_u16), key, Action::Adjust(adjust)));
     }
     for (index, digit) in (b'1'..=b'9').enumerate().take(workspaces) {
         let key = u32::from(digit);
