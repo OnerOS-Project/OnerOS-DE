@@ -2,7 +2,7 @@
 //! power.
 
 use oneros_core::color::Rgb;
-use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
+use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps, MAX_PINS};
@@ -577,14 +577,8 @@ impl Menu {
         let tile = if chosen { look.line } else { look.highlight };
         painter.rounded(left, middle - size / 2.0, size, size, 8.0, tile);
         let center = left + size / 2.0;
-        if let Some(icon) = app.icon {
-            painter.icon(icon, center - 10.0, middle - 10.0, 20.0, TEXT);
-        } else {
-            let letter = app.entry.name.chars().next().unwrap_or('?').to_uppercase();
-            let letter = letter.to_string();
-            let style = TextStyle::strong(17.0);
-            painter.centered(fonts, &letter, center, middle, style, TEXT);
-        }
+        app.face()
+            .draw(painter, fonts, (center, middle), 20.0, TEXT);
         let x = left + size + 12.0;
         let room = pin_left - x;
         let (name, comment) = (&app.entry.name, &app.entry.comment);
@@ -646,15 +640,8 @@ impl Menu {
                     .rounded(left + 2.0, y, 36.0, h, 8.0, look.highlight);
             }
             let center = left + BUTTON.0 / 2.0;
-            if let Some(icon) = app.icon {
-                self.painter
-                    .icon(icon, center - 7.5, middle - 7.5, 15.0, TEXT);
-            } else {
-                let letter = app.entry.name.chars().next().unwrap_or('?');
-                let letter = letter.to_uppercase().to_string();
-                self.painter
-                    .centered(fonts, &letter, center, middle, STRONG, TEXT);
-            }
+            let at = (center, middle);
+            app.face().draw(&mut self.painter, fonts, at, 15.0, TEXT);
         }
         let open = self.leave.as_ref().map(|leave| leave.group);
         for (group, icon) in [(Group::Account, Icon::Lock), (Group::Power, Icon::Power)] {

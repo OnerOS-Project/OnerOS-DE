@@ -1,9 +1,10 @@
 //! The floating dock: one icon per application.
 
-use oneros_draw::{Fonts, Icon, Painter, Pixmap, TextStyle};
+use oneros_draw::{Fonts, Painter, Pixmap};
 use oneros_x11::Backdrop;
 
 use crate::apps::App;
+use crate::face::Face;
 use crate::look::{Look, SOFT, TEXT};
 
 /// Space between the dock and the edge of the screen.
@@ -27,9 +28,7 @@ pub struct Task {
 pub struct Item {
     /// Index of the application. Unknown programs have none.
     pub app: Option<usize>,
-    pub icon: Option<Icon>,
-    /// Shown when there is no icon.
-    pub letter: char,
+    pub face: Face,
     pub tasks: Vec<Task>,
 }
 
@@ -54,8 +53,7 @@ impl Item {
 pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
     let known = |app: usize| Item {
         app: Some(app),
-        icon: apps[app].icon,
-        letter: initial(&apps[app].entry.name),
+        face: apps[app].face(),
         tasks: Vec::new(),
     };
     let mut items: Vec<Item> = docked.iter().map(|app| known(*app)).collect();
@@ -74,8 +72,7 @@ pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
             let mut item = owner.map_or_else(
                 || Item {
                     app: None,
-                    icon: None,
-                    letter: initial(&task.class),
+                    face: Face::letter(&task.class),
                     tasks: Vec::new(),
                 },
                 known,
@@ -85,13 +82,6 @@ pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
         }
     }
     items
-}
-
-fn initial(name: &str) -> char {
-    name.chars()
-        .find(|c| c.is_alphanumeric())
-        .and_then(|c| c.to_uppercase().next())
-        .unwrap_or('?')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,14 +229,8 @@ impl Dock {
             }
             let color = if active { TEXT } else { SOFT };
             let middle = x + button / 2.0;
-            if let Some(icon) = item.icon {
-                let (left, top) = (middle - size / 2.0, center.1 - size / 2.0);
-                self.painter.icon(icon, left, top, size, color);
-            } else {
-                let (style, letter) = (TextStyle::strong(size - 2.0), item.letter.to_string());
-                self.painter
-                    .centered(fonts, &letter, middle, center.1, style, color);
-            }
+            let at = (middle, center.1);
+            item.face.draw(&mut self.painter, fonts, at, size, color);
             let y = top + button - 6.0;
             let hidden = item.tasks.iter().all(|task| task.hidden);
             match item.tasks.len() {
@@ -308,7 +292,7 @@ mod tests {
             (Some(0), vec![3]),
         ];
         assert_eq!(summary, expected);
-        assert_eq!(items[2].letter, 'O');
+        assert_eq!(items[2].face, Face::Letter('O'));
         assert!(items[3].active());
     }
 
@@ -316,8 +300,7 @@ mod tests {
     fn a_click_goes_through_the_windows() {
         let item = |tasks| Item {
             app: None,
-            icon: None,
-            letter: 'X',
+            face: Face::Letter('X'),
             tasks,
         };
         let next = |tasks| item(tasks).next().map(|t| t.window);
@@ -333,8 +316,7 @@ mod tests {
         let many: Vec<Item> = (0..60)
             .map(|n| Item {
                 app: None,
-                icon: None,
-                letter: 'A',
+                face: Face::Letter('A'),
                 tasks: vec![task(n, "a", n == 1)],
             })
             .collect();

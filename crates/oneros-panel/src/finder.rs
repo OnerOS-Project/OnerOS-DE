@@ -8,6 +8,7 @@ use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::apps::{App, Apps};
+use crate::face::Face;
 use crate::files;
 use crate::look::{Look, Place, TEXT};
 use crate::menu::{Action, Key};
@@ -105,7 +106,7 @@ enum Spot {
 /// Details of the selected result.
 struct Preview {
     item: Item,
-    icon: Option<Icon>,
+    face: Face,
     name: String,
     /// Kind, size and date.
     facts: Vec<String>,
@@ -444,9 +445,9 @@ impl Finder {
         if known.is_some_and(|preview| preview.item == item && preview.place == place) {
             return;
         }
-        let preview = |icon, name: &str, facts, text| Preview {
+        let preview = |face, name: &str, facts, text| Preview {
             item,
-            icon,
+            face,
             name: name.to_owned(),
             facts,
             text,
@@ -457,18 +458,23 @@ impl Finder {
                 let entry = &apps[at].entry;
                 let mut facts = vec!["Aplikacja".to_owned()];
                 facts.extend(Some(entry.comment.clone()).filter(|c| !c.is_empty()));
-                preview(apps[at].icon, &entry.name, facts, Vec::new())
+                preview(apps[at].face(), &entry.name, facts, Vec::new())
             }
             Item::Setting(at) => {
                 let (name, _, icon, _) = SETTINGS[at];
-                preview(Some(icon), name, vec!["Ustawienia".to_owned()], Vec::new())
+                preview(
+                    Face::Icon(icon),
+                    name,
+                    vec!["Ustawienia".to_owned()],
+                    Vec::new(),
+                )
             }
             Item::File(at) => {
                 let found = &self.files[at];
                 let (icon, kind) = kind(&found.path, found.folder);
                 let facts = facts(&found.path, found.folder, kind);
                 preview(
-                    Some(icon),
+                    Face::Icon(icon),
                     &name(&found.path),
                     facts,
                     beginning(&found.path),
@@ -600,13 +606,13 @@ impl Finder {
 
     fn draw_row(&mut self, fonts: &mut Fonts, look: &Look, apps: &Apps, row: usize) {
         let Some(item) = self.item(row) else { return };
-        let (name, icon) = match item {
-            Item::App(at) => (apps.list[at].entry.name.clone(), apps.list[at].icon),
-            Item::Setting(at) => (SETTINGS[at].0.to_owned(), Some(SETTINGS[at].2)),
+        let (name, face) = match item {
+            Item::App(at) => (apps.list[at].entry.name.clone(), apps.list[at].face()),
+            Item::Setting(at) => (SETTINGS[at].0.to_owned(), Face::Icon(SETTINGS[at].2)),
             Item::File(at) => {
                 let found = &self.files[at];
                 let icon = kind(&found.path, found.folder).0;
-                (self::name(&found.path), Some(icon))
+                (self::name(&found.path), Face::Icon(icon))
             }
         };
         let top = self.list() + (row - self.first) as f32 * ROW;
@@ -621,13 +627,7 @@ impl Finder {
             painter.rounded(left, top, width, ROW, 6.0, look.highlight);
         }
         let center = left + 20.0;
-        if let Some(icon) = icon {
-            painter.icon(icon, center - 9.0, middle - 9.0, 18.0, color);
-        } else {
-            let letter = name.chars().next().unwrap_or('?').to_uppercase();
-            let letter = letter.to_string();
-            painter.centered(fonts, &letter, center, middle, STRONG, color);
-        }
+        face.draw(painter, fonts, (center, middle), 18.0, color);
         let (x, room) = (left + 40.0, width - 48.0);
         painter.text_within(fonts, &name, x, middle, NORMAL, color, room);
     }
@@ -640,20 +640,14 @@ impl Finder {
         let center = left + room / 2.0;
         let scale = self.scale;
         let painter = &mut self.painter;
+        let tile = center - TILE / 2.0;
+        painter.rounded(tile, top, TILE, TILE, 12.0, look.highlight);
+        let at = (center, top + TILE / 2.0);
+        preview.face.draw(painter, fonts, at, 48.0, look.accent);
         let mut centered = |painter: &mut Painter, text: &str, middle, style, color| {
             let x = center - fonts.width(text, style, scale).min(room) / 2.0;
             painter.text_within(fonts, text, x, middle, style, color, room);
         };
-        let tile = center - TILE / 2.0;
-        painter.rounded(tile, top, TILE, TILE, 12.0, look.highlight);
-        let middle = top + TILE / 2.0;
-        if let Some(icon) = preview.icon {
-            painter.icon(icon, center - 24.0, middle - 24.0, 48.0, look.accent);
-        } else {
-            let letter = preview.name.chars().next().unwrap_or('?').to_uppercase();
-            let style = TextStyle::strong(40.0);
-            centered(painter, &letter.to_string(), middle, style, look.accent);
-        }
         let mut y = top + TILE + 22.0;
         centered(painter, &preview.name, y, TextStyle::strong(18.0), TEXT);
         y += 4.0;

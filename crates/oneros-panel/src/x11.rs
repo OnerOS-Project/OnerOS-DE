@@ -941,7 +941,7 @@ impl Shell {
             });
         }
         let room = self.screen.0 as f32 / self.scale;
-        let Some(mut view) = Previews::new(self.scale, room, item.icon, windows) else {
+        let Some(mut view) = Previews::new(self.scale, room, item.face.clone(), windows) else {
             return Ok(());
         };
         let area = self.above_item(index, view.picture());

@@ -11,6 +11,7 @@ mod clock;
 mod context;
 mod desktop;
 mod dock;
+mod face;
 mod files;
 mod finder;
 mod leave;

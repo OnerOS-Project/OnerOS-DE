@@ -1,16 +1,19 @@
 //! The installed applications: finding, pinning and starting them.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use oneros_core::entry::{Entry, fold};
-use oneros_draw::Icon;
+use oneros_draw::{Icon, Pixmap};
 
+use crate::face::Face;
 use crate::pictures::Pictures;
 
 /// Pinned to the start menu at most.
@@ -18,10 +21,40 @@ pub const MAX_PINS: usize = 5;
 /// Our own window with the settings, by this name and class.
 pub const SETTINGS: &str = "oneros-settings";
 const MAX_ENTRY: u64 = 256 * 1024;
+/// Pixels of a picture from an icon theme, enough for a double scale.
+const PICTURE: u32 = 64;
 
 pub struct App {
     pub entry: Entry,
+    /// Ours, for a kind of application that we know.
     pub icon: Option<Icon>,
+    /// From the icon themes. Loaded when it is first shown: looking for it
+    /// takes time, and most are never seen.
+    picture: OnceCell<Option<Rc<Pixmap>>>,
+    themes: Rc<OnceCell<Pictures>>,
+}
+
+impl App {
+    pub fn face(&self) -> Face {
+        if let Some(icon) = self.icon {
+            return Face::Icon(icon);
+        }
+        let load = || {
+            let name = self.entry.icon.as_ref()?;
+            let picture = self.themes.get_or_init(pictures).load(name, PICTURE)?;
+            Some(Rc::new(picture))
+        };
+        match self.picture.get_or_init(load) {
+            Some(picture) => Face::Picture(picture.clone()),
+            None => Face::letter(&self.entry.name),
+        }
+    }
+}
+
+/// The installed icon themes, the chosen one first.
+pub fn pictures() -> Pictures {
+    let data = oneros_core::settings::data_directories();
+    Pictures::new(&data, oneros_core::toolkit::icon_theme().as_deref())
 }
 
 pub struct Apps {
@@ -193,11 +226,14 @@ impl Apps {
 
     fn new(mut entries: Vec<Entry>) -> Self {
         entries.sort_by_cached_key(|entry| (fold(&entry.name), entry.id.clone()));
+        let themes = Rc::default();
         let list: Vec<App> = entries
             .into_iter()
             .map(|entry| App {
                 icon: icon(&entry),
                 entry,
+                picture: OnceCell::new(),
+                themes: Rc::clone(&themes),
             })
             .collect();
         // One application of each kind.
@@ -315,11 +351,6 @@ impl Apps {
         // what the directories point to.
         let mut files = directories().into_iter().map(|path| path.join(&name));
         files.find(|path| path.is_file())
-    }
-
-    pub fn pictures(&self) -> Pictures {
-        let data = oneros_core::settings::data_directories();
-        Pictures::new(&data, oneros_core::toolkit::icon_theme().as_deref())
     }
 
     /// Program and arguments that start an application, in a terminal if it

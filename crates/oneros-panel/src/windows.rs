@@ -2,8 +2,9 @@
 
 use std::rc::Rc;
 
-use oneros_draw::{Fonts, Icon, Painter, Pixmap, TextStyle};
+use oneros_draw::{Fonts, Painter, Pixmap};
 
+use crate::face::Face;
 use crate::look::{Look, SOFT};
 
 /// Proportions of the space for a picture: height for each width.
@@ -14,9 +15,7 @@ pub struct Shown {
     pub title: String,
     /// Name of the application.
     pub application: String,
-    pub icon: Option<Icon>,
-    /// Shown when there is no icon.
-    pub letter: char,
+    pub face: Face,
     pub workspace: u32,
     /// Windows of the application that take part.
     pub count: usize,
@@ -43,25 +42,6 @@ pub fn fit(picture: &Pixmap, (width, height): (f32, f32)) -> (f32, f32) {
     (across * scale, down * scale)
 }
 
-/// Draw the application's icon, or its letter, centred here.
-pub fn draw_icon(
-    painter: &mut Painter,
-    fonts: &mut Fonts,
-    look: &Look,
-    shown: &Shown,
-    (x, y): (f32, f32),
-    size: f32,
-) {
-    if let Some(icon) = shown.icon {
-        let half = size / 2.0;
-        painter.icon(icon, x - half, y - half, size, look.accent);
-    } else {
-        let letter = shown.letter.to_string();
-        let style = TextStyle::strong(size * 0.8);
-        painter.centered(fonts, &letter, x, y, style, look.accent);
-    }
-}
-
 /// Draw the picture of a window into a tile of this width.
 pub fn draw_picture(
     painter: &mut Painter,
@@ -80,12 +60,7 @@ pub fn draw_picture(
     } else {
         let size = (width / 5.0).clamp(12.0, 40.0);
         let center = (x + width / 2.0, y + height / 2.0);
-        if let Some(icon) = shown.icon {
-            let half = size / 2.0;
-            painter.icon(icon, center.0 - half, center.1 - half, size, SOFT);
-        } else {
-            draw_icon(painter, fonts, look, shown, center, size);
-        }
+        shown.face.draw(painter, fonts, center, size, SOFT);
     }
 }
 
@@ -101,8 +76,11 @@ pub mod tests {
                 window,
                 title: format!("Okno {window}"),
                 application: "Pliki".to_owned(),
-                icon: (window % 2 == 0).then_some(Icon::Files),
-                letter: 'P',
+                face: if window % 2 == 0 {
+                    Face::Icon(oneros_draw::Icon::Files)
+                } else {
+                    Face::Letter('P')
+                },
                 workspace: *workspace,
                 count: window as usize,
                 place: [0.1, 0.1, 0.5, 0.5],

@@ -5,6 +5,7 @@ use oneros_x11::Backdrop;
 
 use crate::desktop;
 use crate::dock::Item;
+use crate::face::Face;
 use crate::files::Kind;
 use crate::look::{Look, SOFT, TEXT};
 use crate::menu::{Action, Key};
@@ -70,7 +71,10 @@ pub fn desktop(terminal: Option<usize>, can_quit: bool) -> Vec<Vec<Entry>> {
 pub fn docked(item: &Item, pinned: bool, file: bool) -> Vec<Vec<Entry>> {
     let mut groups = Vec::new();
     if let Some(app) = item.app {
-        let icon = item.icon.unwrap_or(Icon::Window);
+        let icon = match item.face {
+            Face::Icon(icon) => icon,
+            _ => Icon::Window,
+        };
         groups.push(application(app, "Nowe okno", icon, pinned, file));
     }
     if let Some(first) = item.tasks.first() {
@@ -315,8 +319,7 @@ mod tests {
         };
         let mut item = Item {
             app: Some(2),
-            icon: None,
-            letter: 'X',
+            face: Face::Letter('X'),
             tasks: vec![],
         };
         let actions = |item: &Item, pinned| {

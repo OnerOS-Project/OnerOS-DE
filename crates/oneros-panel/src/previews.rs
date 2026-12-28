@@ -5,6 +5,7 @@ use std::rc::Rc;
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
 use oneros_x11::Backdrop;
 
+use crate::face::Face;
 use crate::look::{Look, SOFT, TEXT};
 use crate::windows;
 
@@ -38,18 +39,13 @@ pub struct Previews {
     scale: f32,
     size: (f32, f32),
     windows: Vec<Preview>,
-    icon: Icon,
+    face: Face,
     hover: Option<Hit>,
 }
 
 impl Previews {
     /// `room` is the logical width of the screen. Windows beyond it are left out.
-    pub fn new(
-        scale: f32,
-        room: f32,
-        icon: Option<Icon>,
-        mut windows: Vec<Preview>,
-    ) -> Option<Self> {
+    pub fn new(scale: f32, room: f32, face: Face, mut windows: Vec<Preview>) -> Option<Self> {
         let fitting = ((room - 4.0 * PADDING) / TILE.0).max(1.0) as usize;
         windows.truncate(fitting);
         if windows.is_empty() {
@@ -65,7 +61,7 @@ impl Previews {
             scale,
             size,
             windows,
-            icon: icon.unwrap_or(Icon::Window),
+            face,
             hover: None,
         })
     }
@@ -147,7 +143,7 @@ impl Previews {
                 painter.outline(x, y, width, height, 4.0, line);
             } else {
                 painter.rounded(left, top, SIZE.0, SIZE.1, 4.0, look.field);
-                painter.icon(self.icon, center - 16.0, half - 16.0, 32.0, SOFT);
+                self.face.draw(painter, fonts, (center, half), 32.0, SOFT);
             }
         }
     }
@@ -166,7 +162,7 @@ mod tests {
                 picture: Pixmap::new(100 * window, 125).map(Rc::new),
             })
             .collect();
-        Previews::new(1.0, room, None, windows)
+        Previews::new(1.0, room, Face::Letter('A'), windows)
     }
 
     #[test]

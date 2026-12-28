@@ -93,7 +93,7 @@ impl Shell {
         {
             self.close_menu()?;
         }
-        let pictures = self.apps.pictures();
+        let pictures = crate::apps::pictures();
         let side = self.pixels(PICTURE);
         let mut old = std::mem::take(&mut self.icons.tiles);
         for item in items {

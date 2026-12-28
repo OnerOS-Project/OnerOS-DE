@@ -133,7 +133,9 @@ impl Switcher {
         if self.of_one {
             let middle = PADDING + 10.0;
             let at = (PADDING + 16.0, middle);
-            windows::draw_icon(&mut self.painter, fonts, look, chosen, at, 20.0);
+            chosen
+                .face
+                .draw(&mut self.painter, fonts, at, 20.0, look.accent);
             let (name, title) = (&chosen.application, TextStyle::strong(15.0));
             let room = width - 2.0 * PADDING - 40.0;
             self.painter
@@ -192,7 +194,7 @@ impl Switcher {
         painter.rounded(left, top, BADGE, BADGE, 9.0, look.solid);
         painter.outline(left, top, BADGE, BADGE, 9.0, look.line);
         let middle = (center, top + BADGE / 2.0);
-        windows::draw_icon(painter, fonts, look, shown, middle, 20.0);
+        shown.face.draw(painter, fonts, middle, 20.0, look.accent);
     }
 }
 

@@ -247,7 +247,7 @@ impl Overview {
             let used = fonts.width(&shown.title, NORMAL, self.scale).min(w - 28.0);
             let left = x + (w - used - 24.0) / 2.0;
             let icon = (left + 8.0, middle);
-            windows::draw_icon(painter, fonts, look, shown, icon, 16.0);
+            shown.face.draw(painter, fonts, icon, 16.0, look.accent);
             let color = if chosen { TEXT } else { SOFT };
             let (from, title) = (left + 24.0, &shown.title);
             painter.text_within(fonts, title, from, middle, NORMAL, color, w - 28.0);
