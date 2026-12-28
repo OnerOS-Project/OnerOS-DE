@@ -93,6 +93,11 @@ pub trait App {
         false
     }
 
+    /// Nothing is left to do, and the window may go. Looked at after [`App::wake`].
+    fn done(&self) -> bool {
+        false
+    }
+
     /// The user closes the window. Returns whether it may go.
     fn may_close(&mut self) -> bool {
         true

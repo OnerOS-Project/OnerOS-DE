@@ -44,6 +44,8 @@ x11rb::atom_manager! {
         WM_PROTOCOLS,
         _NET_WM_NAME,
         _NET_WM_PID,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DIALOG,
         _ONEROS_APPEARANCE_CHANGED,
         _ONEROS_COVERED,
     }
@@ -55,6 +57,8 @@ pub struct Frame {
     pub name: &'static str,
     pub size: (f32, f32),
     pub least: (f32, f32),
+    /// A question that keeps its size.
+    pub dialog: bool,
 }
 
 /// How long a window rests until its glass is made anew.
@@ -88,6 +92,8 @@ struct Host<'a, A> {
     /// Device pixels for each logical one.
     scale: f32,
     least: (f32, f32),
+    /// Whether it keeps its size.
+    fixed: bool,
     fonts: Fonts,
     look: Look,
     glass: Glass,
@@ -111,11 +117,17 @@ pub fn held(state: KeyButMask) -> Held {
     }
 }
 
-/// Tell the window manager the least size.
-fn hint(conn: &RustConnection, window: Window, least: (f32, f32), scale: f32) -> Result<()> {
+/// Tell the window manager the least size, and whether it is the only one.
+fn hint(
+    conn: &RustConnection,
+    window: Window,
+    (least, fixed): ((f32, f32), bool),
+    scale: f32,
+) -> Result<()> {
     let least = ((least.0 * scale) as i32, (least.1 * scale) as i32);
     let hints = WmSizeHints {
         min_size: Some(least),
+        max_size: fixed.then_some(least),
         ..WmSizeHints::new()
     };
     hints.set_normal_hints(conn, window)?;
@@ -163,7 +175,11 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
     let pid = [std::process::id()];
     let number = AtomEnum::CARDINAL;
     conn.change_property32(replace, window, atoms._NET_WM_PID, number, &pid)?;
-    hint(&conn, window, frame.least, scale)?;
+    hint(&conn, window, (frame.least, frame.dialog), scale)?;
+    if frame.dialog {
+        let (name, kind) = (atoms._NET_WM_WINDOW_TYPE, atoms._NET_WM_WINDOW_TYPE_DIALOG);
+        conn.change_property32(replace, window, name, atom, &[kind])?;
+    }
     let gc = conn.generate_id()?;
     conn.create_gc(gc, window, &CreateGCAux::new().graphics_exposures(0))?;
 
@@ -182,6 +198,7 @@ pub fn run<A: App>(app: &mut A, frame: &Frame) -> Result<()> {
         painter: Painter::new(scale, size).ok_or("invalid window size")?,
         scale,
         least: frame.least,
+        fixed: frame.dialog,
         fonts: Fonts::default(),
         look: Look::for_window(&appearance, None),
         glass: Glass::default(),
@@ -228,7 +245,7 @@ impl<A: App> Host<'_, A> {
         if old == scale {
             return Ok(());
         }
-        hint(&self.conn, self.window, self.least, scale)?;
+        hint(&self.conn, self.window, (self.least, self.fixed), scale)?;
         let picture = self.painter.pixmap();
         let grown = |side: u32| (side as f32 / old * scale).round() as u32;
         let size = (grown(picture.width()), grown(picture.height()));
@@ -385,6 +402,7 @@ impl<A: App> Host<'_, A> {
             let ready = sources[1..].iter().any(|s| s.any() == Some(true));
             if ready {
                 self.changed |= self.app.wake();
+                self.closed |= self.app.done();
             }
         }
         Ok(())

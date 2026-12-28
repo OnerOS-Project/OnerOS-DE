@@ -59,6 +59,18 @@ Every component gets the process id of the session manager in `ONEROS_SESSION_PI
 
 "Odśwież sesję" in the menu of the desktop and in Finder sends SIGUSR1. Ctrl+Alt+Shift+End does the same through `oneros-rescue`, a small process that listens to raw key events of XInput 2.1, which arrive even while another program holds the keyboard. `make test-run` stops window manager and panel completely and checks that the shortcut replaces both while a terminal stays open. Applications that fill the screen are minimized then, because one of them may be what does not let go; a window that no window manager controls, as some old games have, stays. It does nothing behind the lock screen, and cannot help when the X server itself hangs. The process keeps nothing of what is typed; it wakes up for every key.
 
+## Asking for a password
+
+`oneros-agent` is the authentication agent of polkit: programs such as `udisksctl` ask through it when something needs a password. The process that waits on the system bus draws nothing. For each request, one at a time, it starts itself again with a window, and only that short-lived process sees the password. It hands it to polkit's own helper, through `/run/polkit/agent-helper.socket` or the older setuid program, which checks it with PAM and tells polkit. The password is overwritten afterwards, never moves in memory, and the process allows neither core files nor debuggers of the same user.
+
+- The window shows the message of polkit, the program that asks and the name of the action. If several users could confirm, "Zmień" goes to the next one. After three wrong passwords it gives up.
+- Requests are taken only from the owner of the name `org.freedesktop.PolicyKit1`. When polkit starts again, the agent registers again.
+- It needs `XDG_SESSION_ID` from logind. Without it, without polkit, or if another agent is there already, it ends with a message and is not started again.
+- In a nested session it ends at once, because the desktop around it has its own. `oneros-agent --preview` shows the window with a pretended request; the password is `oneros`.
+- For tests, `ONEROS_AGENT_TEST` names the socket of a pretended helper and moves the agent to the session bus. It counts only in nested sessions.
+
+Tried with stand-ins for polkit and its helper on a private bus, never with the real ones. A window that opens while a password is typed still takes the keyboard.
+
 ## Known gaps
 
 - No readiness: a Wayland compositor must create its socket before its clients start, so Wayland sessions need this first.

@@ -14,6 +14,7 @@ const FRAME: Frame = Frame {
     name: "oneros-logs",
     size: (1080.0, 640.0),
     least: (640.0, 360.0),
+    dialog: false,
 };
 
 fn main() -> ExitCode {

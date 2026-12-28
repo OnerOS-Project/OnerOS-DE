@@ -3,7 +3,7 @@
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use oneros_core::color::Rgb;
 use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, STRONG, TextStyle};
-use oneros_ui::controls::{SMALL, Touch, WARNING as ERROR};
+use oneros_ui::controls::{SMALL, Touch, WARNING as ERROR, wrap};
 use oneros_ui::look::{SOFT, TEXT};
 use oneros_ui::parts::{Tool, field, side_row, tool};
 use oneros_ui::{Look, Place};
@@ -28,53 +28,6 @@ fn time(time: NaiveDateTime, today: NaiveDate) -> String {
         "%d.%m %H:%M:%S"
     };
     time.format(format).to_string()
-}
-
-/// Break text into lines, at most `most` of them.
-fn wrap(text: &str, room: f32, most: usize, width: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let space = width("a a") - width("aa");
-    for part in text.lines() {
-        let (mut line, mut used) = (String::new(), 0.0);
-        for word in part.split(' ') {
-            let mut word = word;
-            let mut wide = width(word);
-            if used > 0.0 && used + space + wide > room {
-                lines.push(std::mem::take(&mut line));
-                used = 0.0;
-            }
-            // Such as a long path.
-            while wide > room && lines.len() < most {
-                let mut count = (word.chars().count() as f32 * room / wide) as usize;
-                let cut = loop {
-                    count = count.max(1);
-                    let cut = word.char_indices().nth(count).map_or(word.len(), |c| c.0);
-                    if count == 1 || width(&word[..cut]) <= room {
-                        break cut;
-                    }
-                    count -= 1;
-                };
-                lines.push(word[..cut].to_owned());
-                word = &word[cut..];
-                wide = width(word);
-            }
-            if lines.len() >= most {
-                break;
-            }
-            if !line.is_empty() {
-                line.push(' ');
-                used += space;
-            }
-            line.push_str(word);
-            used += wide;
-        }
-        lines.push(line);
-        if lines.len() >= most {
-            break;
-        }
-    }
-    lines.truncate(most);
-    lines
 }
 
 impl Viewer {
@@ -468,16 +421,6 @@ mod tests {
     use crate::source::Kind;
     use oneros_core::appearance::Appearance;
     use oneros_ui::{App as _, Button, Clip, Held, Input, Key, Request};
-
-    #[test]
-    fn breaks_lines() {
-        let mut width = |text: &str| text.chars().count() as f32;
-        let mut lines = |text| wrap(text, 10.0, 4, &mut width);
-        assert_eq!(lines("ala ma kota i psa"), ["ala ma", "kota i psa"]);
-        assert_eq!(lines("a\n\nb"), ["a", "", "b"]);
-        assert_eq!(lines("x /żółć/żółć/żółć y"), ["x", "/żółć/żółć", "/żółć y"]);
-        assert_eq!(lines(&"słowo ".repeat(50)).len(), 4);
-    }
 
     struct Window {
         viewer: Viewer,

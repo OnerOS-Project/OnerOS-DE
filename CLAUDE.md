@@ -1,6 +1,6 @@
 # OnerOS DE
 
-Native Linux desktop environment, Rust-first. Specifications are in `OnerOS-DE-docs/`, Rust crates in `crates/`. `oneros-session`, `oneros-wm`, `oneros-panel` (panel, dock, start menu), `oneros-wallpaper`, `oneros-lock`, `oneros-files`, `oneros-logs` and `oneros-tasks` and `oneros-rescue` work, all but the first on X11 only; the Wayland compositor is still a prototype in `prototypes/`.
+Native Linux desktop environment, Rust-first. Specifications are in `OnerOS-DE-docs/`, Rust crates in `crates/`. `oneros-session`, `oneros-wm`, `oneros-panel` (panel, dock, start menu), `oneros-wallpaper`, `oneros-lock`, `oneros-files`, `oneros-logs` and `oneros-tasks` and `oneros-rescue` and `oneros-agent` work, all but the first on X11 only; the Wayland compositor is still a prototype in `prototypes/`.
 
 @OnerOS-DE-docs/SKILLS/AGENTS.md
 

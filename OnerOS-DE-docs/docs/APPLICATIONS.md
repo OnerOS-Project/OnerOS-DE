@@ -12,7 +12,7 @@ An application implements `App` from `oneros-ui`: it takes input and draws, and 
 
 - **Six layouts:** list, details (kind, rights, owner), compact, grid, tiles, large icons. They are offered below their button when the pointer rests on it for a quarter of a second, or after a click.
 - **Pinned folders** have a part of their own in the side bar: "Przypnij do paska" in the menu of a folder, or of free space for the folder that is shown.
-- **Drives that are not mounted** are listed from what udev knows, with nothing running for it. A click mounts one with `udisksctl` (UDisks 2) and goes there; removable disks can be let go in their menu. Swap, EFI, recovery and hidden partitions are left out. Where the rules of the system want a password, mounting fails with a message: there is no agent yet that could ask.
+- **Drives that are not mounted** are listed from what udev knows, with nothing running for it. A click mounts one with `udisksctl` (UDisks 2) and goes there; removable disks can be let go in their menu. Swap, EFI, recovery and hidden partitions are left out. Where the rules of the system want a password, [`oneros-agent`](SESSION.md#asking-for-a-password) asks for it; a nested session does not ask, and mounting fails with a message.
 - Hidden files are paler in every layout, also their icons.
 - Layout, hidden files, details and pinned folders are kept in `~/.config/oneros/files.conf`.
 - Tabs, sorting by a click on a column, details with the start of a text file. Below 940 pixels there are no details, and the buttons for cutting and so on are in the menu of the right button.

@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::os::fd::{AsFd as _, BorrowedFd};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -136,15 +137,26 @@ pub type Ended = Result<Option<Location>, String>;
 
 impl Change {
     pub fn start(device: &Path, name: &str, mount: bool) -> Result<Self, String> {
-        let child = Command::new(HELPER)
+        let mut command = Command::new(HELPER);
+        command
             .arg(if mount { "mount" } else { "unmount" })
-            // There is no terminal to ask for a password in.
-            .arg("--no-user-interaction")
             .arg("--block-device")
             .arg(device)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        // A test must not make the desktop around it ask for a password.
+        if oneros_core::lock::is_nested() {
+            command.arg("--no-user-interaction");
+        }
+        // SAFETY: one async-signal-safe call between fork and exec, without
+        // allocations or locks.
+        unsafe {
+            // Without a terminal the helper cannot ask in the one that the
+            // session was started from, where nobody looks.
+            command.pre_exec(|| Ok(nix::unistd::setsid().map(drop)?));
+        }
+        let child = command
             .spawn()
             .map_err(|_| format!("Brak programu {HELPER} (UDisks)."))?;
         Ok(Self {

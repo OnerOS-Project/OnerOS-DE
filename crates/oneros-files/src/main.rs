@@ -25,6 +25,7 @@ const FRAME: Frame = Frame {
     name: "oneros-files",
     size: (1080.0, 640.0),
     least: (640.0, 360.0),
+    dialog: false,
 };
 
 fn start() -> Result<PathBuf> {

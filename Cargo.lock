@@ -597,6 +597,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "oneros-agent"
+version = "0.0.0"
+dependencies = [
+ "nix 0.32.0",
+ "oneros-core",
+ "oneros-draw",
+ "oneros-ui",
+ "oneros-x11",
+ "rustbus",
+ "zeroize",
+]
+
+[[package]]
 name = "oneros-core"
 version = "0.0.0"
 dependencies = [

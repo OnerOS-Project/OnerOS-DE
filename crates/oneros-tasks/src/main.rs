@@ -15,6 +15,7 @@ const FRAME: Frame = Frame {
     name: "oneros-tasks",
     size: (1080.0, 660.0),
     least: (640.0, 420.0),
+    dialog: false,
 };
 
 fn main() -> ExitCode {

@@ -29,9 +29,7 @@ Tested on x86_64 in nested X11 sessions only.
 
 ## Next steps
 
-Asked for on 2026-12-28, in no agreed order. Panel and dock that hide and the choice of the icon theme are done, and so are layouts, pinned folders and mounting in the file manager, dragging windows to workspaces, Glass in our applications, refreshing the session, actions in Finder, default applications, editing the path in the file manager, and dragging and renaming icons of the desktop.
-
-- **Dialog for the administrator's password** when something needs it (a polkit agent).
+Everything asked for on 2026-12-28 has a first version. What was not tried yet is named in the documents of each part: real monitors, real drives, the real polkit and real sleep among others.
 
 ## P0 — Foundation requirements
 
