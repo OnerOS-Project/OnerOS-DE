@@ -10,8 +10,9 @@ use oneros_draw::{Fonts, Icon, Ink, NORMAL, Painter, Pixmap, STRONG, TextStyle};
 use oneros_x11::Backdrop;
 
 use crate::agenda::{Agenda, holiday, is_free};
+use crate::inbox::{List, Spot};
 use crate::menu::Action;
-use crate::notices::{Row, draw_tile};
+use crate::notices::Row;
 use crate::player::{Command, Repeat, Track};
 use crate::preferences::Page;
 use crate::system::{State, Toggle, Volume};
@@ -36,15 +37,8 @@ const FACE: f32 = 72.0;
 const MEDIA: f32 = 140.0;
 const COVER: f32 = 64.0;
 const EDGE: f32 = 12.0;
-/// Notifications: the line above them, each of them, and how many there are at
-/// once.
-const NOTICES: f32 = 38.0;
-const NOTICE: f32 = 54.0;
+/// Notifications that show at once.
 const MOST_NOTICES: usize = 4;
-/// Left of the text of a notification.
-const BESIDE: f32 = 52.0;
-/// For the text of a notification.
-pub const NOTICE_TEXT: f32 = INNER - BESIDE - 40.0;
 /// From the top of the calendar to its days.
 const MONTH: f32 = 62.0;
 const DAY: f32 = (INNER - 16.0) / 7.0;
@@ -72,10 +66,7 @@ enum Control {
     /// The events of the chosen day.
     Note,
     Media(Media),
-    /// Throw all notifications away, or one, or use it.
-    Clear,
-    Forget(u32),
-    Notice(u32),
+    Notices(Spot),
 }
 
 /// The parts of the music player.
@@ -183,10 +174,7 @@ pub struct Quick {
     agenda: Rc<Agenda>,
     clicked: Option<(Instant, i16, i16)>,
     track: Option<Track>,
-    notices: Vec<Row>,
-    /// The first of them on display, and the one with all of its text.
-    first: usize,
-    opened: Option<u32>,
+    list: List,
 }
 
 /// Minutes and seconds.
@@ -244,9 +232,7 @@ impl Quick {
             agenda,
             clicked: None,
             track: None,
-            notices: Vec::new(),
-            first: 0,
-            opened: None,
+            list: List::new(MOST_NOTICES),
         };
         quick.fit()?;
         Some(quick)
@@ -311,9 +297,8 @@ impl Quick {
     }
 
     fn height(&self) -> f32 {
-        let list = self.listed();
-        match list.last() {
-            Some((_, place)) => place.y + place.h + 4.0 + PADDING,
+        match self.list.height(self.list_place()) {
+            Some(height) => self.beside() + height + PADDING,
             None => self.beside() - GAP + PADDING,
         }
     }
@@ -324,43 +309,21 @@ impl Quick {
         self.below() + player
     }
 
-    /// Those on display, as many as there is room for.
-    fn listed(&self) -> Vec<(&Row, Place)> {
-        let mut y = self.beside() + NOTICES;
-        let mut list = Vec::new();
-        for row in self.notices.iter().skip(self.first).take(MOST_NOTICES) {
-            let more = if self.opened == Some(row.id) {
-                row.lines.len().saturating_sub(1)
-            } else {
-                0
-            };
-            let h = NOTICE + 17.0 * more as f32;
-            if y + h + 4.0 + PADDING > self.room {
-                break;
-            }
-            list.push((row, Place::new(PADDING, y, INNER, h)));
-            y += h;
-        }
-        list
+    fn list_place(&self) -> Place {
+        let top = self.beside();
+        Place::new(PADDING, top, INNER, self.room - PADDING - top)
     }
 
     /// Show these. Returns what the shell has to do.
     pub fn set_notices(&mut self, notices: Vec<Row>) -> Option<Action> {
         let before = self.height();
-        self.notices = notices;
+        let place = self.list_place();
+        self.list.set(notices, place);
         self.settle(before)
     }
 
     /// Something about the notifications has changed.
     fn settle(&mut self, before: f32) -> Option<Action> {
-        // No further than to where the last one is in sight.
-        let wanted = self.first.min(self.notices.len().saturating_sub(1));
-        for first in 0..=wanted {
-            self.first = first;
-            if first + self.listed().len() >= self.notices.len() {
-                break;
-            }
-        }
         if self.height() == before {
             return Some(Action::Redraw);
         }
@@ -452,16 +415,8 @@ impl Quick {
         }
         let media = self.media().into_iter().filter(|(.., can)| *can);
         list.extend(media.map(|(part, place, _)| (Control::Media(part), place)));
-        let notices = self.listed();
-        if !notices.is_empty() {
-            let (x, y) = (WIDTH - PADDING - 78.0, self.beside() + 5.0);
-            list.push((Control::Clear, Place::new(x, y, 72.0, 28.0)));
-        }
-        for (row, place) in notices {
-            let close = Place::new(place.x + place.w - 36.0, place.y + 26.0, 30.0, 24.0);
-            list.push((Control::Forget(row.id), close));
-            list.push((Control::Notice(row.id), place));
-        }
+        let notices = self.list.controls(self.list_place()).into_iter();
+        list.extend(notices.map(|(spot, place)| (Control::Notices(spot), place)));
         list
     }
 
@@ -588,16 +543,12 @@ impl Quick {
                     return Some(Action::Switch(toggle));
                 }
             }
-            Control::Clear => return Some(Action::ClearNotices),
-            Control::Forget(id) => return Some(Action::ForgetNotice(id)),
-            Control::Notice(id) => {
-                let row = self.notices.iter().find(|row| row.id == id)?;
-                if row.opens {
-                    return Some(Action::OpenNotice(id));
-                }
-                let before = self.height();
-                self.opened = (self.opened != Some(id)).then_some(id);
-                return self.settle(before);
+            Control::Notices(spot) => {
+                let (before, place) = (self.height(), self.list_place());
+                return match self.list.click(spot, place) {
+                    Some(action) => Some(action),
+                    None => self.settle(before),
+                };
             }
             Control::Screenshot => return Some(Action::Screenshot),
             Control::Mute => {
@@ -671,24 +622,13 @@ impl Quick {
             self.current = Some(Control::Month);
             return Some(Action::Redraw);
         }
-        let notices = matches!(
-            self.current,
-            Some(Control::Clear | Control::Forget(_) | Control::Notice(_))
-        );
-        if notices {
-            let last = self.first + self.listed().len() >= self.notices.len();
-            let before = self.height();
-            match up {
-                true => self.first = self.first.checked_sub(1)?,
-                false if last => return None,
-                false => self.first += 1,
+        if let Some(Control::Notices(_)) = self.current {
+            let (before, place) = (self.height(), self.list_place());
+            if !self.list.scroll(up, place) {
+                return None;
             }
-            self.current = Some(Control::Clear);
-            if self.height() == before {
-                return Some(Action::Redraw);
-            }
-            self.fit()?;
-            return Some(Action::Resize);
+            self.current = Some(Control::Notices(Spot::Clear));
+            return self.settle(before);
         }
         let slider = match self.current {
             Some(Control::Track(slider)) => slider,
@@ -779,12 +719,7 @@ impl Quick {
                 },
             }
             .to_owned(),
-            Some(Control::Clear) => "Usuń wszystkie powiadomienia".to_owned(),
-            Some(Control::Forget(_)) => "Usuń powiadomienie".to_owned(),
-            Some(Control::Notice(id)) => {
-                let row = self.notices.iter().find(|row| row.id == id);
-                row.map(|row| row.app.clone()).unwrap_or_default()
-            }
+            Some(Control::Notices(spot)) => self.list.hint(spot),
             Some(Control::Screenshot) => "Zrzut ekranu do folderu obrazów".to_owned(),
             Some(Control::Track(Slider::Brightness)) if !self.has_light() => {
                 "Jasność: tylko podgląd w oknie".to_owned()
@@ -823,12 +758,7 @@ impl Quick {
             .rounded(PADDING, clock, INNER, card, CARD, look.highlight);
         for (control, place) in self.controls() {
             match control {
-                Control::Mute
-                | Control::Track(_)
-                | Control::Media(_)
-                | Control::Clear
-                | Control::Forget(_)
-                | Control::Notice(_) => {}
+                Control::Mute | Control::Track(_) | Control::Media(_) | Control::Notices(_) => {}
                 Control::Clock => self.draw_clock(fonts, look, now, place),
                 Control::Day(day) => self.draw_day(fonts, look, day, place),
                 Control::Note => self.draw_note(fonts, look, place),
@@ -841,7 +771,14 @@ impl Quick {
         if self.has_player() {
             self.draw_player(fonts, look);
         }
-        self.draw_notices(fonts, look, now);
+        let place = self.list_place();
+        let current = match self.current {
+            Some(Control::Notices(spot)) => Some(spot),
+            _ => None,
+        };
+        let painter = &mut self.painter;
+        self.list
+            .draw(painter, fonts, look, (now, self.scale), place, current);
         if self.month.is_some() {
             let middle = clock + FACE + MONTH - 13.0;
             let names = ["pn", "wt", "śr", "cz", "pt", "so", "nd"];
@@ -1034,74 +971,6 @@ impl Quick {
         }
     }
 
-    fn draw_notices(&mut self, fonts: &mut Fonts, look: &Look, now: &DateTime<Local>) {
-        let list: Vec<(Row, Place)> = self
-            .listed()
-            .into_iter()
-            .map(|(row, place)| (row.clone(), place))
-            .collect();
-        let Some((_, last)) = list.last() else {
-            return;
-        };
-        let top = self.beside();
-        let height = last.y + last.h + 4.0 - top;
-        let painter = &mut self.painter;
-        painter.rounded(PADDING, top, INNER, height, CARD, look.highlight);
-        let (x, middle) = (PADDING + EDGE, top + 19.0);
-        let count = self.notices.len();
-        let title = if count > list.len() {
-            format!("Powiadomienia ({count})")
-        } else {
-            "Powiadomienia".to_owned()
-        };
-        painter.text(fonts, &title, x, middle, STRONG, TEXT);
-        let clear = WIDTH - PADDING - 78.0;
-        if self.current == Some(Control::Clear) {
-            painter.rounded(clear, top + 5.0, 72.0, 28.0, 7.0, look.line);
-        }
-        painter.centered(fonts, "Wyczyść", clear + 36.0, middle, SMALL, SOFT);
-        for (row, Place { x, y, w, h }) in list {
-            let forget = self.current == Some(Control::Forget(row.id));
-            let pointed = forget || self.current == Some(Control::Notice(row.id));
-            if pointed {
-                painter.rounded(x + 4.0, y, w - 8.0, h, 8.0, look.line);
-            }
-            let picture = row.picture.as_ref();
-            draw_tile(
-                painter,
-                look,
-                picture,
-                Icon::Info,
-                (x + 10.0, y + 10.0),
-                32.0,
-            );
-            let age = row.age(now);
-            let used = fonts.width(&age, SMALL, self.scale);
-            let end = x + w - 14.0;
-            painter.text(fonts, &age, end - used, y + 16.0, SMALL, look.muted);
-            let left = x + BESIDE;
-            let room = end - used - 8.0 - left;
-            painter.text_within(fonts, &row.title, left, y + 16.0, STRONG, TEXT, room);
-            let all = self.opened == Some(row.id);
-            let lines = if all { row.lines.len() } else { 1 };
-            for (at, line) in row.lines.iter().take(lines).enumerate() {
-                let middle = y + 36.0 + 17.0 * at as f32;
-                // The first of several says that there is more.
-                let line = if !all && row.lines.len() > 1 {
-                    &format!("{line} …")
-                } else {
-                    line
-                };
-                painter.text_within(fonts, line, left, middle, NORMAL, SOFT, NOTICE_TEXT);
-            }
-            if pointed {
-                let (x, y) = (x + w - 36.0, y + 26.0);
-                let color = if forget { TEXT } else { look.muted };
-                painter.icon(Icon::Close, x + 9.0, y + 6.0, 12.0, color);
-            }
-        }
-    }
-
     fn draw_note(&mut self, fonts: &mut Fonts, look: &Look, place: Place) {
         let Place { x, y, w, h } = place;
         let day = self.chosen();
@@ -1248,17 +1117,7 @@ mod tests {
         quick.click(x, y)
     }
 
-    fn row(id: u32) -> Row {
-        Row {
-            id,
-            title: format!("Wiadomość {id}"),
-            app: "poczta".to_owned(),
-            lines: vec!["Pierwszy wiersz".to_owned(), "drugi".to_owned()],
-            when: Local::now(),
-            picture: None,
-            opens: id == 1,
-        }
-    }
+    use crate::inbox::tests::row;
 
     #[test]
     fn notifications_come_last_and_fit() {
@@ -1277,28 +1136,19 @@ mod tests {
         }
         let mut quick = quick(true, true);
         quick.set_notices((1..=9).map(row).collect());
-        assert_eq!(quick.listed().len(), MOST_NOTICES);
-        assert_eq!(
-            click(&mut quick, Control::Clear),
-            Some(Action::ClearNotices)
-        );
-        let open = click(&mut quick, Control::Notice(1));
-        assert_eq!(open, Some(Action::OpenNotice(1)));
+        let spot = |spot| Control::Notices(spot);
+        let clear = click(&mut quick, spot(Spot::Clear));
+        assert_eq!(clear, Some(Action::ClearNotices));
         let before = quick.height();
-        assert_eq!(click(&mut quick, Control::Notice(2)), Some(Action::Resize));
+        let open = click(&mut quick, spot(Spot::Notice(2)));
+        assert_eq!(open, Some(Action::Resize));
         assert_eq!(quick.height(), before + 17.0);
-        click(&mut quick, Control::Notice(2));
-        // The wheel goes through all of them, and no further.
-        quick.current = Some(Control::Clear);
-        for _ in 0..5 {
-            assert_eq!(quick.scroll(false), Some(Action::Redraw));
-        }
-        assert_eq!(quick.scroll(false), None);
-        assert_eq!(quick.listed().last().unwrap().0.id, 9);
-        let forget = click(&mut quick, Control::Forget(9));
-        assert_eq!(forget, Some(Action::ForgetNotice(9)));
+        let (x, y) = center(&quick, spot(Spot::Notice(2)));
+        quick.point(x, y);
+        // The one with all of its text is still among them.
+        assert_eq!(quick.scroll(false), Some(Action::Redraw));
         quick.set_notices((1..=2).map(row).collect());
-        assert_eq!((quick.first, quick.listed().len()), (0, 2));
+        assert_eq!(quick.scroll(false), None);
     }
 
     #[test]

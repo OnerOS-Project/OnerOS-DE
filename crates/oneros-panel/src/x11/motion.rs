@@ -232,7 +232,7 @@ impl Shell {
     /// Popups that belong to a bar bring it back.
     pub(super) fn show_bar_for(&mut self, menu: &Content) -> Result<()> {
         match menu {
-            Content::Start(_) => self.hide_bar(Side::Dock, false),
+            Content::Start(_) | Content::Inbox(_) => self.hide_bar(Side::Dock, false),
             Content::Finder(_) | Content::Quick(_) => self.hide_bar(Side::Panel, false),
             _ => Ok(()),
         }
@@ -243,7 +243,7 @@ impl Shell {
         let rise = self.pixels(RISE) as i32;
         let from = match menu {
             _ if !self.appearance.animations => 0,
-            Content::Start(_) => rise,
+            Content::Start(_) | Content::Inbox(_) => rise,
             Content::Finder(_) | Content::Quick(_) | Content::Notice(_) => -rise,
             Content::Desktop(_)
             | Content::Overview(_)

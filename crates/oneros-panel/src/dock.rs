@@ -1,6 +1,6 @@
 //! The floating dock: one icon per application.
 
-use oneros_draw::{Fonts, Painter, Pixmap};
+use oneros_draw::{Fonts, Icon, Painter, Pixmap};
 use oneros_x11::Backdrop;
 
 use crate::apps::App;
@@ -97,6 +97,8 @@ pub fn items(apps: &[App], docked: &[usize], tasks: &[Task]) -> Vec<Item> {
 pub enum Target {
     Launcher,
     Item(usize),
+    /// The notifications.
+    Bell,
 }
 
 pub struct Dock {
@@ -111,6 +113,9 @@ pub struct Dock {
     /// How much larger an icon gets that has risen, as a share of its size.
     pub zoom: f32,
     pub menu_open: bool,
+    /// Some notifications are new, or all of them are on display.
+    pub unread: bool,
+    pub bell_open: bool,
     /// Application that is being dragged, and its left edge.
     pub dragged: Option<(usize, f32)>,
 }
@@ -124,9 +129,9 @@ impl Dock {
             44.0
         };
         // What does not fit is left out; it is still in the window list.
-        let room = screen.0 - 2.0 * GAP - 2.0 * PADDING - button - SEPARATOR;
+        let room = screen.0 - 2.0 * GAP - 2.0 * PADDING - 2.0 * (button + SEPARATOR);
         items.truncate((room / (button + 2.0)).max(0.0) as usize);
-        let width = 2.0 * PADDING + button + Self::items_width(button, items.len());
+        let width = 2.0 * (PADDING + button) + SEPARATOR + Self::items_width(button, items.len());
         let size = |v: f32| (v * scale).round() as u32;
         Some(Self {
             painter: Painter::new(scale, (size(width), size(button + 6.0)))?,
@@ -137,6 +142,8 @@ impl Dock {
             raised: Vec::new(),
             zoom: 0.2,
             menu_open: false,
+            unread: false,
+            bell_open: false,
             dragged: None,
         })
     }
@@ -160,6 +167,16 @@ impl Dock {
     /// Left edge of an item.
     fn left(&self, index: usize) -> f32 {
         PADDING + self.button + SEPARATOR + index as f32 * (self.button + 2.0)
+    }
+
+    /// Left edge of the bell.
+    fn bell_left(&self) -> f32 {
+        PADDING + self.button + Self::items_width(self.button, self.items.len()) + SEPARATOR
+    }
+
+    /// Middle of the bell in device pixels.
+    pub fn bell(&self) -> i32 {
+        ((self.bell_left() + self.button / 2.0) * self.scale) as i32
     }
 
     /// Middle of an item in device pixels.
@@ -188,6 +205,9 @@ impl Dock {
         let within = |left: f32| (left..left + self.button).contains(&x);
         if within(PADDING) {
             return Some(Target::Launcher);
+        }
+        if within(self.bell_left()) {
+            return Some(Target::Bell);
         }
         (0..self.items.len())
             .find(|index| within(self.left(*index)))
@@ -255,6 +275,24 @@ impl Dock {
         }
 
         let size = if button < 44.0 { 18.0 } else { 20.0 };
+        let x = self.bell_left();
+        let line = (x - SEPARATOR / 2.0).floor();
+        self.painter
+            .fill(line, center.1 - 11.0, 1.0, 22.0, look.line);
+        if self.bell_open || self.hover == Some(Target::Bell) {
+            self.painter
+                .rounded(x, top, button, button, 8.0, look.highlight);
+        }
+        let height = self.height(Target::Bell);
+        let (middle, up) = (x + button / 2.0, center.1 - 2.0 * height);
+        let large = size * (1.0 + self.zoom * height);
+        let half = large / 2.0;
+        self.painter
+            .icon(Icon::Bell, middle - half, up - half, large, SOFT);
+        if self.unread {
+            let (x, y) = (middle + half - 6.0, up - half);
+            self.painter.rounded(x, y, 8.0, 8.0, 4.0, look.accent);
+        }
         // The dragged item comes last, above the others.
         let held = self.dragged.and_then(|(app, left)| {
             let held = |item: &Item| item.app == Some(app);
@@ -406,6 +444,11 @@ mod tests {
             assert_eq!(at(1.0), None);
             assert_eq!(at(PADDING + 2.0), Some(Target::Launcher));
             assert_eq!(at(dock.left(1) + 2.0), Some(Target::Item(1)));
+            let bell = dock.bell_left();
+            assert_eq!(at(bell + 2.0), Some(Target::Bell));
+            assert_eq!(at(bell - 2.0), None);
+            let width = dock.picture().width() as f32 / scale;
+            assert!((width - bell - dock.button - PADDING).abs() < 1.0);
             assert_eq!(at(width - 1.0), None);
         }
         assert!(Dock::new(1.0, (1.0, 1.0), Vec::new()).is_some());

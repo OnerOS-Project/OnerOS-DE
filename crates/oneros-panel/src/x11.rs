@@ -8,6 +8,7 @@ mod notices;
 mod preferences;
 mod screen;
 mod stages;
+mod tray;
 mod typing;
 mod windows;
 
@@ -45,6 +46,7 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use self::tray::Corner;
 use crate::Result;
 use crate::agenda::Agenda;
 use crate::apps::{self, Apps};
@@ -54,6 +56,7 @@ use crate::context::{self, Context, Notice};
 use crate::dock::{self, Dock, Target, Task};
 use crate::files::{self, Kind};
 use crate::finder::{self, Chosen, Finder};
+use crate::inbox::{self, Inbox};
 use crate::leave::Abilities;
 use crate::menu::{self, Action, Menu};
 use crate::naming::{self, Naming};
@@ -138,6 +141,7 @@ enum Content {
     Offer(Offer),
     Project(Project),
     Naming(Naming),
+    Inbox(Inbox),
 }
 
 impl Content {
@@ -152,6 +156,7 @@ impl Content {
             Self::Offer(menu) => menu.picture(),
             Self::Project(menu) => menu.picture(),
             Self::Naming(menu) => menu.picture(),
+            Self::Inbox(menu) => menu.picture(),
         }
     }
 
@@ -165,6 +170,7 @@ impl Content {
             Self::Offer(_) => offer::RADIUS,
             Self::Project(_) => project::RADIUS,
             Self::Naming(_) => naming::RADIUS,
+            Self::Inbox(_) => inbox::RADIUS,
         }
     }
 
@@ -179,6 +185,7 @@ impl Content {
             Self::Offer(menu) => menu.prepare(look, backdrop),
             Self::Project(menu) => menu.prepare(look, backdrop),
             Self::Naming(menu) => menu.prepare(look, backdrop),
+            Self::Inbox(menu) => menu.prepare(look, backdrop),
         }
     }
 
@@ -193,6 +200,7 @@ impl Content {
             Self::Offer(menu) => menu.draw(fonts, look),
             Self::Project(menu) => menu.draw(fonts, look),
             Self::Naming(menu) => menu.draw(fonts, look),
+            Self::Inbox(menu) => menu.draw(fonts, look, &chrono::Local::now()),
         }
     }
 
@@ -207,6 +215,7 @@ impl Content {
             Self::Offer(menu) => menu.point(x, y),
             Self::Project(menu) => menu.point(x, y),
             Self::Naming(menu) => menu.point(x, y),
+            Self::Inbox(menu) => menu.point(x, y),
         }
     }
 
@@ -221,6 +230,7 @@ impl Content {
             Self::Offer(menu) => Some(menu.click(x, y)),
             Self::Project(menu) => menu.click(x, y),
             Self::Naming(menu) => Some(menu.click(x, y)),
+            Self::Inbox(menu) => menu.click(x, y),
         }
     }
 
@@ -229,6 +239,7 @@ impl Content {
             Self::Start(menu) => menu.scroll(down),
             Self::Finder(menu) => menu.scroll(down),
             Self::Quick(menu) => menu.scroll(!down),
+            Self::Inbox(menu) => menu.scroll(!down),
             _ => None,
         }
     }
@@ -244,6 +255,7 @@ impl Content {
             Self::Offer(menu) => menu.key(key),
             Self::Project(menu) => menu.key(key),
             Self::Naming(menu) => Some(menu.key(key, held)),
+            Self::Inbox(menu) => menu.key(key),
         }
     }
 
@@ -448,6 +460,7 @@ struct Shell {
     post: Option<Post>,
     notices: Notices,
     notices_window: Option<Window>,
+    tray: Corner,
     /// The session manager, if it started us.
     session: Option<Pid>,
 }
@@ -499,6 +512,7 @@ pub fn run(options: Options) -> Result<()> {
     shell.read_desktop()?;
     shell.on_minute()?;
     shell.listen_for_notices();
+    shell.listen_to_tray();
     if displays {
         shell.open_settings(Page::Displays)?;
     }
@@ -557,6 +571,10 @@ pub fn run(options: Options) -> Result<()> {
             sources.push(PollFd::new(post.as_fd(), PollFlags::POLLIN));
             sources.len() - 1
         });
+        let tray = shell.tray.line.as_ref().map(|tray| {
+            sources.push(PollFd::new(tray.as_fd(), PollFlags::POLLIN));
+            sources.len() - 1
+        });
         let music = sources.len();
         if let Some(player) = &shell.player {
             sources.push(PollFd::new(player.as_fd(), PollFlags::POLLIN));
@@ -567,9 +585,12 @@ pub fn run(options: Options) -> Result<()> {
         }
         let ready = |at: usize| sources.get(at).is_some_and(|s| s.any() == Some(true));
         let [clock, search, icons, music] = [1, 2, 3, music].map(ready);
-        let post = post.is_some_and(ready);
+        let [post, tray] = [post, tray].map(|at| at.is_some_and(ready));
         if post {
             shell.read_post()?;
+        }
+        if tray {
+            shell.read_tray()?;
         }
         if music {
             shell.show_player()?;
@@ -583,7 +604,8 @@ pub fn run(options: Options) -> Result<()> {
         if clock {
             shell.apps.reap();
             shell.set_clock(timer.next()?)?;
-            if matches!(&shell.popup, Some(p) if matches!(p.menu, Content::Quick(_))) {
+            if matches!(&shell.popup, Some(p) if matches!(p.menu, Content::Quick(_) | Content::Inbox(_)))
+            {
                 shell.show_menu()?;
             }
             shell.on_minute()?;
@@ -705,6 +727,7 @@ impl Shell {
             post: None,
             notices: Notices::default(),
             notices_window: None,
+            tray: Corner::default(),
             session,
         })
     }
@@ -780,6 +803,8 @@ impl Shell {
             view.appearance = self.appearance.clone();
         }
         self.show_notices()?;
+        // The icon theme may be another one.
+        self.show_tray()?;
         self.show_ground()
     }
 
@@ -870,6 +895,8 @@ impl Shell {
         dock.hover = self.dock.hover;
         dock.raised = std::mem::take(&mut self.dock.raised);
         dock.menu_open = self.dock.menu_open;
+        dock.bell_open = self.dock.bell_open;
+        dock.unread = self.notices.unread;
         dock.dragged = self.dock.dragged;
         let size = whole(dock.picture());
         let gap = self.pixels(dock::GAP);
@@ -1377,10 +1404,15 @@ impl Shell {
 
     /// Place for something of this size, centred above an item of the dock.
     fn above_item(&self, index: usize, picture: &Pixmap) -> Area {
+        self.above_dock(self.dock.middle(index), picture)
+    }
+
+    /// The same above this device pixel of the dock.
+    fn above_dock(&self, middle: i32, picture: &Pixmap) -> Area {
         let size = whole(picture);
         let gap = self.pixels(dock::GAP) as i32;
         self.fit(Area {
-            x: self.dock_area.x + self.dock.middle(index) - size.width as i32 / 2,
+            x: self.dock_area.x + middle - size.width as i32 / 2,
             y: self.dock_area.y - gap - size.height as i32,
             ..size
         })
@@ -1407,8 +1439,16 @@ impl Shell {
             return Ok(());
         }
         let was_open = self.popup.is_some();
-        if e.detail == 1 {
+        let tray = self.view.tray_at(e.event_x);
+        if e.detail == 1 || (e.detail == 3 && tray.is_some()) {
             self.close_menu()?;
+        }
+        if let Some(spot) = tray {
+            return if was_open {
+                Ok(())
+            } else {
+                self.tray_click(spot, e)
+            };
         }
         if let Some(index) = self.view.workspace_at(e.event_x) {
             let Workspaces { count, current, .. } = *self.view.workspaces();
@@ -1483,6 +1523,7 @@ impl Shell {
         self.hide_previews()?;
         let index = match target {
             Some(Target::Launcher) if button == 1 && !was_open => return self.open_menu(),
+            Some(Target::Bell) if button == 1 && !was_open => return self.open_inbox(),
             Some(Target::Item(index)) => index,
             _ => return Ok(()),
         };
@@ -1878,7 +1919,7 @@ impl Shell {
         let Some(mut quick) = quick else {
             return Ok(());
         };
-        self.see_notices(&mut quick)?;
+        quick.set_notices(self.see_notices()?);
         let size = whole(quick.picture());
         let area = self.fit(Area {
             x: self.stage.x + self.stage.width as i32
@@ -2009,10 +2050,16 @@ impl Shell {
     fn resize_menu(&mut self) -> Result<()> {
         if let Some(mut popup) = self.popup.take() {
             let size = whole(popup.menu.picture());
+            // This one stands on the dock.
+            let lower = if matches!(popup.menu, Content::Inbox(_)) {
+                popup.area.height as i32 - size.height as i32
+            } else {
+                0
+            };
             popup.area = self.fit(Area {
-                width: size.width,
-                height: size.height,
-                ..popup.area
+                x: popup.area.x,
+                y: popup.area.y + lower,
+                ..size
             });
             self.place(popup.window, popup.area)?;
             self.round(popup.window, popup.area, popup.menu.radius())?;
@@ -2096,6 +2143,7 @@ impl Shell {
             self.dock.menu_open = false;
             return self.ungrab();
         }
+        self.dock.bell_open = matches!(menu, Content::Inbox(_));
         menu.draw(&mut self.fonts, &self.look, &self.apps);
         self.show_bar_for(&menu)?;
         let start = self.slide_from(&menu, area);
@@ -2177,6 +2225,7 @@ impl Shell {
                 self.conn.destroy_window(under.window)?;
             }
             self.dock.menu_open = false;
+            self.dock.bell_open = false;
             self.leave_bars();
             self.show_dock()?;
             self.show_typing()?;
@@ -2291,6 +2340,9 @@ impl Shell {
             Action::OpenNotice(id) => self.open_notice(id),
             Action::ForgetNotice(id) => self.forget_notice(id),
             Action::ClearNotices => self.clear_notices(),
+            Action::UseTray(key) => self.use_tray(key),
+            Action::OpenTray(id, from) => self.open_tray(id, from),
+            Action::ChooseTray(id) => self.choose_tray(id),
             Action::Resize => self.resize_menu(),
             Action::Lock => self.lock(),
             Action::Power(power) => {

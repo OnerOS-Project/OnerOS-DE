@@ -1,6 +1,7 @@
 //! What the panel looks like. Independent of the display server.
 
 use oneros_draw::{Fonts, Icon, NORMAL, Painter, Pixmap, STRONG};
+use oneros_icons::Face;
 use oneros_x11::Backdrop;
 
 use oneros_ui::Text;
@@ -17,6 +18,8 @@ const ICON_STEP: f32 = 26.0;
 const CLOCK_WIDTH: f32 = 190.0;
 const SHORT_CLOCK_WIDTH: f32 = 54.0;
 const IDLE_HINT: &str = "Szukaj w OnerOS";
+/// Icons of programs at once, on small screens and others.
+const MOST_ICONS: (usize, usize) = (3, 8);
 /// Screens up to this width get the small panel.
 const SMALL: f32 = 800.0;
 
@@ -42,6 +45,14 @@ pub struct Span {
     pub width: u32,
 }
 
+/// Part of the tray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Icon(usize),
+    /// The way to the icons from this one on, which have no room.
+    More(usize),
+}
+
 pub struct View {
     painter: Painter,
     look: Look,
@@ -52,6 +63,8 @@ pub struct View {
     workspaces: Workspaces,
     /// Notifications wait that nobody has looked at.
     unread: bool,
+    /// Icons of programs, and whether they want to be looked at.
+    tray: Vec<(Face, bool)>,
     clock: Clock,
     typing: Option<Typing>,
 }
@@ -88,6 +101,7 @@ impl View {
             height: pixels.1 as f32 / scale,
             workspaces: Workspaces::default(),
             unread: false,
+            tray: Vec::new(),
             clock: Clock::default(),
             typing: None,
         })
@@ -171,9 +185,70 @@ impl View {
         self.width - self.clock_width() - 3.0 * ICON_STEP
     }
 
+    /// How many icons of programs show, and whether there are more.
+    fn tray_count(&self) -> (usize, bool) {
+        let most = if self.width <= SMALL {
+            MOST_ICONS.0
+        } else {
+            MOST_ICONS.1
+        };
+        if self.tray.len() <= most {
+            (self.tray.len(), false)
+        } else {
+            (most - 1, true)
+        }
+    }
+
+    /// Left edge of the icons of programs.
+    fn tray_left(&self) -> f32 {
+        let (count, more) = self.tray_count();
+        self.status() - (count + usize::from(more)) as f32 * ICON_STEP
+    }
+
+    /// What lies at this device pixel, if it belongs to the tray.
+    pub fn tray_at(&self, x: i16) -> Option<Spot> {
+        let (count, more) = self.tray_count();
+        let from = self.tray_left() - ICON_STEP / 4.0;
+        let at = ((f32::from(x) / self.scale - from) / ICON_STEP).floor();
+        let at = (at >= 0.0).then_some(at as usize)?;
+        match at {
+            _ if at < count => Some(Spot::Icon(at)),
+            _ if at == count && more => Some(Spot::More(count)),
+            _ => None,
+        }
+    }
+
+    pub fn set_tray(&mut self, fonts: &mut Fonts, tray: Vec<(Face, bool)>) -> Option<Span> {
+        if tray == self.tray {
+            return None;
+        }
+        self.tray = tray;
+        // The search field may move.
+        Some(self.draw_all(fonts))
+    }
+
+    fn draw_tray(&mut self, fonts: &mut Fonts) {
+        let (left, middle) = (self.tray_left(), self.height / 2.0);
+        let (count, more) = self.tray_count();
+        for (at, (face, urgent)) in self.tray.iter().take(count).enumerate() {
+            let x = left + at as f32 * ICON_STEP;
+            face.draw(&mut self.painter, fonts, (x + 8.0, middle), 12.0, SOFT);
+            if *urgent {
+                let color = self.look.accent;
+                let y = middle - 11.0;
+                self.painter.rounded(x + 13.0, y, 6.0, 6.0, 3.0, color);
+            }
+        }
+        if more {
+            let x = left + count as f32 * ICON_STEP;
+            self.painter
+                .icon(Icon::Down, x + 1.0, middle - 7.0, 14.0, SOFT);
+        }
+    }
+
     fn search(&self) -> (f32, f32) {
         let workspaces = MARGIN + self.workspaces.count as f32 * WORKSPACE_WIDTH;
-        search_field(self.width, workspaces, self.status())
+        search_field(self.width, workspaces, self.tray_left())
     }
 
     /// Returns what changed, if anything did.
@@ -182,6 +257,7 @@ impl View {
         self.workspaces = other.workspaces.clone();
         self.clock = other.clock.clone();
         self.unread = other.unread;
+        self.tray.clone_from(&other.tray);
     }
 
     pub fn set_workspaces(&mut self, fonts: &mut Fonts, workspaces: Workspaces) -> Option<Span> {
@@ -227,6 +303,7 @@ impl View {
             let x = status + index as f32 * ICON_STEP;
             self.painter.icon(icon, x, middle - 8.0, 16.0, SOFT);
         }
+        self.draw_tray(fonts);
         self.draw_workspaces(fonts);
         self.draw_clock(fonts);
         self.span(0.0, self.width)
@@ -407,6 +484,32 @@ mod tests {
         );
         assert_eq!(pixel(&blue, 12, 20), BAR);
         assert_eq!(pixel(&blue, 40, 20).to_string(), "#60a5fa");
+    }
+
+    #[test]
+    fn icons_of_programs_find_their_place() {
+        for (screen, scale) in [(1280, 1.0), (640, 1.0), (2560, 2.0)] {
+            let (mut view, mut fonts) = view(screen, scale, "");
+            let status = view.status();
+            assert_eq!(view.tray_at((status * scale) as i16 - 2), None);
+            for count in [1, 3, 8, 20] {
+                let tray = vec![(Face::Letter('A'), true); count];
+                assert!(view.set_tray(&mut fonts, tray.clone()).is_some());
+                assert_eq!(view.set_tray(&mut fonts, tray), None);
+                assert_eq!(view.status(), status, "the rest stays");
+                let (left, width) = view.search();
+                assert!(left + width <= view.tray_left());
+                let at = |n: usize| {
+                    let x = view.tray_left() + 8.0 + n as f32 * ICON_STEP;
+                    view.tray_at((x * scale) as i16)
+                };
+                assert_eq!(at(0), Some(Spot::Icon(0)));
+                let (shown, more) = view.tray_count();
+                assert_eq!(more, shown < count);
+                assert_eq!(at(shown), more.then_some(Spot::More(shown)));
+                assert_eq!(view.tray_at((status * scale) as i16 + 8), None);
+            }
+        }
     }
 
     #[test]

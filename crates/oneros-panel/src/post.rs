@@ -5,36 +5,23 @@
 //! something. Programs wait for its answer, and never for the shell.
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read as _, Write as _};
-use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use nix::errno::Errno;
-use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use oneros_core::bus::refusal;
 use oneros_core::folders::from_uri;
 use oneros_draw::Pixmap;
-use rustbus::connection::Timeout;
-use rustbus::message_builder::{DynamicHeader, MarshalledMessage};
+use rustbus::message_builder::MarshalledMessage;
 use rustbus::wire::errors::UnmarshalError;
 use rustbus::wire::marshal::traits::SignatureBuffer;
 use rustbus::wire::unmarshal::traits::Variant;
 use rustbus::wire::unmarshal::{UnmarshalContext, UnmarshalResult};
-use rustbus::{MessageBuilder, RpcConn, Signature, Unmarshal, signature, standard_messages};
+use rustbus::{MessageBuilder, Signature, Unmarshal, signature};
+
+use crate::service::{Bus, End, Error, Line};
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
-const ANSWER: Timeout = Timeout::Duration(Duration::from_secs(2));
-/// Do not wait behind another program that shows notifications.
-const DO_NOT_QUEUE: u32 = 4;
-/// The bus may still know the shell before us, after a restart.
-const ATTEMPTS: u32 = 10;
-const AGAIN: Duration = Duration::from_millis(200);
 /// Pixels of a picture, enough for a double scale.
 const PICTURE: u32 = 96;
 const LONGEST_TITLE: usize = 200;
@@ -52,8 +39,6 @@ const DESCRIPTION: &str = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Ob
 <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
 <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
 </interface></node>"#;
-
-type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Urgency {
@@ -122,141 +107,47 @@ pub enum Word {
     Chosen(u32, String),
 }
 
-/// The thread, as the shell sees it. It ends when this is dropped.
-pub struct Post {
-    words: Sender<Word>,
-    news: Receiver<News>,
-    wake: UnixStream,
+/// The thread, as the shell sees it.
+pub type Post = Line<Word, News>;
+
+pub fn listen() -> std::io::Result<Post> {
+    Line::start("post", "notifications", work)
 }
 
-impl Post {
-    pub fn listen() -> std::io::Result<Self> {
-        let (wake, end) = UnixStream::pair()?;
-        wake.set_nonblocking(true)?;
-        end.set_nonblocking(true)?;
-        let (words, orders) = channel();
-        let (tell, news) = channel();
-        let thread = std::thread::Builder::new().name("post".to_owned());
-        thread.spawn(move || {
-            if let Err(error) = listen(end, &orders, &tell) {
-                oneros_core::note!("oneros-panel: notifications: {error}");
-            }
-        })?;
-        Ok(Self { words, news, wake })
-    }
-
-    pub fn tell(&mut self, word: Word) {
-        // Fails only when the thread has ended, which `news` finds out.
-        if self.words.send(word).is_ok() {
-            let _ = self.wake.write(&[1]);
-        }
-    }
-
-    /// What came since the last time, and whether there can be more.
-    pub fn news(&mut self) -> (Vec<News>, bool) {
-        let open = drain(&mut self.wake);
-        (self.news.try_iter().collect(), open)
-    }
-}
-
-impl AsFd for Post {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.wake.as_fd()
-    }
-}
-
-/// Returns whether the other end is still there.
-fn drain(stream: &mut UnixStream) -> bool {
-    let mut bytes = [0; 64];
-    loop {
-        match stream.read(&mut bytes) {
-            Ok(0) => return false,
-            Ok(_) => {}
-            Err(error) => return error.kind() == ErrorKind::WouldBlock,
-        }
-    }
-}
-
-fn listen(mut end: UnixStream, orders: &Receiver<Word>, tell: &Sender<News>) -> Result<(), Error> {
-    let conn = match RpcConn::session_conn(ANSWER) {
-        Ok(conn) => conn,
-        Err(
-            rustbus::connection::Error::PathDoesNotExist(_)
-            | rustbus::connection::Error::NoAddressFound,
-        ) => return Err("there is no D-Bus for the session".into()),
-        Err(error) => return Err(error.into()),
+fn work(end: &End<Word, News>) -> Result<(), Error> {
+    let mut service = Service {
+        bus: Bus::open()?,
+        next: 1,
     };
-    // SAFETY: the connection outlives every use of this borrow, all in here.
-    let socket = unsafe { BorrowedFd::borrow_raw(conn.conn().as_raw_fd()) };
-    // Programs that the shell starts must not get it.
-    fcntl(socket, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
-    let mut bus = Bus { conn, next: 1 };
-    bus.take_name()?;
+    service.bus.take_name(NAME)?;
     loop {
-        for mut answer in bus.conn.refill_all()? {
-            bus.send(&mut answer)?;
-        }
-        while bus.conn.try_get_signal().is_some() {}
-        let mut told = false;
-        while let Some(call) = bus.conn.try_get_call() {
-            if let Some(news) = bus.called(&call)? {
-                if tell.send(news).is_err() {
-                    return Ok(());
-                }
-                told = true;
-            }
-        }
-        if told {
-            let _ = end.write(&[1]);
-        }
-        let mut sources = [
-            PollFd::new(socket, PollFlags::POLLIN),
-            PollFd::new(end.as_fd(), PollFlags::POLLIN),
-        ];
-        match poll(&mut sources, PollTimeout::NONE) {
-            Ok(_) | Err(Errno::EINTR) => {}
-            Err(error) => return Err(error.into()),
-        }
-        if sources[1].any() == Some(true) {
-            if !drain(&mut end) {
+        service.bus.read()?;
+        while service.bus.conn.try_get_signal().is_some() {}
+        while let Some(call) = service.bus.conn.try_get_call() {
+            if let Some(news) = service.called(&call)?
+                && !end.tell(news)
+            {
                 return Ok(());
             }
-            for word in orders.try_iter() {
-                bus.say(&word)?;
+        }
+        if service.bus.wait(end, None)? {
+            let Some(words) = end.orders() else {
+                return Ok(());
+            };
+            for word in words {
+                service.say(&word)?;
             }
         }
     }
 }
 
-struct Bus {
-    conn: RpcConn,
+struct Service {
+    bus: Bus,
     /// The number of the next notification.
     next: u32,
 }
 
-impl Bus {
-    fn send(&mut self, message: &mut MarshalledMessage) -> Result<u32, Error> {
-        let sent = self.conn.send_message(message)?;
-        Ok(sent.write_all().map_err(|(_, error)| error)?)
-    }
-
-    fn take_name(&mut self) -> Result<(), Error> {
-        for attempt in 1.. {
-            let serial = self.send(&mut standard_messages::request_name(NAME, DO_NOT_QUEUE))?;
-            let answer = self.conn.wait_response(serial, ANSWER)?;
-            let result: u32 = answer.body.parser().get()?;
-            // It is ours now, or was before.
-            if [1, 4].contains(&result) {
-                return Ok(());
-            }
-            if attempt == ATTEMPTS {
-                break;
-            }
-            std::thread::sleep(AGAIN);
-        }
-        Err("another program shows them".into())
-    }
-
+impl Service {
     fn say(&mut self, word: &Word) -> Result<(), Error> {
         let signal = |name: &str| MessageBuilder::new().signal(NAME, name, PATH).build();
         let mut message = match word {
@@ -271,7 +162,7 @@ impl Bus {
                 message
             }
         };
-        self.send(&mut message)?;
+        self.bus.send(&mut message)?;
         Ok(())
     }
 
@@ -283,7 +174,7 @@ impl Bus {
         match (header.interface.as_deref().unwrap_or(NAME), member) {
             (NAME, "Notify") => {
                 let Ok(mut notice) = read(call) else {
-                    self.refuse(header, "InvalidArgs")?;
+                    self.bus.refuse(header, "InvalidArgs")?;
                     return Ok(None);
                 };
                 if notice.id == 0 {
@@ -296,7 +187,7 @@ impl Bus {
             }
             (NAME, "CloseNotification") => {
                 let Ok(id) = call.body.parser().get::<u32>() else {
-                    self.refuse(header, "InvalidArgs")?;
+                    self.bus.refuse(header, "InvalidArgs")?;
                     return Ok(None);
                 };
                 news = Some(News::Gone(id));
@@ -316,35 +207,12 @@ impl Bus {
             }
             ("org.freedesktop.DBus.Peer", "Ping") => {}
             _ => {
-                self.refuse(header, "UnknownMethod")?;
+                self.bus.refuse(header, "UnknownMethod")?;
                 return Ok(None);
             }
         }
-        self.send(&mut answer)?;
+        self.bus.send(&mut answer)?;
         Ok(news)
-    }
-
-    fn refuse(&mut self, header: &DynamicHeader, problem: &str) -> Result<(), Error> {
-        let serial = self.conn.alloc_serial();
-        let name = format!("org.freedesktop.DBus.Error.{problem}");
-        let to = (header.serial.unwrap_or_default(), header.sender.as_deref());
-        let message = refusal(to, &name, serial);
-        // SAFETY: the connection outlives this borrow.
-        let bus = unsafe { BorrowedFd::borrow_raw(self.conn.conn().as_raw_fd()) };
-        // Everything before it has been sent completely.
-        let mut rest = message.as_slice();
-        while !rest.is_empty() {
-            match nix::unistd::write(bus, rest) {
-                Ok(count) => rest = &rest[count..],
-                Err(Errno::EINTR) => {}
-                Err(Errno::EAGAIN) => {
-                    let mut bus = [PollFd::new(bus, PollFlags::POLLOUT)];
-                    poll(&mut bus, PollTimeout::NONE)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
     }
 }
 
@@ -503,7 +371,7 @@ fn read(call: &MarshalledMessage) -> Result<Notice, Error> {
 }
 
 /// Text of others for one line.
-fn line(text: &str, longest: usize) -> String {
+pub fn line(text: &str, longest: usize) -> String {
     let visible = |c: char| if c.is_control() { ' ' } else { c };
     let text: String = text.chars().take(longest).map(visible).collect();
     text.trim().to_owned()

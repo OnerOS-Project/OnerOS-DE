@@ -7,29 +7,30 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::*;
 
-use super::{Content, Instant, Popup, Shell, whole};
+use super::{Content, Instant, Shell, dock, whole};
+use crate::inbox::{Inbox, TEXT_WIDTH};
 use crate::menu::Action;
 use crate::notices::RADIUS;
-use crate::post::{News, Post, Reason, Word};
-use crate::quick::{NOTICE_TEXT, Quick};
+use crate::notices::Row;
+use crate::post::{self, News, Reason, Word};
 
 impl Shell {
     pub(super) fn listen_for_notices(&mut self) {
-        match Post::listen() {
+        match post::listen() {
             Ok(post) => self.post = Some(post),
             Err(error) => oneros_core::note!("oneros-panel: notifications: {error}"),
         }
     }
 
     fn tell_programs(&mut self, words: Vec<Word>) {
-        if let Some(post) = &mut self.post {
+        if let Some(post) = &self.post {
             words.into_iter().for_each(|word| post.tell(word));
         }
     }
 
     /// Programs sent something, or nobody listens to them any more.
     pub(super) fn read_post(&mut self) -> Result<()> {
-        let Some(post) = &mut self.post else {
+        let Some(post) = &self.post else {
             return Ok(());
         };
         let (news, more) = post.news();
@@ -58,7 +59,8 @@ impl Shell {
 
     /// Show them everywhere: on the screen, in the panel and the action center.
     fn notices_changed(&mut self) -> Result<()> {
-        let open = matches!(&self.popup, Some(p) if matches!(p.menu, Content::Quick(_)));
+        let shows = |menu: &Content| matches!(menu, Content::Quick(_) | Content::Inbox(_));
+        let open = self.popup.as_ref().is_some_and(|popup| shows(&popup.menu));
         // Whoever has it open sees them come.
         self.notices.unread &= !open;
         self.show_notices()?;
@@ -66,46 +68,59 @@ impl Shell {
         if !open {
             return Ok(());
         }
-        let (shelf, scale) = (self.apps.shelf.clone(), self.scale);
-        let rows = self
-            .notices
-            .rows(&mut self.fonts, &shelf, scale, NOTICE_TEXT);
-        let Some(Popup {
-            menu: Content::Quick(quick),
-            ..
-        }) = &mut self.popup
-        else {
-            return Ok(());
+        let rows = self.notice_rows();
+        let action = match self.popup.as_mut().map(|popup| &mut popup.menu) {
+            Some(Content::Quick(quick)) => quick.set_notices(rows),
+            Some(Content::Inbox(inbox)) => inbox.set_notices(rows),
+            _ => return Ok(()),
         };
-        match quick.set_notices(rows) {
+        match action {
             Some(Action::Resize) => self.resize_menu(),
             _ => self.show_menu(),
         }
     }
 
-    fn mark_unread(&mut self) -> Result<()> {
-        let unread = self.notices.unread;
-        self.on_all(
-            |shell| match shell.view.set_unread(&mut shell.fonts, unread) {
-                Some(span) => shell.show_panel(span),
-                None => Ok(()),
-            },
-        )
+    fn notice_rows(&mut self) -> Vec<Row> {
+        let shelf = self.apps.shelf.clone();
+        let fonts = &mut self.fonts;
+        self.notices.rows(fonts, &shelf, self.scale, TEXT_WIDTH)
     }
 
-    /// The action center opens and shows all of them.
-    pub(super) fn see_notices(&mut self, quick: &mut Quick) -> Result<()> {
+    /// Say in the panel and at the bell of the dock whether there are new ones.
+    fn mark_unread(&mut self) -> Result<()> {
+        let unread = self.notices.unread;
+        self.on_all(|shell| {
+            if std::mem::replace(&mut shell.dock.unread, unread) != unread {
+                shell.show_dock()?;
+            }
+            match shell.view.set_unread(&mut shell.fonts, unread) {
+                Some(span) => shell.show_panel(span),
+                None => Ok(()),
+            }
+        })
+    }
+
+    /// All of them open somewhere, and none stays on the screen.
+    pub(super) fn see_notices(&mut self) -> Result<Vec<Row>> {
         let words = self.notices.hide();
         self.tell_programs(words);
         self.notices.unread = false;
         self.show_notices()?;
         self.mark_unread()?;
-        let shelf = self.apps.shelf.clone();
-        let rows = self
-            .notices
-            .rows(&mut self.fonts, &shelf, self.scale, NOTICE_TEXT);
-        quick.set_notices(rows);
-        Ok(())
+        Ok(self.notice_rows())
+    }
+
+    /// The list above the bell in the dock.
+    pub(super) fn open_inbox(&mut self) -> Result<()> {
+        let rows = self.see_notices()?;
+        let top = self.stage.y + self.view.size().1 as i32;
+        let room = self.dock_area.y - top - 2 * self.pixels(dock::GAP) as i32;
+        let room = room.max(0) as f32 / self.scale;
+        let Some(inbox) = Inbox::new(self.scale, room, rows) else {
+            return Ok(());
+        };
+        let area = self.above_dock(self.dock.bell(), inbox.picture());
+        self.open_popup(Content::Inbox(inbox), area)
     }
 
     /// Draw the ones on the screen, below a reminder of the calendar.

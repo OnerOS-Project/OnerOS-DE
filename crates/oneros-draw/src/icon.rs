@@ -8,6 +8,7 @@ pub enum Icon {
     Apps,
     Back,
     Battery,
+    Bell,
     Bluetooth,
     Briefcase,
     Calendar,
@@ -101,6 +102,7 @@ impl Icon {
         Self::Apps,
         Self::Back,
         Self::Battery,
+        Self::Bell,
         Self::Bluetooth,
         Self::Briefcase,
         Self::Calendar,
@@ -246,6 +248,10 @@ impl Icon {
             ),
             Self::Leaf => (
                 "M5 19c-1 -9 5 -14 15 -15c0 10 -5 16 -13 13M5 20c2 -5 5 -8 9 -10",
+                &[],
+            ),
+            Self::Bell => (
+                "M6 17v-6c0 -3.31 2.69 -6 6 -6c3.31 0 6 2.69 6 6v6l2 1h-16zM10 21h4",
                 &[],
             ),
             Self::Quiet => ("M8 12h8", &[(12.0, 12.0, 9.0)]),

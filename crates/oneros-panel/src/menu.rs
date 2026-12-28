@@ -107,6 +107,11 @@ pub enum Action {
     OpenNotice(u32),
     ForgetNotice(u32),
     ClearNotices,
+    /// An icon of a program that has no room in the panel; what is inside an entry
+    /// of its menu, from this place on; such an entry itself.
+    UseTray(u32),
+    OpenTray(i32, usize),
+    ChooseTray(i32),
     /// Show the screensaver until somebody moves.
     TrySaver,
     /// Lock the screen.

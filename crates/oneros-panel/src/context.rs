@@ -8,6 +8,7 @@ use crate::dock::Item;
 use crate::files::Kind;
 use crate::menu::Action;
 use crate::preferences::Page;
+use crate::tray::Choice;
 use oneros_icons::Face;
 use oneros_ui::Key;
 use oneros_ui::look::{Look, SOFT, TEXT};
@@ -21,8 +22,11 @@ const SEPARATOR: f32 = 9.0;
 
 pub struct Entry {
     label: String,
-    icon: Icon,
+    icon: Option<Icon>,
     action: Action,
+    enabled: bool,
+    /// Leads to others.
+    more: bool,
     top: f32,
 }
 
@@ -30,9 +34,18 @@ impl Entry {
     fn new(label: impl Into<String>, icon: Icon, action: Action) -> Self {
         Self {
             label: label.into(),
-            icon,
+            icon: Some(icon),
             action,
+            enabled: true,
+            more: false,
             top: 0.0,
+        }
+    }
+
+    pub fn plain(label: impl Into<String>, action: Action) -> Self {
+        Self {
+            icon: None,
+            ..Self::new(label, Icon::Window, action)
         }
     }
 }
@@ -117,6 +130,51 @@ pub fn application(app: usize, start: &str, icon: Icon, pinned: bool, file: bool
     .collect()
 }
 
+/// Entries of the menu of another program: those inside `id` from `from` on, as
+/// many as there is room for. `back` leads to where they were opened.
+pub fn of_program(
+    list: &[Choice],
+    (id, from): (i32, usize),
+    back: Option<Action>,
+    room: f32,
+) -> Vec<Vec<Entry>> {
+    let mut groups = Vec::new();
+    // One row for the way on, and one for the way back.
+    let mut left = room - 2.0 * PADDING - 2.0 * ROW - SEPARATOR;
+    groups.extend(back.map(|action| vec![Entry::new("Wstecz", Icon::Back, action)]));
+    let mut group = Vec::new();
+    for (at, one) in list.iter().enumerate().skip(from) {
+        left -= if one.line { SEPARATOR } else { ROW };
+        if left < 0.0 && at > from {
+            let more = Action::OpenTray(id, at);
+            group.push(Entry {
+                more: true,
+                ..Entry::plain("Dalej", more)
+            });
+            break;
+        }
+        if one.line {
+            groups.push(std::mem::take(&mut group));
+            continue;
+        }
+        let more = !one.inside.is_empty();
+        let action = if more {
+            Action::OpenTray(one.id, 0)
+        } else {
+            Action::ChooseTray(one.id)
+        };
+        group.push(Entry {
+            icon: (one.checked == Some(true)).then_some(Icon::Check),
+            enabled: one.enabled,
+            more,
+            ..Entry::plain(one.label.clone(), action)
+        });
+    }
+    groups.push(group);
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
 /// The menu of an icon on the desktop.
 pub fn on_desktop(index: usize, item: &desktop::Item) -> Vec<Vec<Entry>> {
     let (open, icon) = match item.kind {
@@ -186,7 +244,7 @@ impl Context {
         }
         self.entries
             .iter()
-            .position(|entry| (entry.top..entry.top + ROW).contains(&y))
+            .position(|entry| entry.enabled && (entry.top..entry.top + ROW).contains(&y))
     }
 
     /// The pointer moved. Returns whether to draw.
@@ -202,16 +260,22 @@ impl Context {
     }
 
     pub fn key(&mut self, key: Key) -> Option<Action> {
-        let last = self.entries.len() - 1;
-        self.selected = Some(match (key, self.selected) {
+        let usable = |index: &usize| self.entries[*index].enabled;
+        let list: Vec<usize> = (0..self.entries.len()).filter(usable).collect();
+        let at = self
+            .selected
+            .and_then(|index| list.iter().position(|i| *i == index));
+        let last = list.len().saturating_sub(1);
+        let next = match (key, at) {
             (Key::Escape, _) => return Some(Action::Close),
-            (Key::Enter, selected) => return selected.map(|index| self.entries[index].action),
+            (Key::Enter, at) => return at.map(|at| self.entries[list[at]].action),
             (Key::Down, Some(index)) if index < last => index + 1,
             (Key::Down | Key::Home, _) => 0,
             (Key::Up, Some(index)) if index > 0 => index - 1,
             (Key::Up | Key::End, _) => last,
             _ => return None,
-        });
+        };
+        self.selected = Some(*list.get(next)?);
         Some(Action::Redraw)
     }
 
@@ -237,8 +301,21 @@ impl Context {
                 let width = WIDTH - 2.0 * PADDING;
                 painter.rounded(PADDING, top, width, ROW, 6.0, look.highlight);
             }
-            painter.icon(entry.icon, PADDING + 10.0, middle - 8.0, 16.0, SOFT);
-            painter.text(fonts, &entry.label, PADDING + 38.0, middle, NORMAL, TEXT);
+            let (soft, text) = if entry.enabled {
+                (SOFT, TEXT)
+            } else {
+                (look.muted, look.muted)
+            };
+            if let Some(icon) = entry.icon {
+                painter.icon(icon, PADDING + 10.0, middle - 8.0, 16.0, soft);
+            }
+            let end = WIDTH - PADDING - 10.0;
+            if entry.more {
+                painter.icon(Icon::Right, end - 14.0, middle - 7.0, 14.0, soft);
+            }
+            let left = PADDING + 38.0;
+            let room = end - left - if entry.more { 18.0 } else { 0.0 };
+            painter.text_within(fonts, &entry.label, left, middle, NORMAL, text, room);
         }
     }
 }
@@ -358,6 +435,51 @@ mod tests {
         assert_eq!(actions(&item, false), Some(vec![Action::CloseAll(7)]));
         item.tasks.clear();
         assert_eq!(actions(&item, false), None);
+    }
+
+    #[test]
+    fn menus_of_programs_fit_and_skip_what_is_off() {
+        let one = |id: i32| Choice {
+            id,
+            label: format!("Wpis {id}"),
+            enabled: id != 1,
+            line: id == 3,
+            ..Choice::default()
+        };
+        let mut list: Vec<Choice> = (1..=40).map(one).collect();
+        list[1].inside = vec![one(50)];
+        let menu = |from, back| {
+            let groups = of_program(&list, (0, from), back, 400.0);
+            Context::new(1.0, groups).unwrap()
+        };
+        let mut first = menu(0, None);
+        assert!(first.height <= 400.0);
+        assert_eq!(first.separators.len(), 1);
+        assert_eq!(first.click(60, 20), None, "the first one is off");
+        first.key(Key::Down);
+        assert_eq!(first.key(Key::Enter), Some(Action::OpenTray(2, 0)));
+        // Going on reaches every one of them.
+        let (mut seen, mut from) = (Vec::new(), 0);
+        loop {
+            let page = menu(from, Some(Action::OpenTray(0, 0)));
+            assert!(page.height <= 400.0);
+            assert_eq!(page.entries[0].label, "Wstecz");
+            from = 0;
+            for entry in &page.entries[1..] {
+                match entry.action {
+                    Action::OpenTray(0, next) => from = next,
+                    _ => seen.push(entry.label.clone()),
+                }
+            }
+            if from == 0 {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 39);
+        // All of them off.
+        let off = Choice::default();
+        let mut menu = Context::new(1.0, of_program(&[off], (0, 0), None, 400.0)).unwrap();
+        assert_eq!((menu.key(Key::Down), menu.key(Key::Enter)), (None, None));
     }
 
     #[test]
