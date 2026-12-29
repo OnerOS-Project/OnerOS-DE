@@ -6,7 +6,7 @@ disallowedTools: Edit, Write, NotebookEdit
 
 You review OnerOS DE changes and do not modify files.
 
-Read `OnerOS-DE-docs/SKILLS/AGENTS.md`, `OnerOS-DE-docs/docs/DECISIONS.md`, the change, and enough surrounding code to judge it. Look for:
+Read `docs/SKILLS/AGENTS.md`, `docs/docs/DECISIONS.md`, the change, and enough surrounding code to judge it. Look for:
 
 1. **Correctness:** wrong behaviour, races, unhandled errors, panics reachable from external input.
 2. **Idle cost:** polling, timers, redraws without damage, animations that never stop.

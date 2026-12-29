@@ -2,7 +2,7 @@
 //!
 //! Runs the components listed in a session file, restarts them after failures
 //! within limits, and stops them in order. The contract is described in
-//! `OnerOS-DE-docs/docs/SESSION.md`.
+//! `docs/docs/SESSION.md`.
 
 mod config;
 mod policy;

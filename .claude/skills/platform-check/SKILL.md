@@ -5,7 +5,7 @@ description: Check a Rust crate, C library or build target against OnerOS DE pla
 
 # Platform and dependency check
 
-Target priorities are in `OnerOS-DE-docs/docs/BUILD-AND-PLATFORMS.md`. A successful compile is not evidence that the desktop runs on a target.
+Target priorities are in `docs/docs/BUILD-AND-PLATFORMS.md`. A successful compile is not evidence that the desktop runs on a target.
 
 ## For a dependency
 

@@ -2,7 +2,7 @@
 
 OnerOS DE is at an early stage, and both reports and changes are welcome.
 
-- The rules for code, dependencies and documentation are in [AGENTS.md](OnerOS-DE-docs/SKILLS/AGENTS.md). They apply to people and to coding agents. What has been agreed is in [DECISIONS.md](OnerOS-DE-docs/docs/DECISIONS.md).
+- The rules for code, dependencies and documentation are in [AGENTS.md](docs/SKILLS/AGENTS.md). They apply to people and to coding agents. What has been agreed is in [DECISIONS.md](docs/docs/DECISIONS.md).
 - Run `nix develop --command make check` before every commit, `make test-run` after changing the session or window manager, and `make licences` after changing dependencies. Without Nix, see the [README](README.md).
 - Try changes with `make run`, in a window of your own desktop. Say what you tried and what you did not.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): description`, at most 72 characters, one logical change each.

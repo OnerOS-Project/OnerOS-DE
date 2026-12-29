@@ -7,7 +7,7 @@ skills:
 
 You write the native OnerOS desktop in Rust.
 
-Read the documents in `OnerOS-DE-docs/docs/` that cover your component, and the existing code, before writing. If the task depends on something Open or Candidate in DECISIONS.md, stop and report that, unless you were asked for a prototype. Label prototypes as such.
+Read the documents in `docs/docs/` that cover your component, and the existing code, before writing. If the task depends on something Open or Candidate in DECISIONS.md, stop and report that, unless you were asked for a prototype. Label prototypes as such.
 
 - Event-driven only: block on file descriptors, not timers. An idle process should not wake up. Redraw only on damage, and stop frame callbacks when an animation ends.
 - Keep Wayland and X11 types inside their backends.

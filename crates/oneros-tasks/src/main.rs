@@ -1,4 +1,4 @@
-//! The task manager. See `OnerOS-DE-docs/docs/APPLICATIONS.md`.
+//! The task manager. See `docs/docs/APPLICATIONS.md`.
 
 mod draw;
 mod manager;

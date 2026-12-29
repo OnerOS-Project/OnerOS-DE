@@ -1,6 +1,6 @@
 # Prototypes
 
-Throwaway code that answers the questions in [DISPLAY-BACKENDS.md](../OnerOS-DE-docs/docs/DISPLAY-BACKENDS.md) and [PANEL-AND-DOCK.md](../OnerOS-DE-docs/docs/PANEL-AND-DOCK.md). It is not the start of the real components, and has its own workspace so its dependencies stay out of the project.
+Throwaway code that answers the questions in [DISPLAY-BACKENDS.md](../docs/docs/DISPLAY-BACKENDS.md) and [PANEL-AND-DOCK.md](../docs/docs/PANEL-AND-DOCK.md). It is not the start of the real components, and has its own workspace so its dependencies stay out of the project.
 
 ```sh
 nix develop --command make test-prototypes

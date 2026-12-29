@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds OnerOS DE and helps to add it to the configuration of NixOS.
-# OnerOS-DE-docs/docs/INSTALLATION.md explains it.
+# docs/docs/INSTALLATION.md explains it.
 set -euo pipefail
 
 usage() {

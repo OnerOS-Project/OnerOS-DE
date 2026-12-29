@@ -1,4 +1,4 @@
-//! The file manager. See `OnerOS-DE-docs/docs/APPLICATIONS.md`.
+//! The file manager. See `docs/docs/APPLICATIONS.md`.
 
 mod browser;
 mod cache;

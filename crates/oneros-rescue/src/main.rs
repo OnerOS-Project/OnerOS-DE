@@ -3,7 +3,7 @@
 //! A process of its own, because the window manager or the panel may be what
 //! hangs, perhaps while it holds the keyboard. Raw events of XInput 2.1 arrive
 //! nevertheless. Only the codes of these four keys mean anything here; nothing
-//! is written down. See `OnerOS-DE-docs/docs/SESSION.md`.
+//! is written down. See `docs/docs/SESSION.md`.
 
 use std::process::ExitCode;
 

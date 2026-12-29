@@ -1,6 +1,6 @@
 //! X11 window manager of OnerOS DE.
 //!
-//! What it does and its limits: `OnerOS-DE-docs/docs/WINDOW-MANAGER.md`.
+//! What it does and its limits: `docs/docs/WINDOW-MANAGER.md`.
 
 mod cutout;
 mod frame;

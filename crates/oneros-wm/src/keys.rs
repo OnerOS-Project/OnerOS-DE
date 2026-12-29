@@ -86,7 +86,7 @@ const STEPS: [(u32, Step); 7] = [
     (ESCAPE, Step::Cancel),
 ];
 
-/// Documented in `OnerOS-DE-docs/docs/WINDOW-MANAGER.md`.
+/// Documented in `docs/docs/WINDOW-MANAGER.md`.
 fn shortcuts(workspaces: usize) -> Vec<(ModMask, u32, Action)> {
     let mut list = vec![
         (ALT | ModMask::CONTROL, TAB, Action::Overview),

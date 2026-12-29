@@ -2,20 +2,20 @@
 
 A lightweight, Rust-first Linux desktop environment for low-end and legacy hardware.
 
-![The desktop with the action center](OnerOS-DE-docs/images/desktop.png)
+![The desktop with the action center](docs/images/desktop.png)
 
-**Status:** early development, version 0.1.0. A desktop for X11 works: windows, panel, dock, start menu, search, settings, notifications, lock screen, file and task manager. It has only been tried in a virtual machine and in a nested window, not on real hardware, and nobody has reviewed the lock screen from outside. The interface is in Polish. There is no Wayland session yet. Direction and requirements are in the [documentation](OnerOS-DE-docs/README.md).
+**Status:** early development, version 0.1.0. A desktop for X11 works: windows, panel, dock, start menu, search, settings, notifications, lock screen, file and task manager. It has only been tried in a virtual machine and in a nested window, not on real hardware, and nobody has reviewed the lock screen from outside. The interface is in Polish. There is no Wayland session yet. Direction and requirements are in the [documentation](docs/README.md).
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![Start menu](OnerOS-DE-docs/images/start-menu.png)<br>Start menu | ![Search](OnerOS-DE-docs/images/search.png)<br>Search |
-| ![Two windows side by side](OnerOS-DE-docs/images/windows.png)<br>Two windows side by side | ![Overview of all windows](OnerOS-DE-docs/images/overview.png)<br>Overview of all windows |
-| ![File manager](OnerOS-DE-docs/images/files.png)<br>File manager | ![Task manager](OnerOS-DE-docs/images/tasks-resources.png)<br>Task manager |
-| ![Settings](OnerOS-DE-docs/images/settings.png)<br>Settings | ![Lock screen](OnerOS-DE-docs/images/lock-password.png)<br>Lock screen |
+| ![Start menu](docs/images/start-menu.png)<br>Start menu | ![Search](docs/images/search.png)<br>Search |
+| ![Two windows side by side](docs/images/windows.png)<br>Two windows side by side | ![Overview of all windows](docs/images/overview.png)<br>Overview of all windows |
+| ![File manager](docs/images/files.png)<br>File manager | ![Task manager](docs/images/tasks-resources.png)<br>Task manager |
+| ![Settings](docs/images/settings.png)<br>Settings | ![Lock screen](docs/images/lock-password.png)<br>Lock screen |
 
-More are in [`OnerOS-DE-docs/images`](OnerOS-DE-docs/images). They come from a nested session with sample files; volume, brightness and network show sample values there.
+More are in [`docs/images`](docs/images). They come from a nested session with sample files; volume, brightness and network show sample values there.
 
 ## Installation
 
@@ -24,7 +24,7 @@ scripts/install-nixos.sh          # NixOS: builds, then shows what to add
 scripts/install.sh --dry-run      # other distributions: shows what would happen
 ```
 
-See [INSTALLATION.md](OnerOS-DE-docs/docs/INSTALLATION.md). Keep another desktop to fall back to.
+See [INSTALLATION.md](docs/docs/INSTALLATION.md). Keep another desktop to fall back to.
 
 ## Development
 
@@ -61,7 +61,7 @@ Without Nix, install rustup, GNU Make and a C compiler. rustup picks the Rust ve
 | `assets` | Wallpapers |
 | `data`, `scripts`, `nix` | Session entry, installation, NixOS package and module |
 | `prototypes` | Throwaway backend experiments with their own workspace |
-| `OnerOS-DE-docs` | Specifications, decisions and contributor rules |
+| `docs` | Specifications, decisions and contributor rules |
 | `.claude` | Agents, skills and the nested session MCP server |
 
 ## Other architectures
