@@ -73,7 +73,7 @@ The keys of keyboards for volume, mute, microphone, brightness of the screen and
 - Up to three appear below the search field, above other windows, without taking the keyboard: picture, title, up to three lines of text, up to three buttons and a cross. The pointer on them stops their time.
 - They stay for the time in the settings, "Powiadomienia" (`notice-time`, 2 to 60 seconds, 6 by default), unless the program names another. Critical ones have a line in the accent colour and stay until they are closed.
 - Then they wait in the action center, at most 50 and only until the panel ends. The same list opens from the bell in the dock. A dot beside the clock and one at the bell say that there are some nobody has seen. Those that a program marks as transient are not kept.
-- "Do not disturb" sends them there at once, except critical ones. On a locked screen none appear, critical ones included.
+- "Do not disturb" sends them there at once, except critical ones. While it is on, the bell in the dock turns into its icon, a circle with a line. On a locked screen none appear, critical ones included.
 - Pictures come from the message, a local file or the icon theme, never from the Internet, and are made small at once. Markup is left out, because we do not offer it.
 - Offered: `actions`, `body`, `icon-static`, `persistence`. Not offered: sounds, links, text fields for an answer.
 - Tried with `gdbus` in a nested session on x86_64; not with browsers, mail programs or a second notification service. They also appear above films and games in fullscreen, which may disturb.

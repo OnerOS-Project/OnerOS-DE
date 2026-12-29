@@ -115,6 +115,8 @@ pub struct Dock {
     pub menu_open: bool,
     /// Some notifications are new, or all of them are on display.
     pub unread: bool,
+    /// Do not disturb: the button shows the same icon as its switch.
+    pub quiet: bool,
     pub bell_open: bool,
     /// Application that is being dragged, and its left edge.
     pub dragged: Option<(usize, f32)>,
@@ -143,6 +145,7 @@ impl Dock {
             zoom: 0.2,
             menu_open: false,
             unread: false,
+            quiet: false,
             bell_open: false,
             dragged: None,
         })
@@ -287,8 +290,9 @@ impl Dock {
         let (middle, up) = (x + button / 2.0, center.1 - 2.0 * height);
         let large = size * (1.0 + self.zoom * height);
         let half = large / 2.0;
+        let icon = if self.quiet { Icon::Quiet } else { Icon::Bell };
         self.painter
-            .icon(Icon::Bell, middle - half, up - half, large, SOFT);
+            .icon(icon, middle - half, up - half, large, SOFT);
         if self.unread {
             let (x, y) = (middle + half - 6.0, up - half);
             self.painter.rounded(x, y, 8.0, 8.0, 4.0, look.accent);

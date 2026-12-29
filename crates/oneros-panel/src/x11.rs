@@ -924,6 +924,7 @@ impl Shell {
         dock.menu_open = self.dock.menu_open;
         dock.bell_open = self.dock.bell_open;
         dock.unread = self.notices.unread;
+        dock.quiet = self.appearance.do_not_disturb;
         dock.dragged = self.dock.dragged;
         let size = whole(dock.picture());
         let gap = self.pixels(dock::GAP);
