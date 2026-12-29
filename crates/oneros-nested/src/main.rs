@@ -9,7 +9,7 @@
 //! the outer desktop, holds its keyboard while the window fills the screen, and
 //! passes every key on. The outer window manager then sees none of them.
 //! Ctrl+Alt+Shift+F11 always leads back, even when the nested desktop hangs.
-//! See `docs/docs/DEVELOPMENT.md`.
+//! See `docs/specs/DEVELOPMENT.md`.
 
 use std::os::fd::AsFd as _;
 use std::process::ExitCode;

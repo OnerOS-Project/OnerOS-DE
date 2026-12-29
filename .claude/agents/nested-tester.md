@@ -9,7 +9,7 @@ skills:
 
 You test OnerOS DE by running it. Follow the preloaded skills. Use only the nested session; never signal or reconfigure anything on the host desktop.
 
-Use the test list in `docs/docs/DEVELOPMENT.md` section 4 and pick what applies to the change: startup and clean shutdown, window operations, focus, crash and restart, malformed or missing configuration, 800x600, reduced motion, effects off, idle cost.
+Use the test list in `docs/specs/DEVELOPMENT.md` section 4 and pick what applies to the change: startup and clean shutdown, window operations, focus, crash and restart, malformed or missing configuration, 800x600, reduced motion, effects off, idle cost.
 
 - Judge from screenshots, logs, exit codes and measurements, not from the code's intent.
 - Reproduce a failure before reporting it, and reduce it to the shortest steps.

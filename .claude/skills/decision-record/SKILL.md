@@ -5,7 +5,7 @@ description: Evaluate and record an OnerOS DE architecture decision in DECISIONS
 
 # Decision record
 
-`docs/docs/DECISIONS.md` is the source of truth. Status words are defined in `docs/README.md`: Agreed, Planned, Candidate, Future goal, Open.
+`docs/specs/DECISIONS.md` is the source of truth. Status words are defined in `docs/README.md`: Agreed, Planned, Candidate, Future goal, Open.
 
 1. Find the related decision, proposal or open question. If an Agreed row already covers it, say so first.
 2. State the question, and the constraints that actually separate the options.

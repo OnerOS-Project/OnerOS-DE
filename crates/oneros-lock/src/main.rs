@@ -1,4 +1,4 @@
-//! Locks the screen. See `docs/docs/LOCK-SCREEN.md`.
+//! Locks the screen. See `docs/specs/LOCK-SCREEN.md`.
 //!
 //! The program that is started is the guard: it covers the screen and holds the
 //! keyboard. It starts itself again in two other roles, the face, which draws

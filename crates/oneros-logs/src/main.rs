@@ -1,4 +1,4 @@
-//! The log viewer. See `docs/docs/APPLICATIONS.md`.
+//! The log viewer. See `docs/specs/APPLICATIONS.md`.
 
 mod draw;
 mod reader;

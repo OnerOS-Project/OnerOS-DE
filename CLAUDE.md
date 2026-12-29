@@ -1,10 +1,10 @@
 # OnerOS DE
 
-Native Linux desktop environment, Rust-first. Specifications are in `docs/`, Rust crates in `crates/`. `oneros-session`, `oneros-wm`, `oneros-panel` (panel, dock, start menu), `oneros-wallpaper`, `oneros-lock`, `oneros-files`, `oneros-logs` and `oneros-tasks` and `oneros-rescue` and `oneros-agent` work, all but the first on X11 only; the Wayland compositor is still a prototype in `prototypes/`.
+Native Linux desktop environment, Rust-first. Specifications are in `docs/specs/`, Rust crates in `crates/`. `oneros-session`, `oneros-wm`, `oneros-panel` (panel, dock, start menu), `oneros-wallpaper`, `oneros-lock`, `oneros-files`, `oneros-logs` and `oneros-tasks` and `oneros-rescue` and `oneros-agent` work, all but the first on X11 only; the Wayland compositor is still a prototype in `prototypes/`.
 
 @docs/SKILLS/AGENTS.md
 
-Those rules are binding. Specs are in `docs/docs/`; `DECISIONS.md` there says what is agreed and what is still open.
+Those rules are binding. Specs are in `docs/specs/`; `DECISIONS.md` there says what is agreed and what is still open.
 
 ## Tooling
 

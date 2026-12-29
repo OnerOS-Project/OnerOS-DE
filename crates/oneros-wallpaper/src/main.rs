@@ -2,7 +2,7 @@
 //!
 //! Usage: oneros-wallpaper [--appearance FILE] [--directory DIR]
 //!
-//! Only X11 is supported so far. See `docs/docs/WALLPAPERS.md`.
+//! Only X11 is supported so far. See `docs/specs/WALLPAPERS.md`.
 
 mod picture;
 

@@ -16,18 +16,18 @@ OnerOS DE is in early development. This repository contains the native desktop e
 
 ## Documentation
 
-Start with [docs/README.md](docs/README.md).
+Start with [specs/README.md](specs/README.md).
 
 | Document | Contents |
 |---|---|
-| [Design principles](docs/DESIGN-PRINCIPLES.md) | Product philosophy, performance and accessibility |
-| [Architecture](docs/ARCHITECTURE.md) | Processes, IPC, compositor backends and desktop layers |
-| [Desktop experience](docs/DESKTOP-EXPERIENCE.md) | Panel, dock, windows, launcher and visual identity |
-| [Installation](docs/INSTALLATION.md) | Scripts for NixOS and other distributions, the NixOS module, removal |
-| [Development workflow](docs/DEVELOPMENT.md) | Nested development session, testing and debugging |
-| [Build and platforms](docs/BUILD-AND-PLATFORMS.md) | Cargo, Make, C toolchain, CPU targets and legacy compatibility |
-| [Roadmap and status](docs/ROADMAP.md) | Priorities and implementation status |
-| [Architecture decisions](docs/DECISIONS.md) | Current decisions and open questions |
+| [Design principles](specs/DESIGN-PRINCIPLES.md) | Product philosophy, performance and accessibility |
+| [Architecture](specs/ARCHITECTURE.md) | Processes, IPC, compositor backends and desktop layers |
+| [Desktop experience](specs/DESKTOP-EXPERIENCE.md) | Panel, dock, windows, launcher and visual identity |
+| [Installation](specs/INSTALLATION.md) | Scripts for NixOS and other distributions, the NixOS module, removal |
+| [Development workflow](specs/DEVELOPMENT.md) | Nested development session, testing and debugging |
+| [Build and platforms](specs/BUILD-AND-PLATFORMS.md) | Cargo, Make, C toolchain, CPU targets and legacy compatibility |
+| [Roadmap and status](specs/ROADMAP.md) | Priorities and implementation status |
+| [Architecture decisions](specs/DECISIONS.md) | Current decisions and open questions |
 | [Agent instructions](SKILLS/AGENTS.md) | Rules for AI agents and contributors |
 
 ## Web Preview
@@ -36,8 +36,8 @@ Start with [docs/README.md](docs/README.md).
 
 ## Project status
 
-Early development: a basic X11 desktop works, a Wayland session does not exist yet. [Roadmap and status](docs/ROADMAP.md) says what is done. Documents also describe intended requirements, which do not imply that features are implemented.
+Early development: a basic X11 desktop works, a Wayland session does not exist yet. [Roadmap and status](specs/ROADMAP.md) says what is done. Documents also describe intended requirements, which do not imply that features are implemented.
 
 ## Contributing
 
-Before making a substantial architectural change, review [Architecture decisions](docs/DECISIONS.md) and discuss the proposal. Follow [SKILLS/AGENTS.md](SKILLS/AGENTS.md) when using coding agents.
+Before making a substantial architectural change, review [Architecture decisions](specs/DECISIONS.md) and discuss the proposal. Follow [SKILLS/AGENTS.md](SKILLS/AGENTS.md) when using coding agents.

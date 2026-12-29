@@ -1,5 +1,5 @@
 //! Asks for a password when something needs the rights of the administrator:
-//! the authentication agent of polkit. See `docs/docs/SESSION.md`.
+//! the authentication agent of polkit. See `docs/specs/SESSION.md`.
 //!
 //! One process waits on the bus and draws nothing. For each request it starts
 //! itself again with a window, and only that one ever sees a password.

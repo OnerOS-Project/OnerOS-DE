@@ -5,7 +5,7 @@ description: Visual and interaction design rules for the native OnerOS DE, with 
 
 # OnerOS design
 
-The specs are `docs/docs/DESKTOP-EXPERIENCE.md` and `DESIGN-PRINCIPLES.md`. Exact values from the Web Preview are in [reference-tokens.md](reference-tokens.md); it is a reference for look and behaviour, not a blueprint.
+The specs are `docs/specs/DESKTOP-EXPERIENCE.md` and `DESIGN-PRINCIPLES.md`. Exact values from the Web Preview are in [reference-tokens.md](reference-tokens.md); it is a reference for look and behaviour, not a blueprint.
 
 ## Fixed
 

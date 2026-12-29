@@ -2,7 +2,7 @@
 //!
 //! Usage: oneros-panel [--scale N] [--appearance FILE] [--open displays]
 //!
-//! Only X11 is supported so far. See `docs/docs/PANEL-AND-DOCK.md`.
+//! Only X11 is supported so far. See `docs/specs/PANEL-AND-DOCK.md`.
 
 mod agenda;
 mod apps;

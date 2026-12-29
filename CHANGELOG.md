@@ -11,4 +11,4 @@ The first version, for X11. It runs in a virtual machine and in a nested window;
 - File manager, task manager, log viewer and calendar.
 - Installation by script or as a NixOS module.
 
-What is missing and what was not tried is in the [roadmap](docs/docs/ROADMAP.md).
+What is missing and what was not tried is in the [roadmap](docs/specs/ROADMAP.md).

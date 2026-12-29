@@ -1,4 +1,4 @@
-//! The task manager. See `docs/docs/APPLICATIONS.md`.
+//! The task manager. See `docs/specs/APPLICATIONS.md`.
 
 mod draw;
 mod manager;

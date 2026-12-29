@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and installs OnerOS DE on Linux distributions other than NixOS.
-# docs/docs/INSTALLATION.md explains it.
+# docs/specs/INSTALLATION.md explains it.
 set -euo pipefail
 
 usage() {

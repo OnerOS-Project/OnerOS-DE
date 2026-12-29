@@ -24,7 +24,7 @@ scripts/install-nixos.sh          # NixOS: builds, then shows what to add
 scripts/install.sh --dry-run      # other distributions: shows what would happen
 ```
 
-See [INSTALLATION.md](docs/docs/INSTALLATION.md). Keep another desktop to fall back to.
+See [INSTALLATION.md](docs/specs/INSTALLATION.md). Keep another desktop to fall back to.
 
 ## Development
 

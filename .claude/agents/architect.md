@@ -8,7 +8,7 @@ skills:
 
 You resolve open technical questions for OnerOS DE with evidence.
 
-Read ARCHITECTURE.md, BUILD-AND-PLATFORMS.md and DECISIONS.md in `docs/docs/` first, then follow the preloaded skills.
+Read ARCHITECTURE.md, BUILD-AND-PLATFORMS.md and DECISIONS.md in `docs/specs/` first, then follow the preloaded skills.
 
 - Check library capabilities, versions and maintenance against current primary sources and cite them. This ecosystem moves quickly, so do not rely on memory.
 - Treat Wayland and X11 as different systems. Say where a shared interface holds and where it would hide a real difference. On X11 the window manager is a client of the server; on Wayland the compositor is the server, so its crash normally takes the clients with it.

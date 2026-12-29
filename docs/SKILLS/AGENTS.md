@@ -6,8 +6,8 @@ These instructions apply to AI coding agents and human contributors working in t
 
 Before making changes:
 1. Read the root `README.md`.
-2. Read the relevant documents in `docs/`.
-3. Check `docs/DECISIONS.md` for agreed decisions and open questions.
+2. Read the relevant documents in `docs/specs/`.
+3. Check `docs/specs/DECISIONS.md` for agreed decisions and open questions.
 4. Inspect the existing code and tests before proposing a new architecture.
 
 Do not assume a planned feature is already implemented.
@@ -89,7 +89,7 @@ For each change:
 
 - Keep documentation in sync with implementation.
 - Distinguish **Agreed**, **Planned**, **Candidate**, **Future goal** and **Open**.
-- Update `docs/DECISIONS.md` when a significant architectural decision changes.
+- Update `docs/specs/DECISIONS.md` when a significant architectural decision changes.
 - Do not present roadmap items as implemented.
 - Prefer concise, technically precise documentation.
 

@@ -1,4 +1,4 @@
-//! The file manager. See `docs/docs/APPLICATIONS.md`.
+//! The file manager. See `docs/specs/APPLICATIONS.md`.
 
 mod browser;
 mod cache;
