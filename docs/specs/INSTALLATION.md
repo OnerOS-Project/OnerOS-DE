@@ -104,11 +104,14 @@ Use `git+file`, not a plain path, which would copy gigabytes of build output int
 
 The module adds the session to the login screen, the PAM service `oneros-lock`, the fonts, Papirus and `xterm`, and turns on polkit, udisks2 and AccountsService unless you decide otherwise. It does not choose a login screen.
 
+Restart the computer after the first `nixos-rebuild switch`. NixOS does not restart a running login screen, and LightDM reads its list of sessions only when it starts.
+
 To go back, set `enable = false` or remove the import and switch again; an earlier generation can also be chosen when the computer starts.
 
 ## If something goes wrong
 
 - **The entry is missing:** the login screen may look in another directory, or it offers Wayland sessions only.
+- **"Failed to start session" on NixOS:** LightDM has been running since before the installation. Its greeter shows OnerOS, but LightDM itself still looks for sessions in the old directory. Restart the computer.
 - **Back to the login screen at once, or a black screen:** choose another desktop there. The messages are in `~/.local/state/oneros/log/oneros-session.log`; in the session itself "Dzienniki" shows them.
 - **"Brak pliku /etc/pam.d/oneros-lock":** the rules for passwords are missing. The screen is not locked then, because nobody could unlock it.
 - **The screen stays locked:** switch to a text console with Ctrl+Alt+F3, log in and run `loginctl terminate-session` with the number that `loginctl` shows. Unsaved work is lost.

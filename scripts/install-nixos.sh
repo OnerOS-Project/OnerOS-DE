@@ -105,8 +105,10 @@ if [ "$switch" = yes ]; then
         say "+ nixos-rebuild switch"
     else
         as_root nixos-rebuild switch
-        say "Done. Log out and choose OnerOS on the login screen."
+        say "Done. Restart the computer, then choose OnerOS on the login screen." \
+            "NixOS leaves a running login screen alone, so until then it may offer" \
+            "OnerOS but fail to start it."
     fi
 else
-    say "" "Then run: sudo nixos-rebuild switch"
+    say "" "Then run: sudo nixos-rebuild switch" "and restart the computer before choosing OnerOS."
 fi
